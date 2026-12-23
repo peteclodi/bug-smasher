@@ -1,0 +1,736 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  inject,
+  type OnInit,
+  signal,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import {
+  type BoundingBox,
+  BugSeverity,
+  BugStatus,
+  CommentAuthorType,
+  LogLevel,
+  redactHeaders,
+  redactUrl,
+  sanitizeAttributes,
+} from '@bug-smasher/shared';
+import { AdminStore } from '../../application/admin.store';
+import {
+  AdminRoute,
+  FilterAllOption,
+  formatBytes,
+  InspectorTab,
+  maskEmailAddress,
+} from '../../domain/view-models';
+
+interface OverlayRectPercent {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface KeyValuePair {
+  key: string;
+  value: string;
+}
+
+@Component({
+  selector: 'bs-bug-detail-page',
+  imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (store.selectedBug(); as bug) {
+      <header class="bs-page-header">
+        <div class="bs-stack" style="gap: 0.35rem">
+          <div class="bs-row">
+            <a [routerLink]="['/', routes.Bugs]" class="bs-mono" style="font-size: 0.82rem">
+              &larr; Back to Bug Queue
+            </a>
+            <span class="bs-badge">{{ bug.id }}</span>
+            <span class="bs-badge bs-badge-info">{{ bug.platform }}</span>
+            @if ((bug.wasmDiagnostics?.panicCount ?? 0) > 0) {
+              <span class="bs-badge bs-badge-wasm">
+                WASM Panic ({{ bug.wasmDiagnostics?.panicCount }})
+              </span>
+            }
+          </div>
+          <h1 class="bs-page-title" data-testid="bug-detail-title">{{ bug.title }}</h1>
+          <div class="bs-row bs-muted" style="font-size: 0.8rem">
+            <span>Created: {{ bug.createdAt }}</span>
+            @if (bug.reporterEmail; as email) {
+              <span>&bull; Reporter: {{ maskEmail(email) }}</span>
+            }
+          </div>
+        </div>
+
+        <div class="bs-row">
+          <div class="bs-field">
+            <label class="bs-label" for="detail-severity">Severity</label>
+            <select
+              id="detail-severity"
+              class="bs-select"
+              data-testid="detail-severity-select"
+              [ngModel]="bug.severity"
+              (ngModelChange)="onSeverityChange(bug.id, $event)"
+            >
+              @for (sev of severities; track sev) {
+                <option [value]="sev">{{ sev }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="bs-field">
+            <label class="bs-label" for="detail-status">Status</label>
+            <select
+              id="detail-status"
+              class="bs-select"
+              data-testid="detail-status-select"
+              [ngModel]="bug.status"
+              (ngModelChange)="onStatusChange(bug.id, $event)"
+            >
+              @for (st of statuses; track st) {
+                <option [value]="st">{{ st }}</option>
+              }
+            </select>
+          </div>
+        </div>
+      </header>
+
+      <!-- Interactive Screenshot + Captured Object Inspector -->
+      <section class="bs-detail-split" aria-label="Captured visual frame and object inspector">
+        <div class="bs-card">
+          <div class="bs-card-header">
+            <h2 class="bs-card-title">Captured Frame &amp; Interactive Object Overlays</h2>
+            @if (bug.captureTarget; as target) {
+              <span class="bs-badge bs-badge-accent">
+                {{ target.kind }} &bull; {{ target.objects.length }} captured objects
+              </span>
+            }
+          </div>
+
+          @if (store.bugTelemetry(); as telemetry) {
+            <div class="bs-screenshot-stage" data-testid="screenshot-stage">
+              <img
+                class="bs-screenshot-img"
+                [src]="telemetry.screenshotDataUrl"
+                [alt]="'Captured application frame for ' + bug.title"
+              />
+
+              @if (
+                bug.captureTarget?.boundingBox && (bug.captureTarget?.objects?.length ?? 0) > 1
+              ) {
+                @let marquee =
+                  toPercentRect(
+                    bug.captureTarget?.boundingBox,
+                    telemetry.screenshotWidth,
+                    telemetry.screenshotHeight
+                  );
+                <div
+                  class="bs-marquee-bounds"
+                  aria-hidden="true"
+                  [style.left.%]="marquee.left"
+                  [style.top.%]="marquee.top"
+                  [style.width.%]="marquee.width"
+                  [style.height.%]="marquee.height"
+                ></div>
+              }
+
+              @for (obj of store.capturedObjects(); track obj.id; let idx = $index) {
+                @if (obj.boundingBox) {
+                  @let rect =
+                    toPercentRect(
+                      obj.boundingBox,
+                      telemetry.screenshotWidth,
+                      telemetry.screenshotHeight
+                    );
+                  <button
+                    type="button"
+                    class="bs-overlay-box"
+                    [style.left.%]="rect.left"
+                    [style.top.%]="rect.top"
+                    [style.width.%]="rect.width"
+                    [style.height.%]="rect.height"
+                    [attr.aria-pressed]="store.selectedOverlayObject()?.id === obj.id"
+                    [attr.aria-label]="'Inspect captured object ' + (obj.label ?? obj.id)"
+                    [attr.data-testid]="'overlay-box-' + obj.id"
+                    (click)="store.selectOverlayObject(obj.id)"
+                  >
+                    <span class="bs-overlay-tag">#{{ idx + 1 }} {{ obj.tagName ?? obj.kind }}</span>
+                  </button>
+                }
+              }
+            </div>
+          } @else {
+            <p class="bs-muted">Loading captured screenshot frame...</p>
+          }
+        </div>
+
+        <aside class="bs-card" data-testid="object-inspector" aria-label="Captured object details">
+          <div class="bs-card-header">
+            <h2 class="bs-card-title">Captured Object Inspector</h2>
+            <span class="bs-badge">{{ store.capturedObjects().length }} items</span>
+          </div>
+
+          @if (store.capturedObjects().length > 0) {
+            <div class="bs-row" style="margin-block-end: 0.9rem">
+              @for (obj of store.capturedObjects(); track obj.id; let idx = $index) {
+                <button
+                  type="button"
+                  class="bs-btn bs-btn-sm"
+                  [class.bs-btn-primary]="store.selectedOverlayObject()?.id === obj.id"
+                  [attr.data-testid]="'inspector-pill-' + obj.id"
+                  (click)="store.selectOverlayObject(obj.id)"
+                >
+                  #{{ idx + 1 }} {{ obj.label ?? obj.id }}
+                </button>
+              }
+            </div>
+          }
+
+          @if (store.selectedOverlayObject(); as selectedObj) {
+            <div class="bs-stack">
+              <dl class="bs-kv-list">
+                <dt>Object ID</dt>
+                <dd data-testid="inspector-object-id">{{ selectedObj.id }}</dd>
+
+                <dt>Target Kind</dt>
+                <dd data-testid="inspector-object-kind">{{ selectedObj.kind }}</dd>
+
+                @if (selectedObj.label) {
+                  <dt>Label</dt>
+                  <dd data-testid="inspector-object-label">{{ selectedObj.label }}</dd>
+                }
+
+                @if (selectedObj.tagName) {
+                  <dt>Tag / Surface</dt>
+                  <dd>{{ selectedObj.tagName }}</dd>
+                }
+
+                @if (selectedObj.selector) {
+                  <dt>Selector</dt>
+                  <dd data-testid="inspector-object-selector">{{ selectedObj.selector }}</dd>
+                }
+
+                @if (selectedObj.boundingBox; as box) {
+                  <dt>Bounding Box</dt>
+                  <dd>{{ box.x }}, {{ box.y }} ({{ box.width }}&times;{{ box.height }} px)</dd>
+                }
+              </dl>
+
+              <div>
+                <div class="bs-label" style="margin-block-end: 0.45rem">
+                  Captured DOM / Canvas / 3D Scene Attributes
+                </div>
+                <dl class="bs-kv-list" data-testid="inspector-attributes">
+                  @for (pair of selectedObjectAttributes(); track pair.key) {
+                    <dt>{{ pair.key }}</dt>
+                    <dd>{{ pair.value }}</dd>
+                  } @empty {
+                    <dt>Attributes</dt>
+                    <dd class="bs-muted">None recorded</dd>
+                  }
+                </dl>
+              </div>
+            </div>
+          } @else {
+            <p class="bs-muted">No individual DOM or canvas objects attached to this capture.</p>
+          }
+        </aside>
+      </section>
+
+      <!-- Accessible Tabbed Diagnostics Panel -->
+      <section class="bs-card" aria-label="Telemetry and diagnostics">
+        <div role="tablist" aria-label="Bug diagnostics tabs" class="bs-tablist">
+          @for (tab of tabDefinitions; track tab.id) {
+            <button
+              type="button"
+              role="tab"
+              class="bs-tab"
+              [id]="'tab-' + tab.id"
+              [attr.aria-selected]="store.activeInspectorTab() === tab.id"
+              [attr.data-testid]="'tab-' + tab.id"
+              (click)="store.setInspectorTab(tab.id)"
+            >
+              {{ tab.label }}
+            </button>
+          }
+        </div>
+
+        <div
+          role="tabpanel"
+          [attr.aria-labelledby]="'tab-' + store.activeInspectorTab()"
+          class="bs-tabpanel-body"
+          data-testid="active-tabpanel"
+        >
+          @switch (store.activeInspectorTab()) {
+            @case (tabs.Overview) {
+              <div class="bs-grid-2">
+                <div class="bs-stack">
+                  <h3 class="bs-card-title">Report Summary</h3>
+                  <p style="margin: 0; color: var(--bs-text-secondary)">{{ bug.description }}</p>
+
+                  <h3 class="bs-card-title" style="margin-block-start: 0.5rem">
+                    Environment Metadata
+                  </h3>
+                  <dl class="bs-kv-list">
+                    <dt>Platform</dt>
+                    <dd>{{ bug.environment.platform }}</dd>
+                    <dt>App Version</dt>
+                    <dd>{{ bug.environment.appVersion ?? 'n/a' }}</dd>
+                    <dt>OS</dt>
+                    <dd>
+                      {{ bug.environment.osName ?? 'Unknown' }}
+                      {{ bug.environment.osVersion ?? '' }}
+                    </dd>
+                    <dt>Viewport</dt>
+                    <dd>
+                      {{ bug.environment.viewportWidth ?? 0 }}&times;{{
+                        bug.environment.viewportHeight ?? 0
+                      }}
+                      @ {{ bug.environment.devicePixelRatio ?? 1 }}x
+                    </dd>
+                    <dt>GPU Renderer</dt>
+                    <dd>{{ bug.environment.gpuRenderer ?? 'n/a' }}</dd>
+                    <dt>URL</dt>
+                    <dd>{{ safeUrl(bug.environment.url ?? '') || 'n/a' }}</dd>
+                  </dl>
+                </div>
+
+                <div class="bs-stack">
+                  <h3 class="bs-card-title">Verified GCS Artifacts (Attachment Download)</h3>
+                  @for (art of bug.artifacts; track art.artifactId) {
+                    <div class="bs-log-item bs-row-between">
+                      <div class="bs-stack" style="gap: 0.2rem">
+                        <strong class="bs-mono">{{ art.filename }}</strong>
+                        <span class="bs-muted" style="font-size: 0.75rem">
+                          {{ art.kind }} &bull; {{ art.mimeType }} &bull;
+                          {{ bytesLabel(art.sizeBytes) }} &bull; sha256:{{
+                            art.sha256.slice(0, 12)
+                          }}&hellip;
+                        </span>
+                      </div>
+                      <a
+                        class="bs-btn bs-btn-sm"
+                        [href]="store.getArtifactDownloadUrl(bug.id, art.artifactId)"
+                        [attr.download]="art.filename"
+                        [attr.data-testid]="'download-artifact-' + art.artifactId"
+                      >
+                        Download
+                      </a>
+                    </div>
+                  } @empty {
+                    <p class="bs-muted">No binary artifacts attached.</p>
+                  }
+                </div>
+              </div>
+            }
+
+            @case (tabs.AppLogs) {
+              <div class="bs-stack">
+                <div class="bs-row-between">
+                  <h3 class="bs-card-title">Captured Application &amp; Console Logs</h3>
+                  <div class="bs-row">
+                    <label class="bs-label" for="log-level-select">Level Filter</label>
+                    <select
+                      id="log-level-select"
+                      class="bs-select"
+                      style="inline-size: auto"
+                      data-testid="log-level-filter"
+                      [ngModel]="store.logLevelFilter()"
+                      (ngModelChange)="store.setLogLevelFilter($event)"
+                    >
+                      <option [value]="allOption">All Levels</option>
+                      @for (lvl of logLevels; track lvl) {
+                        <option [value]="lvl">{{ lvl }}</option>
+                      }
+                    </select>
+                  </div>
+                </div>
+
+                <div class="bs-log-list" data-testid="app-logs-list">
+                  @for (entry of store.filteredAppLogs(); track entry.timestamp + entry.message) {
+                    <div class="bs-log-item bs-stack" style="gap: 0.35rem">
+                      <div class="bs-row-between">
+                        <div class="bs-row">
+                          <span class="bs-badge" [class]="'bs-badge bs-badge-' + entry.level">
+                            {{ entry.level }}
+                          </span>
+                          <strong class="bs-mono">{{ entry.source }}</strong>
+                        </div>
+                        <span class="bs-mono bs-muted" style="font-size: 0.75rem">
+                          {{ entry.timestamp }}
+                        </span>
+                      </div>
+                      <div>{{ entry.message }}</div>
+                      @if (entry.stack) {
+                        <pre class="bs-code-block">{{ entry.stack }}</pre>
+                      }
+                    </div>
+                  } @empty {
+                    <p class="bs-muted">No log entries match the selected severity level.</p>
+                  }
+                </div>
+              </div>
+            }
+
+            @case (tabs.Network) {
+              <div class="bs-stack" data-testid="network-timeline">
+                <div class="bs-row-between">
+                  <h3 class="bs-card-title">Redacted Network Timeline</h3>
+                  <span class="bs-badge bs-badge-ok">Auth &amp; Token Headers Redacted</span>
+                </div>
+
+                @for (
+                  req of store.bugTelemetry()?.networkLogs ?? [];
+                  track req.timestamp + req.url
+                ) {
+                  <div class="bs-log-item bs-stack" style="gap: 0.4rem">
+                    <div class="bs-row-between">
+                      <div class="bs-row">
+                        <span class="bs-badge bs-badge-info">{{ req.method }}</span>
+                        <code style="word-break: break-all">{{ safeUrl(req.url) }}</code>
+                      </div>
+                      <div class="bs-row">
+                        <span
+                          class="bs-badge"
+                          [class.bs-badge-error]="req.status >= 400"
+                          [class.bs-badge-ok]="req.status >= 200 && req.status < 400"
+                        >
+                          HTTP {{ req.status }}
+                        </span>
+                        <span class="bs-mono bs-muted">{{ req.durationMs }} ms</span>
+                      </div>
+                    </div>
+
+                    @if (req.errorMessage) {
+                      <div style="color: var(--bs-danger); font-size: 0.8rem">
+                        {{ req.errorMessage }}
+                      </div>
+                    }
+
+                    @if (req.requestHeaders) {
+                      <dl class="bs-kv-list">
+                        @for (hdr of toHeaderPairs(req.requestHeaders); track hdr.key) {
+                          <dt>{{ hdr.key }}</dt>
+                          <dd>{{ hdr.value }}</dd>
+                        }
+                      </dl>
+                    }
+                  </div>
+                } @empty {
+                  <p class="bs-muted">No network spans recorded.</p>
+                }
+              </div>
+            }
+
+            @case (tabs.Wasm) {
+              @if (bug.wasmDiagnostics; as wasm) {
+                <div class="bs-stack" data-testid="wasm-diagnostics-panel">
+                  <div class="bs-grid-3">
+                    <div class="bs-log-item">
+                      <div class="bs-label">Total Linear Memory</div>
+                      <div style="font-size: 1.2rem; font-weight: 700; margin-block-start: 0.25rem">
+                        {{ bytesLabel(wasm.totalMemoryBytes) }}
+                      </div>
+                    </div>
+                    <div class="bs-log-item">
+                      <div class="bs-label">Rust / WASM Panics</div>
+                      <div
+                        style="font-size: 1.2rem; font-weight: 700; margin-block-start: 0.25rem; color: var(--bs-danger)"
+                      >
+                        {{ wasm.panicCount }}
+                      </div>
+                    </div>
+                    <div class="bs-log-item">
+                      <div class="bs-label">Loaded WASM Modules</div>
+                      <div style="font-size: 1.2rem; font-weight: 700; margin-block-start: 0.25rem">
+                        {{ wasm.modules.length }}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="bs-grid-2">
+                    @for (mod of wasm.modules; track mod.name) {
+                      <div class="bs-log-item bs-stack">
+                        <div class="bs-row-between">
+                          <strong class="bs-mono">{{ mod.name }}</strong>
+                          <span class="bs-badge bs-badge-wasm">v{{ mod.version ?? '0.0.0' }}</span>
+                        </div>
+                        <dl class="bs-kv-list">
+                          <dt>Linear Pages</dt>
+                          <dd>{{ mod.memoryPages }} pages ({{ bytesLabel(mod.memoryBytes) }})</dd>
+                          <dt>Func Table</dt>
+                          <dd>{{ mod.tableLength ?? 0 }} slots</dd>
+                          @if (mod.lastPanicLocation) {
+                            <dt>Panic Location</dt>
+                            <dd style="color: var(--bs-warn)">{{ mod.lastPanicLocation }}</dd>
+                          }
+                        </dl>
+                        @if (mod.lastPanicMessage) {
+                          <pre class="bs-code-block">{{ mod.lastPanicMessage }}</pre>
+                        }
+                      </div>
+                    }
+                  </div>
+
+                  @if (wasm.customState) {
+                    <div>
+                      <h4 class="bs-card-title" style="margin-block-end: 0.5rem">
+                        Registered WASM Custom State Snapshot
+                      </h4>
+                      <dl class="bs-kv-list">
+                        @for (entry of toCustomStatePairs(wasm.customState); track entry.key) {
+                          <dt>{{ entry.key }}</dt>
+                          <dd>{{ entry.value }}</dd>
+                        }
+                      </dl>
+                    </div>
+                  }
+                </div>
+              } @else {
+                <p class="bs-muted">No WebAssembly runtime diagnostics attached to this report.</p>
+              }
+            }
+
+            @case (tabs.Native) {
+              @if (store.bugTelemetry()?.nativeDiagnostics; as nativeDiag) {
+                <div class="bs-stack" data-testid="native-diagnostics-panel">
+                  <dl class="bs-kv-list">
+                    <dt>Host OS</dt>
+                    <dd>{{ nativeDiag.osName }} ({{ nativeDiag.osVersion }})</dd>
+                    <dt>wgpu Backend</dt>
+                    <dd>{{ nativeDiag.gpuBackend }}</dd>
+                    <dt>GPU Adapter</dt>
+                    <dd>{{ nativeDiag.adapterName }}</dd>
+                    @if (nativeDiag.exceptionCode) {
+                      <dt>Exception Code</dt>
+                      <dd style="color: var(--bs-danger)">{{ nativeDiag.exceptionCode }}</dd>
+                    }
+                    @if (nativeDiag.crashingThread) {
+                      <dt>Crashing Thread</dt>
+                      <dd>{{ nativeDiag.crashingThread }}</dd>
+                    }
+                  </dl>
+
+                  @if (nativeDiag.minidumpArtifactId; as dmpId) {
+                    <div>
+                      <a
+                        class="bs-btn bs-btn-sm"
+                        [href]="store.getArtifactDownloadUrl(bug.id, dmpId)"
+                        download
+                      >
+                        Download Windows MiniDump (.dmp)
+                      </a>
+                    </div>
+                  }
+
+                  <div>
+                    <h4 class="bs-card-title" style="margin-block-end: 0.5rem">
+                      Native Framebuffer &amp; wgpu Breadcrumbs
+                    </h4>
+                    <div class="bs-log-list">
+                      @for (crumb of nativeDiag.breadcrumbs; track crumb) {
+                        <div class="bs-log-item bs-mono">{{ crumb }}</div>
+                      }
+                    </div>
+                  </div>
+                </div>
+              } @else {
+                <p class="bs-muted">No native crash dump diagnostics attached.</p>
+              }
+            }
+
+            @case (tabs.Comments) {
+              <div class="bs-stack" data-testid="comments-panel">
+                <div class="bs-log-list">
+                  @for (cmt of store.bugComments(); track cmt.id) {
+                    <div class="bs-log-item bs-stack" style="gap: 0.3rem">
+                      <div class="bs-row-between">
+                        <div class="bs-row">
+                          <strong>{{ cmt.authorName }}</strong>
+                          @if (cmt.authorType === authorTypes.Agent) {
+                            <span class="bs-badge bs-badge-agent">MCP AI Agent</span>
+                          } @else {
+                            <span class="bs-badge">{{ cmt.authorType }}</span>
+                          }
+                        </div>
+                        <span class="bs-mono bs-muted" style="font-size: 0.75rem">
+                          {{ cmt.createdAt }}
+                        </span>
+                      </div>
+                      <p style="margin: 0">{{ cmt.body }}</p>
+                    </div>
+                  } @empty {
+                    <p class="bs-muted">No triage notes or AI MCP annotations yet.</p>
+                  }
+                </div>
+
+                <form class="bs-stack" (ngSubmit)="onCommentSubmit()">
+                  <div class="bs-field">
+                    <label class="bs-label" for="new-comment-body">
+                      Add Triage Comment / Engineering Note
+                    </label>
+                    <textarea
+                      id="new-comment-body"
+                      name="commentBody"
+                      class="bs-textarea"
+                      data-testid="comment-input"
+                      placeholder="Document reproduction findings or fix PR..."
+                      [ngModel]="draftComment()"
+                      (ngModelChange)="draftComment.set($event)"
+                    ></textarea>
+                  </div>
+                  <div>
+                    <button
+                      type="submit"
+                      class="bs-btn bs-btn-primary"
+                      data-testid="comment-submit-btn"
+                      [disabled]="store.commentSubmitting() || !draftComment().trim()"
+                    >
+                      Post Triage Comment
+                    </button>
+                  </div>
+                </form>
+              </div>
+            }
+          }
+        </div>
+      </section>
+    } @else {
+      <section class="bs-card">
+        <p class="bs-muted">Select a bug report from the queue to inspect live telemetry.</p>
+        <a [routerLink]="['/', routes.Bugs]" class="bs-btn bs-btn-sm">Return to Bug Queue</a>
+      </section>
+    }
+  `,
+})
+export class BugDetailPageComponent implements OnInit {
+  readonly store = inject(AdminStore);
+  private readonly route = inject(ActivatedRoute);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly routes = AdminRoute;
+  readonly tabs = InspectorTab;
+  readonly allOption = FilterAllOption.All;
+  readonly authorTypes = CommentAuthorType;
+  readonly draftComment = signal<string>('');
+
+  readonly severities: readonly BugSeverity[] = [
+    BugSeverity.Critical,
+    BugSeverity.High,
+    BugSeverity.Medium,
+    BugSeverity.Low,
+  ];
+
+  readonly statuses: readonly BugStatus[] = [
+    BugStatus.Open,
+    BugStatus.InProgress,
+    BugStatus.Resolved,
+    BugStatus.Closed,
+    BugStatus.WontFix,
+  ];
+
+  readonly logLevels: readonly LogLevel[] = [
+    LogLevel.Trace,
+    LogLevel.Debug,
+    LogLevel.Info,
+    LogLevel.Warn,
+    LogLevel.Error,
+    LogLevel.Fatal,
+  ];
+
+  readonly tabDefinitions: ReadonlyArray<{ id: InspectorTab; label: string }> = [
+    { id: InspectorTab.Overview, label: 'Overview & Env' },
+    { id: InspectorTab.AppLogs, label: 'App Logs' },
+    { id: InspectorTab.Network, label: 'Network' },
+    { id: InspectorTab.Wasm, label: 'WASM Diagnostics' },
+    { id: InspectorTab.Native, label: 'Native Diagnostics' },
+    { id: InspectorTab.Comments, label: 'Comments & AI Notes' },
+  ];
+
+  readonly selectedObjectAttributes = computed<KeyValuePair[]>(() => {
+    const obj = this.store.selectedOverlayObject();
+    if (!obj) {
+      return [];
+    }
+    const sanitized = sanitizeAttributes(obj.attributes);
+    return Object.entries(sanitized).map(([key, value]) => ({
+      key,
+      value: String(value),
+    }));
+  });
+
+  ngOnInit(): void {
+    const sub = this.route.paramMap.subscribe((params) => {
+      const id = params.get('id');
+      if (id) {
+        void this.store.openBugDetail(id);
+      } else if (!this.store.selectedBugId() && this.store.allBugs()[0]) {
+        void this.store.openBugDetail(this.store.allBugs()[0].id);
+      }
+    });
+    this.destroyRef.onDestroy(() => sub.unsubscribe());
+  }
+
+  maskEmail(email: string): string {
+    return maskEmailAddress(email);
+  }
+
+  bytesLabel(bytes: number): string {
+    return formatBytes(bytes);
+  }
+
+  safeUrl(url: string): string {
+    return redactUrl(url);
+  }
+
+  toHeaderPairs(headers: Record<string, string>): KeyValuePair[] {
+    const clean = redactHeaders(headers);
+    return Object.entries(clean).map(([key, value]) => ({ key, value }));
+  }
+
+  toCustomStatePairs(state: Record<string, string | number | boolean | null>): KeyValuePair[] {
+    const clean = sanitizeAttributes(state);
+    return Object.entries(clean).map(([key, value]) => ({ key, value: String(value) }));
+  }
+
+  toPercentRect(
+    box: BoundingBox | undefined,
+    stageWidth: number,
+    stageHeight: number,
+  ): OverlayRectPercent {
+    if (!box || stageWidth <= 0 || stageHeight <= 0) {
+      return { left: 0, top: 0, width: 0, height: 0 };
+    }
+    const clamp = (val: number): number => Math.max(0, Math.min(100, val));
+    return {
+      left: clamp((box.x / stageWidth) * 100),
+      top: clamp((box.y / stageHeight) * 100),
+      width: clamp((box.width / stageWidth) * 100),
+      height: clamp((box.height / stageHeight) * 100),
+    };
+  }
+
+  async onSeverityChange(bugId: string, severity: BugSeverity): Promise<void> {
+    await this.store.triageBug(bugId, { severity });
+  }
+
+  async onStatusChange(bugId: string, status: BugStatus): Promise<void> {
+    await this.store.triageBug(bugId, { status });
+  }
+
+  async onCommentSubmit(): Promise<void> {
+    const text = this.draftComment();
+    if (!text.trim()) {
+      return;
+    }
+    await this.store.submitComment(text);
+    this.draftComment.set('');
+  }
+}

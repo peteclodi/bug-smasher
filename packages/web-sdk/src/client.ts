@@ -1,0 +1,513 @@
+import {
+  ArtifactKind,
+  ArtifactMimeType,
+  BugPlatform,
+  BugSeverity,
+  BugStatus,
+  IngestBugResponseSchema,
+  LogLevel,
+  MAX_ARTIFACT_BYTES,
+  MAX_BUG_TOTAL_BYTES,
+  redactPii,
+  redactUrl,
+} from '@bug-smasher/shared';
+import type {
+  AppLogEntry,
+  ArtifactManifestItem,
+  CaptureTarget,
+  EnvironmentInfo,
+  FinalizeBugRequest,
+  IngestBugRequest,
+  NetworkLogEntry,
+  WasmDiagnosticsSummary,
+} from '@bug-smasher/shared';
+import { LogCapture } from './log-capture.js';
+import type { LogAttributes } from './log-capture.js';
+import { NetworkCapture } from './network-capture.js';
+import { ObjectPicker } from './object-picker.js';
+import type { CanvasObjectProvider } from './object-picker.js';
+import { captureScreenshot } from './screenshot.js';
+import type { ScreenshotCaptureOptions, ScreenshotResult } from './screenshot.js';
+import { WasmCapture } from './wasm-capture.js';
+import type { WasmBridge } from './wasm-capture.js';
+
+export enum SubmissionStage {
+  Preparing = 'preparing',
+  Hashing = 'hashing',
+  Creating = 'creating',
+  Uploading = 'uploading',
+  Finalizing = 'finalizing',
+  Completed = 'completed',
+  Failed = 'failed',
+}
+
+export interface BugSmasherClientConfig {
+  endpoint: string;
+  ingestKey: string;
+  projectId?: string;
+  appVersion?: string;
+  platform?: BugPlatform;
+  environmentOverrides?: Partial<EnvironmentInfo>;
+  captureConsole?: boolean;
+  captureNetwork?: boolean;
+  captureWasm?: boolean;
+  maxLogEntries?: number;
+  maxNetworkEntries?: number;
+  fetchImpl?: typeof fetch;
+  screenshotProvider?: ScreenshotCaptureOptions['customCapture'];
+}
+
+export interface SubmitBugInput {
+  title: string;
+  description: string;
+  severity: BugSeverity;
+  captureTarget?: CaptureTarget;
+  includeScreenshot?: boolean;
+  includeAppLogs?: boolean;
+  includeNetworkLogs?: boolean;
+  includeWasmDiagnostics?: boolean;
+  screenshot?: ScreenshotResult;
+  tags?: string[];
+  reporterEmail?: string;
+  onProgress?: (stage: SubmissionStage, detail?: string) => void;
+}
+
+export interface SubmitBugResult {
+  bugId: string;
+  status: BugStatus;
+  uploadedArtifactIds: string[];
+  createdAt: string;
+}
+
+interface PendingArtifact {
+  manifest: ArtifactManifestItem;
+  bytes: Uint8Array;
+}
+
+function normalizeEndpoint(endpoint: string): string {
+  return endpoint.trim().replace(/\/+$/, '');
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (const byte of bytes) {
+    out += byte.toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle) {
+    throw new Error('Web Crypto API (crypto.subtle) is required for artifact SHA-256 hashing');
+  }
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', toArrayBuffer(bytes));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function encodeJsonBytes(payload: unknown): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify(payload));
+}
+
+function generateArtifactId(prefix: string): string {
+  if (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.randomUUID === 'function'
+  ) {
+    return `${prefix}-${globalThis.crypto.randomUUID()}`.slice(0, 128);
+  }
+  const rand = Math.random().toString(36).slice(2, 12);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`.slice(0, 128);
+}
+
+export class BugSmasherClient {
+  private readonly endpoint: string;
+  private readonly ingestKey: string;
+  private readonly projectId?: string;
+  private readonly appVersion?: string;
+  private readonly platformOverride?: BugPlatform;
+  private readonly environmentOverrides?: Partial<EnvironmentInfo>;
+  private readonly screenshotProvider?: ScreenshotCaptureOptions['customCapture'];
+  private readonly transportFetch: typeof fetch;
+
+  private readonly logCapture: LogCapture;
+  private readonly networkCapture: NetworkCapture;
+  private readonly wasmCapture: WasmCapture;
+  private readonly objectPicker: ObjectPicker;
+  private destroyed = false;
+
+  public constructor(config: BugSmasherClientConfig) {
+    this.endpoint = normalizeEndpoint(config.endpoint);
+    if (this.endpoint.length === 0) {
+      throw new Error('BugSmasherClient endpoint must not be empty');
+    }
+    this.ingestKey = config.ingestKey.trim();
+    if (this.ingestKey.length === 0) {
+      throw new Error('BugSmasherClient ingestKey must not be empty');
+    }
+
+    this.projectId = config.projectId;
+    this.appVersion = config.appVersion;
+    this.platformOverride = config.platform;
+    this.environmentOverrides = config.environmentOverrides;
+    this.screenshotProvider = config.screenshotProvider;
+
+    // Preserve unpatched fetch before installing network telemetry.
+    if (config.fetchImpl) {
+      this.transportFetch = config.fetchImpl;
+    } else if (typeof globalThis.fetch === 'function') {
+      this.transportFetch = globalThis.fetch.bind(globalThis);
+    } else {
+      this.transportFetch = (): Promise<Response> =>
+        Promise.reject(new Error('Fetch API is not available in this environment'));
+    }
+
+    this.logCapture = new LogCapture({
+      maxEntries: config.maxLogEntries ?? 500,
+      captureConsole: config.captureConsole ?? true,
+      captureGlobalErrors: config.captureConsole ?? true,
+    });
+    this.networkCapture = new NetworkCapture({
+      maxEntries: config.maxNetworkEntries ?? 200,
+      ignoreUrlPrefixes: [this.endpoint],
+    });
+    this.wasmCapture = new WasmCapture();
+    this.objectPicker = new ObjectPicker();
+
+    if (config.captureConsole ?? true) {
+      this.logCapture.install();
+    }
+    if (config.captureNetwork ?? true) {
+      this.networkCapture.install();
+    }
+    if (config.captureWasm ?? true) {
+      this.wasmCapture.install();
+    }
+  }
+
+  public registerObjectProvider(provider: CanvasObjectProvider): () => void {
+    return this.objectPicker.registerObjectProvider(provider);
+  }
+
+  public registerWasmBridge(bridge: WasmBridge): () => void {
+    return this.wasmCapture.registerWasmBridge(bridge);
+  }
+
+  public getObjectPicker(): ObjectPicker {
+    return this.objectPicker;
+  }
+
+  public log(
+    level: LogLevel,
+    source: string,
+    message: string,
+    attributes?: LogAttributes,
+    stack?: string,
+  ): void {
+    this.logCapture.log(level, source, message, attributes, stack);
+  }
+
+  public getAppLogs(): AppLogEntry[] {
+    return this.logCapture.getEntries();
+  }
+
+  public getNetworkLogs(): NetworkLogEntry[] {
+    return this.networkCapture.getEntries();
+  }
+
+  public getWasmDiagnostics(): WasmDiagnosticsSummary {
+    return this.wasmCapture.captureWasmDiagnostics();
+  }
+
+  public collectEnvironment(): EnvironmentInfo {
+    const wasmDiag = this.wasmCapture.captureWasmDiagnostics();
+    const detectedPlatform =
+      this.platformOverride ?? (wasmDiag.modules.length > 0 ? BugPlatform.Wasm : BugPlatform.Web);
+
+    const env: EnvironmentInfo = {
+      platform: detectedPlatform,
+    };
+
+    if (this.appVersion) {
+      env.appVersion = this.appVersion.slice(0, 128);
+    }
+    if (typeof navigator !== 'undefined') {
+      if (navigator.userAgent) {
+        env.userAgent = navigator.userAgent.slice(0, 512);
+      }
+      if (navigator.language) {
+        env.locale = navigator.language.slice(0, 64);
+      }
+      if (typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency > 0) {
+        env.cpuCores = Math.min(1024, Math.trunc(navigator.hardwareConcurrency));
+      }
+    }
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz) {
+        env.timezone = tz.slice(0, 64);
+      }
+    } catch {
+      // Ignore environments without Intl timezone support
+    }
+    if (typeof window !== 'undefined') {
+      if (window.location?.href) {
+        env.url = redactUrl(window.location.href).slice(0, 2048);
+      }
+      if (typeof window.innerWidth === 'number' && window.innerWidth >= 0) {
+        env.viewportWidth = Math.trunc(window.innerWidth);
+      }
+      if (typeof window.innerHeight === 'number' && window.innerHeight >= 0) {
+        env.viewportHeight = Math.trunc(window.innerHeight);
+      }
+      if (
+        typeof window.devicePixelRatio === 'number' &&
+        window.devicePixelRatio > 0 &&
+        window.devicePixelRatio <= 16
+      ) {
+        env.devicePixelRatio = window.devicePixelRatio;
+      }
+    }
+
+    return {
+      ...env,
+      ...this.environmentOverrides,
+      platform: this.environmentOverrides?.platform ?? env.platform,
+    };
+  }
+
+  public captureScreenshot(options: ScreenshotCaptureOptions = {}): Promise<ScreenshotResult> {
+    return captureScreenshot({
+      customCapture: this.screenshotProvider,
+      ...options,
+    });
+  }
+
+  public async captureAndSubmit(input: SubmitBugInput): Promise<SubmitBugResult> {
+    if (this.destroyed) {
+      throw new Error('BugSmasherClient has been destroyed');
+    }
+
+    const title = redactPii(input.title.trim()).slice(0, 256);
+    if (title.length === 0) {
+      throw new Error('Bug report title is required');
+    }
+    const description = redactPii(input.description.trim()).slice(0, 32768);
+
+    const includeScreenshot = input.includeScreenshot ?? true;
+    const includeAppLogs = input.includeAppLogs ?? true;
+    const includeNetworkLogs = input.includeNetworkLogs ?? true;
+    const includeWasmDiagnostics = input.includeWasmDiagnostics ?? true;
+
+    const notify = (stage: SubmissionStage, detail?: string): void => {
+      input.onProgress?.(stage, detail);
+    };
+
+    try {
+      notify(SubmissionStage.Preparing, 'Collecting diagnostics and artifacts');
+
+      const wasmDiagnostics = includeWasmDiagnostics
+        ? this.wasmCapture.captureWasmDiagnostics()
+        : undefined;
+      const bridgeLogs = includeWasmDiagnostics ? this.wasmCapture.consumeBridgeLogs() : [];
+      const appLogs = includeAppLogs ? [...this.logCapture.getEntries(), ...bridgeLogs] : undefined;
+      const networkLogs = includeNetworkLogs ? this.networkCapture.getEntries() : undefined;
+      const environment = this.collectEnvironment();
+      const platform =
+        this.platformOverride ??
+        this.environmentOverrides?.platform ??
+        (wasmDiagnostics && wasmDiagnostics.modules.length > 0
+          ? BugPlatform.Wasm
+          : BugPlatform.Web);
+
+      const pendingArtifacts: PendingArtifact[] = [];
+      let totalArtifactBytes = 0;
+
+      notify(SubmissionStage.Hashing, 'Computing SHA-256 artifact checksums');
+
+      const tryAddArtifact = async (
+        kind: ArtifactKind,
+        filename: string,
+        mimeType: ArtifactMimeType,
+        bytes: Uint8Array,
+      ): Promise<void> => {
+        if (bytes.byteLength === 0 || bytes.byteLength > MAX_ARTIFACT_BYTES) {
+          return;
+        }
+        if (totalArtifactBytes + bytes.byteLength > MAX_BUG_TOTAL_BYTES) {
+          return;
+        }
+        const sha256 = await sha256Hex(bytes);
+        totalArtifactBytes += bytes.byteLength;
+        pendingArtifacts.push({
+          manifest: {
+            artifactId: generateArtifactId(kind),
+            kind,
+            filename,
+            mimeType,
+            sizeBytes: bytes.byteLength,
+            sha256,
+          },
+          bytes,
+        });
+      };
+
+      if (includeScreenshot) {
+        const screenshot =
+          input.screenshot ??
+          (await this.captureScreenshot({ crop: input.captureTarget?.boundingBox }));
+        await tryAddArtifact(
+          ArtifactKind.Screenshot,
+          'screenshot.png',
+          ArtifactMimeType.Png,
+          screenshot.bytes,
+        );
+      }
+
+      if (appLogs && appLogs.length > 0) {
+        await tryAddArtifact(
+          ArtifactKind.AppLogs,
+          'app-logs.json',
+          ArtifactMimeType.Json,
+          encodeJsonBytes(appLogs),
+        );
+      }
+
+      if (networkLogs && networkLogs.length > 0) {
+        await tryAddArtifact(
+          ArtifactKind.NetworkLogs,
+          'network-logs.json',
+          ArtifactMimeType.Json,
+          encodeJsonBytes(networkLogs),
+        );
+      }
+
+      if (
+        wasmDiagnostics &&
+        (wasmDiagnostics.modules.length > 0 ||
+          wasmDiagnostics.panicCount > 0 ||
+          (wasmDiagnostics.customState && Object.keys(wasmDiagnostics.customState).length > 0))
+      ) {
+        await tryAddArtifact(
+          ArtifactKind.WasmDiagnostics,
+          'wasm-diagnostics.json',
+          ArtifactMimeType.Json,
+          encodeJsonBytes(wasmDiagnostics),
+        );
+      }
+
+      const payload: IngestBugRequest = {
+        projectId: this.projectId,
+        title,
+        description,
+        severity: input.severity,
+        platform,
+        environment,
+        captureTarget: input.captureTarget,
+        wasmDiagnostics,
+        appLogs,
+        networkLogs,
+        artifacts: pendingArtifacts.map((item) => item.manifest),
+        tags: input.tags,
+        reporterEmail: input.reporterEmail,
+      };
+
+      notify(SubmissionStage.Creating, 'Creating bug report record');
+      const createResponse = await this.transportFetch(`${this.endpoint}/api/v1/ingest/bugs`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Bug-Smasher-Key': this.ingestKey,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!createResponse.ok) {
+        throw new Error(`Bug Smasher ingest failed with HTTP ${createResponse.status}`);
+      }
+
+      const parsedCreate = IngestBugResponseSchema.parse(await createResponse.json());
+      const artifactById = new Map<string, PendingArtifact>();
+      for (const item of pendingArtifacts) {
+        artifactById.set(item.manifest.artifactId, item);
+      }
+
+      const uploadedArtifactIds: string[] = [];
+      if (parsedCreate.uploadGrants.length > 0) {
+        notify(
+          SubmissionStage.Uploading,
+          `Uploading ${parsedCreate.uploadGrants.length} artifact(s)`,
+        );
+      }
+
+      for (const grant of parsedCreate.uploadGrants) {
+        const artifact = artifactById.get(grant.artifactId);
+        if (!artifact) {
+          continue;
+        }
+        const uploadResponse = await this.transportFetch(grant.uploadUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': artifact.manifest.mimeType,
+          },
+          body: toArrayBuffer(artifact.bytes),
+        });
+        if (!uploadResponse.ok) {
+          throw new Error(
+            `Artifact upload failed for ${artifact.manifest.filename} (HTTP ${uploadResponse.status})`,
+          );
+        }
+        uploadedArtifactIds.push(grant.artifactId);
+      }
+
+      notify(SubmissionStage.Finalizing, 'Finalizing bug report');
+      const finalizePayload: FinalizeBugRequest = {
+        bugId: parsedCreate.bugId,
+        uploadedArtifactIds,
+      };
+      const finalizeResponse = await this.transportFetch(
+        `${this.endpoint}/api/v1/ingest/bugs/${encodeURIComponent(parsedCreate.bugId)}/finalize`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Bug-Smasher-Key': this.ingestKey,
+          },
+          body: JSON.stringify(finalizePayload),
+        },
+      );
+
+      if (!finalizeResponse.ok) {
+        throw new Error(`Bug Smasher finalize failed with HTTP ${finalizeResponse.status}`);
+      }
+
+      notify(SubmissionStage.Completed, `Submitted bug ${parsedCreate.bugId}`);
+      return {
+        bugId: parsedCreate.bugId,
+        status: parsedCreate.status,
+        uploadedArtifactIds,
+        createdAt: parsedCreate.createdAt,
+      };
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Bug submission failed';
+      notify(SubmissionStage.Failed, message);
+      throw error;
+    }
+  }
+
+  public destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.destroyed = true;
+    this.objectPicker.cancel();
+    this.logCapture.dispose();
+    this.networkCapture.dispose();
+    this.wasmCapture.dispose();
+  }
+}

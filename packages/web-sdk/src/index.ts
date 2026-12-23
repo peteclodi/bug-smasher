@@ -1,1 +1,52 @@
-export const WEB_SDK_VERSION = '0.1.0';
+export {
+  ArtifactKind,
+  ArtifactMimeType,
+  BugPlatform,
+  BugSeverity,
+  BugStatus,
+  CaptureTargetKind,
+  LogLevel,
+  WidgetCorner,
+  WidgetTheme,
+} from '@bug-smasher/shared';
+
+export { RingBuffer } from './ring-buffer.js';
+
+export { LogCapture } from './log-capture.js';
+export type { LogAttributeValue, LogAttributes, LogCaptureOptions } from './log-capture.js';
+
+export { NetworkCapture } from './network-capture.js';
+export type { NetworkCaptureOptions } from './network-capture.js';
+
+export { WasmCapture, detectWasmSimdSupport, installWasmTelemetry } from './wasm-capture.js';
+export type {
+  WasmBridge,
+  WasmBridgeDiagnostics,
+  WasmStateRecord,
+  WasmStateValue,
+} from './wasm-capture.js';
+
+export {
+  ObjectPicker,
+  PickerMode,
+  buildSafeCssSelector,
+  computeUnionBoundingBox,
+  describeDomElement,
+  rectsIntersect,
+} from './object-picker.js';
+export type { CanvasObjectProvider, ObjectPickerStartOptions } from './object-picker.js';
+
+export { captureScreenshot, createFallbackPngBytes } from './screenshot.js';
+export type { ScreenshotCaptureOptions, ScreenshotResult } from './screenshot.js';
+
+export { BugSmasherClient, SubmissionStage, sha256Hex } from './client.js';
+export type { BugSmasherClientConfig, SubmitBugInput, SubmitBugResult } from './client.js';
+
+export {
+  BUG_SMASHER_WIDGET_TAG,
+  BugSmasherWidgetElement,
+  WidgetCaptureMode,
+  mountBugSmasherWidget,
+  registerBugSmasherWidgetElement,
+} from './widget.js';
+export type { BugSmasherWidgetConfig, MountedBugSmasherWidget } from './widget.js';

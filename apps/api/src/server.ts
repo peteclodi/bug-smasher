@@ -1,0 +1,745 @@
+import type { AddressInfo } from 'node:net';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import fastifyCookie from '@fastify/cookie';
+import fastifyCors from '@fastify/cors';
+import fastifyHelmet from '@fastify/helmet';
+import fastifyRateLimit from '@fastify/rate-limit';
+import { z } from 'zod';
+import {
+  ArtifactMimeType,
+  BugPlatform,
+  BugSeverity,
+  BugStatus,
+  CommentAuthorType,
+  MAX_ARTIFACT_BYTES,
+  McpScope,
+  WidgetConfigSchema,
+} from '@bug-smasher/shared';
+import {
+  AppError,
+  AppErrorCode,
+  SnippetTarget,
+  type ArtifactStoragePort,
+  type AuthVerifierPort,
+  type BugRepositoryPort,
+  type SessionRecord,
+} from './domain/ports.js';
+import {
+  AuthMode,
+  loadConfig,
+  RepositoryMode,
+  StorageMode,
+  type ApiConfig,
+} from './infrastructure/config.js';
+import { InMemoryBugRepository } from './infrastructure/in-memory-repository.js';
+import { FirestoreBugRepository } from './infrastructure/firestore-repository.js';
+import { LocalFsArtifactStorage } from './infrastructure/local-fs-storage.js';
+import { GcsArtifactStorage } from './infrastructure/gcs-storage.js';
+import { FirebaseAuthVerifier, LocalDevAuthVerifier } from './infrastructure/auth-verifier.js';
+import {
+  buildCsrfCookieOptions,
+  buildSessionCookieOptions,
+  CSRF_HEADER_NAME,
+  generateSecureToken,
+  getCsrfCookieName,
+  getSessionCookieName,
+  INGEST_KEY_HEADER_NAME,
+  SESSION_TTL_SECONDS,
+  signSessionId,
+  validateCsrfToken,
+  verifySignedSessionId,
+} from './security/cookies-and-csrf.js';
+import {
+  BugService,
+  sanitizeDownloadFilename,
+  type AuditActor,
+} from './application/bug-service.js';
+import {
+  handleMcpHttpRequest,
+  invokeMcpToolForAdmin,
+  MCP_TOOL_CATALOG,
+  type McpPrincipal,
+} from './mcp/mcp-server.js';
+
+export const API_VERSION = '0.1.0';
+
+const STRICT_CSP_VALUE =
+  "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'";
+const PERMISSIONS_POLICY_VALUE = 'camera=(), microphone=(), geolocation=()';
+const STATE_CHANGING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+
+const CreateSessionBodySchema = z.object({
+  idToken: z.string().min(1).max(8192),
+});
+
+const CreateProjectBodySchema = z.object({
+  name: z.string().min(1).max(128),
+  slug: z.string().min(1).max(64).optional(),
+  platform: z.enum(BugPlatform),
+  widgetConfig: WidgetConfigSchema.partial().optional(),
+});
+
+const UpdateProjectBodySchema = z.object({
+  name: z.string().min(1).max(128).optional(),
+  platform: z.enum(BugPlatform).optional(),
+  widgetConfig: WidgetConfigSchema.partial().optional(),
+});
+
+const SnippetQuerySchema = z.object({
+  target: z.enum(SnippetTarget).default(SnippetTarget.Web),
+});
+
+const BugSearchQuerySchema = z.object({
+  projectId: z.string().min(1).max(128).optional(),
+  platform: z.enum(BugPlatform).optional(),
+  status: z.enum(BugStatus).optional(),
+  severity: z.enum(BugSeverity).optional(),
+  hasWasmError: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
+  query: z.string().max(256).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
+
+const UpdateBugBodySchema = z.object({
+  title: z.string().min(1).max(256).optional(),
+  description: z.string().max(32768).optional(),
+  status: z.enum(BugStatus).optional(),
+  severity: z.enum(BugSeverity).optional(),
+  tags: z.array(z.string().min(1).max(64)).max(32).optional(),
+  assignee: z.string().max(128).nullable().optional(),
+});
+
+const CreateCommentBodySchema = z.object({
+  body: z.string().min(1).max(16384),
+});
+
+const CreateMcpKeyBodySchema = z.object({
+  projectId: z.string().min(1).max(128),
+  name: z.string().min(1).max(128),
+  scopes: z.array(z.enum(McpScope)).min(1),
+});
+
+const McpKeyQuerySchema = z.object({
+  projectId: z.string().min(1).max(128).optional(),
+});
+
+const McpPlaygroundInvokeSchema = z.object({
+  toolName: z.string().min(1).max(128),
+  arguments: z.unknown().optional(),
+});
+
+export interface CreateAppOptions {
+  config?: Partial<ApiConfig>;
+  repository?: BugRepositoryPort;
+  storage?: ArtifactStoragePort;
+  authVerifier?: AuthVerifierPort;
+  logger?: boolean;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    authSession?: SessionRecord;
+  }
+}
+
+function getHeaderString(value: string | string[] | undefined): string | undefined {
+  if (Array.isArray(value)) {
+    return value[0];
+  }
+  return value;
+}
+
+function isIngestPath(url: string): boolean {
+  return url.startsWith('/api/v1/ingest/');
+}
+
+function isProtectedNoStorePath(url: string): boolean {
+  return url.startsWith('/api/auth') || url.startsWith('/api/v1/') || url.startsWith('/mcp');
+}
+
+function buildDefaultRepository(config: ApiConfig): BugRepositoryPort {
+  if (config.repositoryMode === RepositoryMode.Firestore) {
+    return new FirestoreBugRepository({ projectId: config.firestoreProjectId });
+  }
+  const seed =
+    config.seedDemoProject && config.demoIngestKey
+      ? { ingestKey: config.demoIngestKey }
+      : undefined;
+  return new InMemoryBugRepository(seed);
+}
+
+function buildDefaultStorage(config: ApiConfig): ArtifactStoragePort {
+  if (config.storageMode === StorageMode.Gcs) {
+    if (!config.gcsBucket) {
+      throw new Error('GCS_BUCKET is required when STORAGE_MODE=gcs');
+    }
+    return new GcsArtifactStorage({ bucketName: config.gcsBucket });
+  }
+  return new LocalFsArtifactStorage({
+    sandboxDir: config.localStorageDir,
+    uploadTokenSecret: config.uploadTokenSecret,
+  });
+}
+
+function buildDefaultAuthVerifier(config: ApiConfig): AuthVerifierPort {
+  if (config.authMode === AuthMode.Firebase) {
+    return new FirebaseAuthVerifier({
+      adminEmails: config.adminEmails,
+      projectId: config.firestoreProjectId,
+    });
+  }
+  return new LocalDevAuthVerifier();
+}
+
+function resolveRuntimeBaseUrl(app: FastifyInstance, config: ApiConfig): string {
+  if (config.publicBaseUrl && !config.publicBaseUrl.endsWith(':0')) {
+    return config.publicBaseUrl;
+  }
+  const addr = app.server.address();
+  if (addr && typeof addr === 'object') {
+    const info = addr as AddressInfo;
+    const host = info.address === '::' || info.address === '0.0.0.0' ? '127.0.0.1' : info.address;
+    return `http://${host}:${info.port}`;
+  }
+  return config.publicBaseUrl;
+}
+
+export async function createApp(options: CreateAppOptions = {}): Promise<FastifyInstance> {
+  const baseConfig = loadConfig();
+  const config: ApiConfig = {
+    ...baseConfig,
+    ...(options.config ?? {}),
+  };
+
+  const repository = options.repository ?? buildDefaultRepository(config);
+  const storage = options.storage ?? buildDefaultStorage(config);
+  const authVerifier = options.authVerifier ?? buildDefaultAuthVerifier(config);
+  const bugService = new BugService(repository, storage);
+
+  const sessionCookieName = getSessionCookieName(config.cookieSecure);
+  const csrfCookieName = getCsrfCookieName(config.cookieSecure);
+  const adminAllowedOrigins = new Set(config.adminAllowedOrigins);
+
+  const app = Fastify({
+    routerOptions: {
+      maxParamLength: 2048,
+    },
+    logger:
+      options.logger === true
+        ? {
+            redact: {
+              paths: [
+                'req.headers.authorization',
+                'req.headers.cookie',
+                'req.headers["x-csrf-token"]',
+                'req.headers["x-bug-smasher-key"]',
+                'res.headers["set-cookie"]',
+              ],
+              censor: '[REDACTED]',
+            },
+          }
+        : false,
+    bodyLimit: 2 * 1024 * 1024,
+  });
+
+  await app.register(fastifyCookie);
+
+  await app.register(fastifyHelmet, {
+    global: true,
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'self'"],
+      },
+    },
+    frameguard: { action: 'deny' },
+    noSniff: true,
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  });
+
+  await app.register(fastifyRateLimit, {
+    global: true,
+    max: config.rateLimitMax,
+    timeWindow: config.rateLimitWindowMs,
+    errorResponseBuilder: () =>
+      new AppError(429, AppErrorCode.TooManyRequests, 'Rate limit exceeded. Please retry later.'),
+  });
+
+  async function isOriginAllowed(origin: string, url: string): Promise<boolean> {
+    if (isIngestPath(url)) {
+      const ingestOrigins = await bugService.getAllowedIngestOrigins();
+      return ingestOrigins.has(origin);
+    }
+    return adminAllowedOrigins.has(origin);
+  }
+
+  // Strict origin enforcement: reject disallowed browser origins explicitly with 403 and no ACAO header.
+  app.addHook('onRequest', async (request, reply) => {
+    const origin = getHeaderString(request.headers.origin);
+    if (!origin) {
+      return;
+    }
+    const allowed = await isOriginAllowed(origin, request.url);
+    if (!allowed) {
+      reply.code(403).send({
+        error: {
+          code: AppErrorCode.Forbidden,
+          message: 'Origin not allowed by CORS policy',
+        },
+      });
+      return reply;
+    }
+  });
+
+  await app.register(fastifyCors, {
+    hook: 'preHandler',
+    delegator: (req, callback) => {
+      const origin = getHeaderString(req.headers.origin);
+      if (!origin) {
+        callback(null, { origin: false });
+        return;
+      }
+      void isOriginAllowed(origin, req.url)
+        .then((allowed) => {
+          if (!allowed) {
+            callback(null, { origin: false });
+            return;
+          }
+          const ingest = isIngestPath(req.url);
+          callback(null, {
+            origin: true,
+            credentials: !ingest,
+            methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+            allowedHeaders: [
+              'Content-Type',
+              'Authorization',
+              'X-CSRF-Token',
+              'X-Bug-Smasher-Key',
+              'Accept',
+            ],
+            exposedHeaders: ['Content-Disposition'],
+            maxAge: 600,
+          });
+        })
+        .catch((err: unknown) => {
+          callback(err instanceof Error ? err : new Error('CORS evaluation failed'));
+        });
+    },
+  });
+
+  app.addHook('onSend', async (request, reply, payload) => {
+    reply.header('Permissions-Policy', PERMISSIONS_POLICY_VALUE);
+    if (isProtectedNoStorePath(request.url)) {
+      reply.header('Cache-Control', 'no-store');
+    }
+    return payload;
+  });
+
+  async function loadValidSession(request: FastifyRequest): Promise<SessionRecord | null> {
+    const rawCookie = request.cookies[sessionCookieName];
+    if (!rawCookie) {
+      return null;
+    }
+    const sessionId = verifySignedSessionId(rawCookie, config.sessionSecret);
+    if (!sessionId) {
+      return null;
+    }
+    const session = await repository.getSession(sessionId);
+    if (!session || session.revokedAt) {
+      return null;
+    }
+    if (Date.parse(session.expiresAt) <= Date.now()) {
+      return null;
+    }
+    return session;
+  }
+
+  async function requireAdminSession(request: FastifyRequest): Promise<void> {
+    const session = await loadValidSession(request);
+    if (!session) {
+      throw new AppError(401, AppErrorCode.Unauthorized, 'Authentication required');
+    }
+    if (!session.user.isAdmin) {
+      throw new AppError(403, AppErrorCode.Forbidden, 'Admin privileges required');
+    }
+
+    if (STATE_CHANGING_METHODS.has(request.method.toUpperCase())) {
+      const headerCsrf = getHeaderString(request.headers[CSRF_HEADER_NAME]);
+      if (!validateCsrfToken(session.csrfToken, headerCsrf)) {
+        throw new AppError(403, AppErrorCode.Forbidden, 'Invalid or missing CSRF token');
+      }
+    }
+
+    request.authSession = session;
+  }
+
+  function actorFromRequest(request: FastifyRequest): AuditActor {
+    const user = request.authSession?.user;
+    if (!user) {
+      throw new AppError(401, AppErrorCode.Unauthorized, 'Authentication required');
+    }
+    return {
+      id: user.uid,
+      name: user.displayName || user.email,
+      type: CommentAuthorType.User,
+    };
+  }
+
+  // Healthcheck
+  app.get('/api/health', async () => ({
+    status: 'ok',
+    version: API_VERSION,
+  }));
+
+  // Auth / BFF Session + CSRF endpoints
+  app.get('/api/auth/csrf', async (request, reply) => {
+    const existingSession = await loadValidSession(request);
+    const csrfToken = existingSession ? existingSession.csrfToken : generateSecureToken(32);
+    reply.setCookie(csrfCookieName, csrfToken, buildCsrfCookieOptions(config.cookieSecure));
+    return { csrfToken };
+  });
+
+  app.post('/api/auth/session', async (request, reply) => {
+    const cookieCsrf = request.cookies[csrfCookieName];
+    const headerCsrf = getHeaderString(request.headers[CSRF_HEADER_NAME]);
+    if (!validateCsrfToken(cookieCsrf, headerCsrf)) {
+      throw new AppError(403, AppErrorCode.Forbidden, 'Invalid or missing CSRF token');
+    }
+
+    const { idToken } = CreateSessionBodySchema.parse(request.body);
+    const user = await authVerifier.verifyIdToken(idToken);
+
+    const sessionId = generateSecureToken(32);
+    const csrfToken = generateSecureToken(32);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
+
+    const session: SessionRecord = {
+      id: sessionId,
+      user,
+      csrfToken,
+      createdAt: now.toISOString(),
+      expiresAt,
+    };
+    await repository.createSession(session);
+
+    const signedCookieValue = signSessionId(sessionId, config.sessionSecret);
+    reply.setCookie(
+      sessionCookieName,
+      signedCookieValue,
+      buildSessionCookieOptions(config.cookieSecure),
+    );
+    reply.setCookie(csrfCookieName, csrfToken, buildCsrfCookieOptions(config.cookieSecure));
+
+    return reply.code(201).send({
+      user: session.user,
+      csrfToken: session.csrfToken,
+      expiresAt: session.expiresAt,
+    });
+  });
+
+  app.delete('/api/auth/session', { preHandler: requireAdminSession }, async (request, reply) => {
+    const session = request.authSession!;
+    const now = new Date().toISOString();
+    // Invalidate all active sessions for the user on logout.
+    await repository.revokeAllUserSessions(session.user.uid, now);
+    reply.clearCookie(sessionCookieName, buildSessionCookieOptions(config.cookieSecure, 0));
+    reply.clearCookie(csrfCookieName, buildCsrfCookieOptions(config.cookieSecure, 0));
+    return { ok: true };
+  });
+
+  app.get('/api/auth/me', { preHandler: requireAdminSession }, async (request) => {
+    const session = request.authSession!;
+    return {
+      user: session.user,
+      csrfToken: session.csrfToken,
+      expiresAt: session.expiresAt,
+    };
+  });
+
+  // Admin: Projects
+  app.get('/api/v1/projects', { preHandler: requireAdminSession }, async () => {
+    const projects = await bugService.listProjects();
+    return { projects };
+  });
+
+  app.post('/api/v1/projects', { preHandler: requireAdminSession }, async (request, reply) => {
+    const input = CreateProjectBodySchema.parse(request.body);
+    const created = await bugService.createProject(input, actorFromRequest(request));
+    return reply.code(201).send(created);
+  });
+
+  app.get('/api/v1/projects/:id', { preHandler: requireAdminSession }, async (request) => {
+    const { id } = request.params as { id: string };
+    return bugService.getProject(id);
+  });
+
+  app.patch('/api/v1/projects/:id', { preHandler: requireAdminSession }, async (request) => {
+    const { id } = request.params as { id: string };
+    const input = UpdateProjectBodySchema.parse(request.body);
+    return bugService.updateProject(id, input, actorFromRequest(request));
+  });
+
+  app.post(
+    '/api/v1/projects/:id/rotate-key',
+    { preHandler: requireAdminSession },
+    async (request) => {
+      const { id } = request.params as { id: string };
+      return bugService.rotateProjectIngestKey(id, actorFromRequest(request));
+    },
+  );
+
+  app.get('/api/v1/projects/:id/snippet', { preHandler: requireAdminSession }, async (request) => {
+    const { id } = request.params as { id: string };
+    const { target } = SnippetQuerySchema.parse(request.query);
+    return bugService.getProjectSnippet(id, target, resolveRuntimeBaseUrl(app, config));
+  });
+
+  // Public Ingest (authenticated via X-Bug-Smasher-Key header, never query string)
+  app.post('/api/v1/ingest/bugs', async (request, reply) => {
+    const rawKey = getHeaderString(request.headers[INGEST_KEY_HEADER_NAME]);
+    const project = await bugService.authenticateIngestKey(rawKey);
+    const result = await bugService.ingestBug(
+      project,
+      request.body,
+      resolveRuntimeBaseUrl(app, config),
+    );
+    return reply.code(201).send(result);
+  });
+
+  // Encapsulated local upload route with raw Buffer parsers so binary images/logs/dumps work cleanly
+  if (typeof storage.verifyUploadToken === 'function') {
+    await app.register(async (uploadScope) => {
+      const rawMimeTypes: readonly string[] = [
+        ArtifactMimeType.Png,
+        ArtifactMimeType.Jpeg,
+        ArtifactMimeType.Webp,
+        ArtifactMimeType.Json,
+        ArtifactMimeType.TextPlain,
+        ArtifactMimeType.Gzip,
+        ArtifactMimeType.MiniDump,
+        'application/octet-stream',
+      ];
+      for (const mime of rawMimeTypes) {
+        uploadScope.addContentTypeParser(
+          mime,
+          { parseAs: 'buffer', bodyLimit: MAX_ARTIFACT_BYTES },
+          (_req, body, done) => {
+            done(null, body);
+          },
+        );
+      }
+
+      uploadScope.put('/api/v1/ingest/uploads/:token', async (request, reply) => {
+        const { token } = request.params as { token: string };
+        const rawBody = request.body;
+        if (!Buffer.isBuffer(rawBody)) {
+          throw new AppError(400, AppErrorCode.BadRequest, 'Expected raw binary request body');
+        }
+        const contentType = getHeaderString(request.headers['content-type']);
+        const uploaded = await bugService.handleLocalArtifactUpload(
+          token,
+          new Uint8Array(rawBody),
+          contentType,
+        );
+        return reply.code(200).send(uploaded);
+      });
+    });
+  }
+
+  app.post('/api/v1/ingest/bugs/:bugId/finalize', async (request) => {
+    const { bugId } = request.params as { bugId: string };
+    const rawKey = getHeaderString(request.headers[INGEST_KEY_HEADER_NAME]);
+    const project = await bugService.authenticateIngestKey(rawKey);
+    return bugService.finalizeBug(project, bugId, request.body);
+  });
+
+  // Admin: Bugs, Telemetry, Comments, Artifacts
+  app.get('/api/v1/bugs', { preHandler: requireAdminSession }, async (request) => {
+    const filter = BugSearchQuerySchema.parse(request.query);
+    const bugs = await bugService.searchBugs(filter);
+    return { bugs };
+  });
+
+  app.get('/api/v1/bugs/:bugId', { preHandler: requireAdminSession }, async (request) => {
+    const { bugId } = request.params as { bugId: string };
+    return bugService.getBug(bugId);
+  });
+
+  app.patch('/api/v1/bugs/:bugId', { preHandler: requireAdminSession }, async (request) => {
+    const { bugId } = request.params as { bugId: string };
+    const update = UpdateBugBodySchema.parse(request.body);
+    return bugService.updateBug(bugId, update, actorFromRequest(request));
+  });
+
+  app.get('/api/v1/bugs/:bugId/telemetry', { preHandler: requireAdminSession }, async (request) => {
+    const { bugId } = request.params as { bugId: string };
+    return bugService.getBugTelemetry(bugId);
+  });
+
+  app.get('/api/v1/bugs/:bugId/comments', { preHandler: requireAdminSession }, async (request) => {
+    const { bugId } = request.params as { bugId: string };
+    const comments = await bugService.listComments(bugId);
+    return { comments };
+  });
+
+  app.post(
+    '/api/v1/bugs/:bugId/comments',
+    { preHandler: requireAdminSession },
+    async (request, reply) => {
+      const { bugId } = request.params as { bugId: string };
+      const { body } = CreateCommentBodySchema.parse(request.body);
+      const comment = await bugService.addComment(bugId, body, actorFromRequest(request));
+      return reply.code(201).send(comment);
+    },
+  );
+
+  app.get(
+    '/api/v1/bugs/:bugId/artifacts/:artifactId',
+    { preHandler: requireAdminSession },
+    async (request, reply) => {
+      const { bugId, artifactId } = request.params as { bugId: string; artifactId: string };
+      const { artifact, bytes } = await bugService.getVerifiedArtifact(bugId, artifactId);
+      const safeName = sanitizeDownloadFilename(artifact.filename);
+
+      reply.header('Content-Type', artifact.mimeType);
+      reply.header('Content-Disposition', `attachment; filename="${safeName}"`);
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('Cache-Control', 'no-store');
+      return reply.send(Buffer.from(bytes));
+    },
+  );
+
+  // Admin: MCP API Keys
+  app.get('/api/v1/mcp-keys', { preHandler: requireAdminSession }, async (request) => {
+    const { projectId } = McpKeyQuerySchema.parse(request.query);
+    const keys = await bugService.listMcpKeys(projectId);
+    return { keys };
+  });
+
+  app.post('/api/v1/mcp-keys', { preHandler: requireAdminSession }, async (request, reply) => {
+    const body = CreateMcpKeyBodySchema.parse(request.body);
+    const actor = actorFromRequest(request);
+    const created = await bugService.createMcpKey(
+      {
+        projectId: body.projectId,
+        name: body.name,
+        scopes: body.scopes,
+        createdBy: actor.id,
+      },
+      actor,
+    );
+    return reply.code(201).send(created);
+  });
+
+  app.delete('/api/v1/mcp-keys/:keyId', { preHandler: requireAdminSession }, async (request) => {
+    const { keyId } = request.params as { keyId: string };
+    return bugService.revokeMcpKey(keyId, actorFromRequest(request));
+  });
+
+  // Admin: MCP Playground
+  app.get('/api/v1/mcp-playground/tools', { preHandler: requireAdminSession }, async () => ({
+    tools: MCP_TOOL_CATALOG,
+  }));
+
+  app.post(
+    '/api/v1/mcp-playground/invoke',
+    { preHandler: requireAdminSession },
+    async (request) => {
+      const body = McpPlaygroundInvokeSchema.parse(request.body);
+      return invokeMcpToolForAdmin(
+        bugService,
+        resolveRuntimeBaseUrl(app, config),
+        request.authSession!.user,
+        body.toolName,
+        body.arguments,
+      );
+    },
+  );
+
+  // Hosted Streamable HTTP MCP Endpoint (/mcp and /api/v1/mcp)
+  async function handleMcpEndpoint(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const authHeader = getHeaderString(request.headers.authorization);
+    const mcpKey = await bugService.authenticateMcpBearer(authHeader);
+    const principal: McpPrincipal = {
+      keyId: mcpKey.id,
+      keyName: mcpKey.name,
+      projectId: mcpKey.projectId,
+      scopes: mcpKey.scopes,
+      actorType: CommentAuthorType.Agent,
+    };
+
+    // Preserve strict security headers before hijacking raw Node ServerResponse
+    reply.raw.setHeader('Content-Security-Policy', STRICT_CSP_VALUE);
+    reply.raw.setHeader('X-Content-Type-Options', 'nosniff');
+    reply.raw.setHeader('X-Frame-Options', 'DENY');
+    reply.raw.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    reply.raw.setHeader('Permissions-Policy', PERMISSIONS_POLICY_VALUE);
+    reply.raw.setHeader('Cache-Control', 'no-store');
+
+    reply.hijack();
+    await handleMcpHttpRequest({
+      bugService,
+      apiBaseUrl: resolveRuntimeBaseUrl(app, config),
+      principal,
+      req: request.raw,
+      res: reply.raw,
+      parsedBody: request.body,
+    });
+  }
+
+  app.post('/api/v1/mcp', handleMcpEndpoint);
+  app.all('/mcp', handleMcpEndpoint);
+
+  // Centralized error handler (never leaks stack traces or internal details)
+  app.setErrorHandler((err, _request, reply) => {
+    if (err instanceof AppError) {
+      return reply.code(err.statusCode).send({
+        error: {
+          code: err.code,
+          message: err.message,
+        },
+      });
+    }
+    if (err instanceof z.ZodError) {
+      return reply.code(400).send({
+        error: {
+          code: AppErrorCode.BadRequest,
+          message: 'Request validation failed',
+          issues: err.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            message: issue.message,
+          })),
+        },
+      });
+    }
+    const statusCode =
+      typeof (err as { statusCode?: unknown }).statusCode === 'number'
+        ? (err as { statusCode: number }).statusCode
+        : 500;
+    if (statusCode >= 400 && statusCode < 500) {
+      const message = err instanceof Error && err.message.length > 0 ? err.message : 'Bad request';
+      return reply.code(statusCode).send({
+        error: {
+          code: statusCode === 413 ? AppErrorCode.PayloadTooLarge : AppErrorCode.BadRequest,
+          message,
+        },
+      });
+    }
+    return reply.code(500).send({
+      error: {
+        code: AppErrorCode.InternalError,
+        message: 'Internal server error',
+      },
+    });
+  });
+
+  return app;
+}

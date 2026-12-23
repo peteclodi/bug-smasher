@@ -1,0 +1,162 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+
+export enum StorageMode {
+  LocalFs = 'local_fs',
+  Gcs = 'gcs',
+}
+
+export enum RepositoryMode {
+  InMemory = 'in_memory',
+  Firestore = 'firestore',
+}
+
+export enum AuthMode {
+  Firebase = 'firebase',
+  LocalDev = 'local_dev',
+}
+
+export interface ApiConfig {
+  nodeEnv: string;
+  isProduction: boolean;
+  host: string;
+  port: number;
+  publicBaseUrl: string;
+  cookieSecure: boolean;
+  sessionSecret: string;
+  uploadTokenSecret: string;
+  adminAllowedOrigins: string[];
+  adminEmails: string[];
+  storageMode: StorageMode;
+  localStorageDir: string;
+  gcsBucket?: string;
+  repositoryMode: RepositoryMode;
+  firestoreProjectId?: string;
+  authMode: AuthMode;
+  rateLimitMax: number;
+  rateLimitWindowMs: number;
+  seedDemoProject: boolean;
+  demoIngestKey?: string;
+}
+
+function parseCsv(raw: string | undefined): string[] {
+  if (!raw) {
+    return [];
+  }
+  return raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+function resolveRequiredSecret(
+  env: NodeJS.ProcessEnv,
+  name: 'SESSION_SECRET' | 'UPLOAD_TOKEN_SECRET',
+  isProduction: boolean,
+): string {
+  const value = env[name]?.trim();
+  if (value && value.length >= 32) {
+    return value;
+  }
+  if (isProduction) {
+    throw new Error(
+      `Missing or weak required secret "${name}" in production environment (must be at least 32 characters).`,
+    );
+  }
+  if (value && value.length > 0) {
+    return value;
+  }
+  if (env.NODE_ENV !== 'test') {
+    console.warn(
+      `[bug-smasher-api] ${name} is not set; generating ephemeral CSPRNG secret for local development. Not suitable for horizontal scaling or production.`,
+    );
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+
+function parsePort(raw: string | undefined): number {
+  const parsed = Number.parseInt(raw ?? '8080', 10);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 65535) {
+    throw new Error(`Invalid PORT configuration: ${String(raw)}`);
+  }
+  return parsed;
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallback;
+  }
+  return parsed;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
+  const nodeEnv = env.NODE_ENV ?? 'development';
+  const isProduction = nodeEnv === 'production';
+
+  // Cloud Run explicitly injects HOST=0.0.0.0 in Dockerfile; default MUST be 127.0.0.1.
+  const host = env.HOST?.trim() || '127.0.0.1';
+  const port = parsePort(env.PORT);
+  const publicBaseUrl = (env.PUBLIC_BASE_URL?.trim() || `http://${host}:${port}`).replace(
+    /\/+$/,
+    '',
+  );
+
+  const sessionSecret = resolveRequiredSecret(env, 'SESSION_SECRET', isProduction);
+  const uploadTokenSecret = resolveRequiredSecret(env, 'UPLOAD_TOKEN_SECRET', isProduction);
+
+  const defaultDevOrigins = isProduction
+    ? []
+    : ['http://127.0.0.1:4200', 'http://localhost:4200', 'http://127.0.0.1:4300'];
+  const configuredOrigins = parseCsv(env.ADMIN_ALLOWED_ORIGINS);
+  const adminAllowedOrigins = configuredOrigins.length > 0 ? configuredOrigins : defaultDevOrigins;
+
+  const storageMode =
+    env.STORAGE_MODE === StorageMode.Gcs || (isProduction && Boolean(env.GCS_BUCKET))
+      ? StorageMode.Gcs
+      : StorageMode.LocalFs;
+
+  const repositoryMode =
+    env.REPOSITORY_MODE === RepositoryMode.Firestore ||
+    (isProduction && Boolean(env.FIRESTORE_PROJECT_ID || env.GOOGLE_CLOUD_PROJECT))
+      ? RepositoryMode.Firestore
+      : RepositoryMode.InMemory;
+
+  const authMode =
+    isProduction || env.AUTH_MODE === AuthMode.Firebase ? AuthMode.Firebase : AuthMode.LocalDev;
+
+  const cookieSecure = isProduction || publicBaseUrl.startsWith('https://');
+  const localStorageDir = path.resolve(
+    env.LOCAL_STORAGE_DIR?.trim() || path.join(process.cwd(), '.bug-smasher-storage'),
+  );
+
+  const seedDemoProject = !isProduction && env.SEED_DEMO_PROJECT === 'true';
+  const demoIngestKey = !isProduction ? env.DEMO_INGEST_KEY?.trim() : undefined;
+
+  return {
+    nodeEnv,
+    isProduction,
+    host,
+    port,
+    publicBaseUrl,
+    cookieSecure,
+    sessionSecret,
+    uploadTokenSecret,
+    adminAllowedOrigins,
+    adminEmails: parseCsv(env.ADMIN_EMAILS),
+    storageMode,
+    localStorageDir,
+    gcsBucket: env.GCS_BUCKET?.trim() || undefined,
+    repositoryMode,
+    firestoreProjectId:
+      env.FIRESTORE_PROJECT_ID?.trim() || env.GOOGLE_CLOUD_PROJECT?.trim() || undefined,
+    authMode,
+    rateLimitMax: parsePositiveInt(env.RATE_LIMIT_MAX, 300),
+    rateLimitWindowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 60_000),
+    seedDemoProject,
+    demoIngestKey,
+  };
+}

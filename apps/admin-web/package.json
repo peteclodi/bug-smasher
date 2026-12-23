@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node -e \"import('node:fs').then(async fs => { if (!fs.existsSync('angular.json')) { console.log('admin-web angular.json not yet created (Phase 5).'); process.exit(0); } const { execFileSync } = await import('node:child_process'); execFileSync('npx', ['ng', 'build', '--configuration', 'production'], { stdio: 'inherit' }); })\"",
+    "build": "ng build --configuration production",
     "typecheck": "tsc -p tsconfig.app.json --noEmit"
   },
   "dependencies": {

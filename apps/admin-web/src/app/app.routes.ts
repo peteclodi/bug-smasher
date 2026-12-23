@@ -1,0 +1,78 @@
+import { inject } from '@angular/core';
+import { type CanActivateFn, Router, type Routes } from '@angular/router';
+import { AdminStore } from './application/admin.store';
+import { AdminRoute } from './domain/view-models';
+import { AppShellComponent } from './ui/components/app-shell.component';
+
+export const requireAdminAuthGuard: CanActivateFn = async () => {
+  const store = inject(AdminStore);
+  const router = inject(Router);
+
+  if (!store.sessionChecked()) {
+    await store.initializeSession();
+  }
+
+  if (store.isAuthenticated()) {
+    return true;
+  }
+  return router.createUrlTree(['/', AdminRoute.Login]);
+};
+
+export const loginPageGuard: CanActivateFn = async () => {
+  const store = inject(AdminStore);
+  const router = inject(Router);
+
+  if (!store.sessionChecked()) {
+    await store.initializeSession();
+  }
+
+  if (store.isAuthenticated()) {
+    return router.createUrlTree(['/', AdminRoute.Bugs]);
+  }
+  return true;
+};
+
+export const APP_ROUTES: Routes = [
+  {
+    path: AdminRoute.Login,
+    canActivate: [loginPageGuard],
+    loadComponent: () =>
+      import('./ui/pages/login-page.component').then((m) => m.LoginPageComponent),
+  },
+  {
+    path: '',
+    component: AppShellComponent,
+    canActivate: [requireAdminAuthGuard],
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        redirectTo: AdminRoute.Bugs,
+      },
+      {
+        path: AdminRoute.Bugs,
+        loadComponent: () =>
+          import('./ui/pages/bug-queue-page.component').then((m) => m.BugQueuePageComponent),
+      },
+      {
+        path: `${AdminRoute.Bugs}/:id`,
+        loadComponent: () =>
+          import('./ui/pages/bug-detail-page.component').then((m) => m.BugDetailPageComponent),
+      },
+      {
+        path: AdminRoute.Projects,
+        loadComponent: () =>
+          import('./ui/pages/projects-page.component').then((m) => m.ProjectsPageComponent),
+      },
+      {
+        path: AdminRoute.McpConsole,
+        loadComponent: () =>
+          import('./ui/pages/mcp-console-page.component').then((m) => m.McpConsolePageComponent),
+      },
+    ],
+  },
+  {
+    path: '**',
+    redirectTo: AdminRoute.Bugs,
+  },
+];

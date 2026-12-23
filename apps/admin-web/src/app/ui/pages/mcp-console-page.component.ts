@@ -1,0 +1,372 @@
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { McpScope } from '@bug-smasher/shared';
+import { AdminStore } from '../../application/admin.store';
+import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-models';
+
+@Component({
+  selector: 'bs-mcp-console-page',
+  imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <header class="bs-page-header">
+      <div>
+        <h1 class="bs-page-title">Hosted MCP Server &amp; AI Agent Console</h1>
+        <p class="bs-page-subtitle">
+          Mint least-privilege MCP keys, copy Streamable HTTP / stdio bridge configs, and test live
+          MCP tools.
+        </p>
+      </div>
+      <span class="bs-badge bs-badge-wasm" data-testid="mcp-endpoint-badge">
+        POST {{ store.apiOrigin() }}/mcp
+      </span>
+    </header>
+
+    @if (store.oneTimeMcpSecret(); as createdSecret) {
+      <section class="bs-banner" role="status" data-testid="one-time-mcp-banner">
+        <div class="bs-stack" style="gap: 0.25rem">
+          <strong>
+            One-Time MCP Bearer Token for "{{ createdSecret.summary.name }}" (copy now — stored as
+            SHA-256 hash only):
+          </strong>
+          <code data-testid="one-time-mcp-token">{{ createdSecret.rawToken }}</code>
+        </div>
+        <div class="bs-row">
+          <button
+            type="button"
+            class="bs-btn bs-btn-sm"
+            (click)="copyText(createdSecret.rawToken, 'MCP bearer token copied.')"
+          >
+            Copy Token
+          </button>
+          <button
+            type="button"
+            class="bs-btn bs-btn-sm"
+            data-testid="dismiss-mcp-banner-btn"
+            (click)="store.dismissOneTimeMcpSecret()"
+          >
+            Dismiss
+          </button>
+        </div>
+      </section>
+    }
+
+    @if (copyNotice(); as notice) {
+      <div class="bs-banner" role="status">
+        <span>{{ notice }}</span>
+      </div>
+    }
+
+    <div class="bs-grid-2">
+      <!-- Scoped MCP Key Management -->
+      <section class="bs-card bs-stack" aria-labelledby="mcp-keys-heading">
+        <div class="bs-card-header" style="margin-block-end: 0">
+          <h2 id="mcp-keys-heading" class="bs-card-title">Scoped MCP API Keys</h2>
+          <span class="bs-badge">{{ store.mcpKeys().length }} keys</span>
+        </div>
+
+        <form class="bs-log-item bs-stack" (ngSubmit)="onCreateKeySubmit()">
+          <div class="bs-field">
+            <label class="bs-label" for="mcp-key-name">Key Name / Agent Label</label>
+            <input
+              id="mcp-key-name"
+              name="keyName"
+              type="text"
+              class="bs-input"
+              placeholder="e.g. Antigravity Triage Bot"
+              data-testid="mcp-key-name-input"
+              [ngModel]="newKeyName()"
+              (ngModelChange)="newKeyName.set($event)"
+            />
+          </div>
+
+          <div class="bs-field">
+            <span class="bs-label">Granted Scopes (Principle of Least Privilege)</span>
+            <div class="bs-row" style="gap: 1rem">
+              <label class="bs-checkbox-row" for="scope-read">
+                <input
+                  id="scope-read"
+                  type="checkbox"
+                  data-testid="scope-checkbox-read"
+                  [checked]="hasScope(scopes.Read)"
+                  (change)="toggleScope(scopes.Read, $event)"
+                />
+                <span>Read</span>
+              </label>
+
+              <label class="bs-checkbox-row" for="scope-triage">
+                <input
+                  id="scope-triage"
+                  type="checkbox"
+                  data-testid="scope-checkbox-triage"
+                  [checked]="hasScope(scopes.Triage)"
+                  (change)="toggleScope(scopes.Triage, $event)"
+                />
+                <span>Triage</span>
+              </label>
+
+              <label class="bs-checkbox-row" for="scope-admin">
+                <input
+                  id="scope-admin"
+                  type="checkbox"
+                  data-testid="scope-checkbox-admin"
+                  [checked]="hasScope(scopes.Admin)"
+                  (change)="toggleScope(scopes.Admin, $event)"
+                />
+                <span>Admin</span>
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <button
+              type="submit"
+              class="bs-btn bs-btn-primary bs-btn-sm"
+              data-testid="create-mcp-key-btn"
+              [disabled]="!newKeyName().trim() || selectedScopes().length === 0"
+            >
+              Create Scoped MCP Key
+            </button>
+          </div>
+        </form>
+
+        <div class="bs-stack">
+          @for (key of store.mcpKeys(); track key.id) {
+            <div class="bs-log-item bs-row-between" [attr.data-testid]="'mcp-key-row-' + key.id">
+              <div class="bs-stack" style="gap: 0.25rem">
+                <div class="bs-row">
+                  <strong>{{ key.name }}</strong>
+                  <code class="bs-muted">{{ key.keyPrefix }}***</code>
+                  @if (key.revokedAt) {
+                    <span class="bs-badge bs-badge-error">Revoked</span>
+                  } @else {
+                    <span class="bs-badge bs-badge-ok">Active</span>
+                  }
+                </div>
+                <div class="bs-row">
+                  @for (sc of key.scopes; track sc) {
+                    <span class="bs-badge bs-badge-wasm">{{ sc }}</span>
+                  }
+                  <span class="bs-muted" style="font-size: 0.74rem">
+                    by {{ maskCreator(key.createdBy) }}
+                  </span>
+                </div>
+              </div>
+
+              @if (!key.revokedAt) {
+                <button
+                  type="button"
+                  class="bs-btn bs-btn-danger bs-btn-sm"
+                  [attr.data-testid]="'revoke-mcp-key-' + key.id"
+                  (click)="store.revokeMcpKey(key.id)"
+                >
+                  Revoke
+                </button>
+              }
+            </div>
+          } @empty {
+            <p class="bs-muted">No MCP keys provisioned for this project yet.</p>
+          }
+        </div>
+      </section>
+
+      <!-- Copy-Ready Client Config Cards -->
+      <section class="bs-card bs-stack" aria-labelledby="mcp-clients-heading">
+        <div class="bs-card-header" style="margin-block-end: 0">
+          <h2 id="mcp-clients-heading" class="bs-card-title">Copy-Ready MCP Client Configs</h2>
+          <button
+            type="button"
+            class="bs-btn bs-btn-sm"
+            (click)="copyText(store.activeMcpClientSnippet(), 'Client config copied.')"
+          >
+            Copy Config
+          </button>
+        </div>
+
+        <div role="tablist" aria-label="MCP client targets" class="bs-tablist">
+          @for (client of clientTabs; track client.id) {
+            <button
+              type="button"
+              role="tab"
+              class="bs-tab"
+              [id]="'mcp-client-tab-' + client.id"
+              [attr.aria-selected]="store.activeMcpClientTab() === client.id"
+              [attr.data-testid]="'mcp-client-tab-' + client.id"
+              (click)="store.setMcpClientTab(client.id)"
+            >
+              {{ client.label }}
+            </button>
+          }
+        </div>
+
+        <div
+          role="tabpanel"
+          [attr.aria-labelledby]="'mcp-client-tab-' + store.activeMcpClientTab()"
+          class="bs-tabpanel-body"
+        >
+          <pre
+            class="bs-code-block"
+            data-testid="mcp-client-config-code"
+          ><code>{{ store.activeMcpClientSnippet() }}</code></pre>
+        </div>
+      </section>
+    </div>
+
+    <!-- Interactive MCP Tool Playground -->
+    <section class="bs-card bs-stack" aria-labelledby="mcp-playground-heading">
+      <div class="bs-card-header" style="margin-block-end: 0">
+        <div>
+          <h2 id="mcp-playground-heading" class="bs-card-title">Interactive MCP Tool Playground</h2>
+          <p class="bs-muted" style="margin: 0.2rem 0 0; font-size: 0.82rem">
+            Execute hosted MCP tools against the active project and inspect structured JSON
+            responses.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          class="bs-btn bs-btn-primary"
+          data-testid="run-mcp-tool-btn"
+          [disabled]="store.mcpPlaygroundBusy()"
+          (click)="store.runMcpPlaygroundTool()"
+        >
+          {{ store.mcpPlaygroundBusy() ? 'Running...' : 'Run Tool' }}
+        </button>
+      </div>
+
+      <div class="bs-grid-2">
+        <div class="bs-stack">
+          <div class="bs-field">
+            <label class="bs-label" for="playground-tool-select">MCP Tool</label>
+            <select
+              id="playground-tool-select"
+              class="bs-select bs-mono"
+              data-testid="mcp-tool-select"
+              [ngModel]="store.selectedMcpTool()"
+              (ngModelChange)="store.selectMcpTool($event)"
+            >
+              @for (tool of toolOptions; track tool) {
+                <option [value]="tool">{{ tool }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="bs-field">
+            <label class="bs-label" for="playground-args">JSON Arguments</label>
+            <textarea
+              id="playground-args"
+              class="bs-textarea"
+              style="min-block-size: 165px"
+              data-testid="mcp-args-textarea"
+              [ngModel]="store.mcpArgumentsJson()"
+              (ngModelChange)="store.setMcpArgumentsJson($event)"
+            ></textarea>
+          </div>
+
+          @if (store.mcpPlaygroundError(); as playErr) {
+            <div class="bs-banner bs-banner-danger" role="alert">
+              <span>{{ playErr }}</span>
+            </div>
+          }
+        </div>
+
+        <div class="bs-stack">
+          @if (store.lastPlaygroundExecution(); as exec) {
+            <div class="bs-row-between">
+              <div class="bs-row">
+                <span
+                  class="bs-badge"
+                  [class.bs-badge-ok]="exec.result.ok"
+                  [class.bs-badge-error]="!exec.result.ok"
+                  data-testid="mcp-exec-status"
+                >
+                  {{ exec.result.ok ? 'STATUS: OK' : 'STATUS: ERROR' }}
+                </span>
+                <span class="bs-badge bs-mono" data-testid="mcp-exec-duration">
+                  {{ exec.result.durationMs }} ms
+                </span>
+              </div>
+              <span class="bs-muted" style="font-size: 0.78rem">
+                {{ exec.result.outputSummary }}
+              </span>
+            </div>
+
+            <pre
+              class="bs-code-block"
+              data-testid="mcp-tool-output"
+            ><code>{{ exec.formattedPayload }}</code></pre>
+          } @else {
+            <div class="bs-log-item bs-muted" style="min-block-size: 210px">
+              Select a tool and click <strong>Run Tool</strong> to inspect the live MCP response
+              payload.
+            </div>
+          }
+        </div>
+      </div>
+    </section>
+  `,
+})
+export class McpConsolePageComponent {
+  readonly store = inject(AdminStore);
+  readonly scopes = McpScope;
+
+  readonly newKeyName = signal<string>('');
+  readonly selectedScopes = signal<McpScope[]>([McpScope.Read, McpScope.Triage]);
+  readonly copyNotice = signal<string | null>(null);
+
+  readonly clientTabs: ReadonlyArray<{ id: McpClientKind; label: string }> = [
+    { id: McpClientKind.Antigravity, label: 'Antigravity' },
+    { id: McpClientKind.Cursor, label: 'Cursor' },
+    { id: McpClientKind.ClaudeDesktop, label: 'Claude Desktop' },
+    { id: McpClientKind.StdioCli, label: 'stdio CLI' },
+  ];
+
+  readonly toolOptions: readonly McpToolName[] = [
+    McpToolName.SearchBugs,
+    McpToolName.ListProjects,
+    McpToolName.GetBugDetails,
+    McpToolName.GetWasmDiagnostics,
+    McpToolName.TriageBug,
+    McpToolName.AddBugComment,
+    McpToolName.GenerateWidgetSnippet,
+  ];
+
+  hasScope(scope: McpScope): boolean {
+    return this.selectedScopes().includes(scope);
+  }
+
+  toggleScope(scope: McpScope, event: Event): void {
+    const checked = (event.target as HTMLInputElement | null)?.checked ?? false;
+    this.selectedScopes.update((current) => {
+      if (checked) {
+        return current.includes(scope) ? current : [...current, scope];
+      }
+      return current.filter((item) => item !== scope);
+    });
+  }
+
+  async onCreateKeySubmit(): Promise<void> {
+    const name = this.newKeyName().trim();
+    const scopes = this.selectedScopes();
+    if (!name || scopes.length === 0) {
+      return;
+    }
+    await this.store.createMcpKey(name, scopes);
+    this.newKeyName.set('');
+  }
+
+  maskCreator(creator: string): string {
+    return creator.includes('@') ? maskEmailAddress(creator) : creator;
+  }
+
+  async copyText(text: string, notice: string): Promise<void> {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+    } catch {
+      // Ignore headless clipboard permission error
+    }
+    this.copyNotice.set(notice);
+  }
+}

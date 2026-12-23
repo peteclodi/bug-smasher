@@ -1,0 +1,662 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import {
+  ArtifactKind,
+  ArtifactMimeType,
+  BugPlatform,
+  BugSeverity,
+  BugStatus,
+  CaptureTargetKind,
+  LogLevel,
+  type BugComment,
+  type BugReport,
+  type IngestBugResponse,
+  type ProjectWithKey,
+} from '@bug-smasher/shared';
+import {
+  createApp,
+  InMemoryBugRepository,
+  loadConfig,
+  LocalDevAuthVerifier,
+  LocalFsArtifactStorage,
+  sha256Hex,
+  SnippetTarget,
+} from './index.js';
+
+// Valid 1x1 transparent PNG (67 bytes)
+const VALID_PNG_BYTES = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082',
+  'hex',
+);
+
+// ELF executable magic header disguised as PNG
+const FAKE_ELF_BYTES = Buffer.from([
+  0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+]);
+
+interface AdminSession {
+  cookieHeader: string;
+  csrfToken: string;
+}
+
+function extractCookiePairs(setCookies: string[]): string {
+  return setCookies
+    .map((raw) => raw.split(';')[0]?.trim() ?? '')
+    .filter((pair) => pair.length > 0)
+    .join('; ');
+}
+
+async function loginAsAdmin(baseUrl: string): Promise<{
+  session: AdminSession;
+  rawSetCookies: string[];
+}> {
+  const csrfRes = await fetch(`${baseUrl}/api/auth/csrf`);
+  expect(csrfRes.status).toBe(200);
+  const csrfData = (await csrfRes.json()) as { csrfToken: string };
+  const preCookies = extractCookiePairs(csrfRes.headers.getSetCookie());
+
+  const loginRes = await fetch(`${baseUrl}/api/auth/session`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: preCookies,
+      'X-CSRF-Token': csrfData.csrfToken,
+    },
+    body: JSON.stringify({ idToken: 'dev-admin:admin@bugsmasher.local' }),
+  });
+  expect(loginRes.status).toBe(201);
+  const loginData = (await loginRes.json()) as { csrfToken: string };
+  const rawSetCookies = loginRes.headers.getSetCookie();
+  return {
+    session: {
+      cookieHeader: extractCookiePairs(rawSetCookies),
+      csrfToken: loginData.csrfToken,
+    },
+    rawSetCookies,
+  };
+}
+
+describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () => {
+  let tmpDir: string;
+  let storage: LocalFsArtifactStorage;
+  let repository: InMemoryBugRepository;
+  let app: FastifyInstance;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bug-smasher-api-test-'));
+    const uploadSecret = crypto.randomBytes(32).toString('hex');
+    const sessionSecret = crypto.randomBytes(32).toString('hex');
+
+    repository = new InMemoryBugRepository();
+    storage = new LocalFsArtifactStorage({
+      sandboxDir: tmpDir,
+      uploadTokenSecret: uploadSecret,
+    });
+
+    app = await createApp({
+      repository,
+      storage,
+      authVerifier: new LocalDevAuthVerifier(),
+      config: {
+        sessionSecret,
+        uploadTokenSecret: uploadSecret,
+        publicBaseUrl: 'http://127.0.0.1:0',
+        cookieSecure: false,
+        adminAllowedOrigins: ['http://127.0.0.1:4200'],
+        rateLimitMax: 200,
+        rateLimitWindowMs: 60_000,
+      },
+    });
+
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const addr = app.server.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  afterEach(async () => {
+    await app.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('fails closed in production when required secrets are missing and uses __Host- Secure cookies when HTTPS is enabled', async () => {
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+      }),
+    ).toThrow(/SESSION_SECRET/);
+
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        SESSION_SECRET: 'a'.repeat(32),
+      }),
+    ).toThrow(/UPLOAD_TOKEN_SECRET/);
+
+    // Verify __Host-bs_session + Secure + HttpOnly + SameSite=Lax + Path=/ + no Domain when cookieSecure=true
+    const secureApp = await createApp({
+      repository: new InMemoryBugRepository(),
+      storage,
+      authVerifier: new LocalDevAuthVerifier(),
+      config: {
+        sessionSecret: crypto.randomBytes(32).toString('hex'),
+        uploadTokenSecret: crypto.randomBytes(32).toString('hex'),
+        publicBaseUrl: 'https://api.bugsmasher.dev',
+        cookieSecure: true,
+        rateLimitMax: 100,
+        rateLimitWindowMs: 60_000,
+      },
+    });
+    await secureApp.listen({ host: '127.0.0.1', port: 0 });
+    const secureAddr = secureApp.server.address() as AddressInfo;
+    const secureUrl = `http://127.0.0.1:${secureAddr.port}`;
+    try {
+      const { rawSetCookies } = await loginAsAdmin(secureUrl);
+      const hostCookie = rawSetCookies.find((c) => c.startsWith('__Host-bs_session='));
+      expect(hostCookie).toBeDefined();
+      expect(hostCookie).toContain('Secure');
+      expect(hostCookie).toContain('HttpOnly');
+      expect(hostCookie).toContain('SameSite=Lax');
+      expect(hostCookie).toContain('Path=/');
+      expect(hostCookie).not.toContain('Domain=');
+    } finally {
+      await secureApp.close();
+    }
+  });
+
+  it('sets strict security headers including CSP (no unsafe-inline/eval), X-Frame-Options, nosniff, and Cache-Control: no-store', async () => {
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    expect(healthRes.status).toBe(200);
+
+    const csp = healthRes.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("base-uri 'self'");
+    expect(csp).not.toContain('unsafe-inline');
+    expect(csp).not.toContain('unsafe-eval');
+    expect(healthRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(healthRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(healthRes.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+    expect(healthRes.headers.get('permissions-policy')).toContain('camera=()');
+
+    const { session } = await loginAsAdmin(baseUrl);
+    const meRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: session.cookieHeader },
+    });
+    expect(meRes.status).toBe(200);
+    expect(meRes.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('rejects unauthenticated requests with 401 and invalid/missing CSRF with 403', async () => {
+    const unauthMe = await fetch(`${baseUrl}/api/auth/me`);
+    expect(unauthMe.status).toBe(401);
+
+    const unauthProjects = await fetch(`${baseUrl}/api/v1/projects`);
+    expect(unauthProjects.status).toBe(401);
+
+    const unauthBugs = await fetch(`${baseUrl}/api/v1/bugs`);
+    expect(unauthBugs.status).toBe(401);
+
+    // Login without CSRF fails with 403
+    const badLogin = await fetch(`${baseUrl}/api/auth/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: 'dev-admin:admin@bugsmasher.local' }),
+    });
+    expect(badLogin.status).toBe(403);
+
+    const { session, rawSetCookies } = await loginAsAdmin(baseUrl);
+    const sessionCookie = rawSetCookies.find((c) => c.startsWith('bs_session='));
+    expect(sessionCookie).toBeDefined();
+    expect(sessionCookie).toContain('HttpOnly');
+    expect(sessionCookie).toContain('SameSite=Lax');
+    expect(sessionCookie).toContain('Path=/');
+    expect(sessionCookie).not.toContain('Domain=');
+
+    // State-changing request without CSRF token rejected with 403
+    const noCsrfProject = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+      },
+      body: JSON.stringify({ name: 'No CSRF App', platform: BugPlatform.Web }),
+    });
+    expect(noCsrfProject.status).toBe(403);
+
+    // State-changing request with wrong CSRF token rejected with 403
+    const wrongCsrfProject = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': '0'.repeat(64),
+      },
+      body: JSON.stringify({ name: 'Wrong CSRF App', platform: BugPlatform.Web }),
+    });
+    expect(wrongCsrfProject.status).toBe(403);
+
+    // Logout revokes session server-side
+    const logoutRes = await fetch(`${baseUrl}/api/auth/session`, {
+      method: 'DELETE',
+      headers: {
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+    });
+    expect(logoutRes.status).toBe(200);
+
+    const afterLogoutMe = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: session.cookieHeader },
+    });
+    expect(afterLogoutMe.status).toBe(401);
+  });
+
+  it('completes full 2-step ingest (PNG + logs + network + WASM) -> upload -> finalize -> admin inspect -> artifact download', async () => {
+    const { session } = await loginAsAdmin(baseUrl);
+
+    // Create project
+    const createProjRes = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({
+        name: 'Canvas Studio',
+        platform: BugPlatform.Wasm,
+        widgetConfig: {
+          allowedOrigins: ['https://studio.example.com'],
+        },
+      }),
+    });
+    expect(createProjRes.status).toBe(201);
+    const project = (await createProjRes.json()) as ProjectWithKey;
+    expect(project.ingestKey.startsWith('bs_ing_')).toBe(true);
+
+    // Verify snippet generation for all targets
+    for (const target of Object.values(SnippetTarget)) {
+      const snippetRes = await fetch(
+        `${baseUrl}/api/v1/projects/${project.id}/snippet?target=${target}`,
+        { headers: { Cookie: session.cookieHeader } },
+      );
+      expect(snippetRes.status).toBe(200);
+      const snippet = (await snippetRes.json()) as { target: string; code: string };
+      expect(snippet.target).toBe(target);
+      expect(snippet.code).toContain(project.id);
+    }
+
+    // Step 1: Ingest bug with PNG + JSON artifact + PII-laden logs + WASM diagnostics
+    const jsonBytes = Buffer.from(JSON.stringify({ sceneNodes: 42, fps: 12 }), 'utf8');
+    const ingestRes = await fetch(`${baseUrl}/api/v1/ingest/bugs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bug-Smasher-Key': project.ingestKey,
+        Origin: 'https://studio.example.com',
+      },
+      body: JSON.stringify({
+        title: 'WASM renderer panics on brush resize',
+        description: 'Triggered when resizing the brush over 1024px.',
+        severity: BugSeverity.Critical,
+        platform: BugPlatform.Wasm,
+        environment: {
+          platform: BugPlatform.Wasm,
+          appVersion: '2.4.1',
+          url: 'https://studio.example.com/board?token=supersecret&board=1',
+          viewportWidth: 1920,
+          viewportHeight: 1080,
+        },
+        captureTarget: {
+          kind: CaptureTargetKind.CanvasObject,
+          boundingBox: { x: 10, y: 20, width: 300, height: 200 },
+          objects: [
+            {
+              id: 'brush-layer-1',
+              kind: CaptureTargetKind.CanvasObject,
+              label: 'Brush Layer',
+              attributes: { token: 'secret-val', layer: 'foreground' },
+            },
+          ],
+        },
+        wasmDiagnostics: {
+          modules: [
+            {
+              name: 'renderer_core.wasm',
+              version: '2.4.1',
+              memoryBytes: 134_217_728,
+              memoryPages: 2048,
+              lastPanicMessage: 'index out of bounds: the len is 64 but the index is 99',
+              lastPanicLocation: 'src/brush.rs:214:9',
+            },
+          ],
+          totalMemoryBytes: 134_217_728,
+          panicCount: 1,
+          capturedAt: new Date().toISOString(),
+          customState: { activeTool: 'brush', api_key: 'should-redact' },
+        },
+        appLogs: [
+          {
+            timestamp: new Date().toISOString(),
+            level: LogLevel.Error,
+            source: 'console',
+            message: 'Auth failed for user alice@example.com with Bearer tok_secret_123',
+          },
+        ],
+        networkLogs: [
+          {
+            timestamp: new Date().toISOString(),
+            method: 'POST',
+            url: 'https://api.example.com/save?secret=abc123',
+            status: 500,
+            durationMs: 142,
+            requestHeaders: {
+              Authorization: 'Bearer secret_jwt_value',
+              'Content-Type': 'application/json',
+            },
+          },
+        ],
+        artifacts: [
+          {
+            artifactId: 'art_png',
+            kind: ArtifactKind.Screenshot,
+            filename: 'screenshot.png',
+            mimeType: ArtifactMimeType.Png,
+            sizeBytes: VALID_PNG_BYTES.byteLength,
+            sha256: sha256Hex(VALID_PNG_BYTES),
+          },
+          {
+            artifactId: 'art_scene',
+            kind: ArtifactKind.SceneGraph,
+            filename: 'scene.json',
+            mimeType: ArtifactMimeType.Json,
+            sizeBytes: jsonBytes.byteLength,
+            sha256: sha256Hex(jsonBytes),
+          },
+        ],
+        tags: ['wasm', 'renderer'],
+      }),
+    });
+    expect(ingestRes.status).toBe(201);
+    expect(ingestRes.headers.get('access-control-allow-origin')).toBe('https://studio.example.com');
+    const ingestData = (await ingestRes.json()) as IngestBugResponse;
+    expect(ingestData.uploadGrants).toHaveLength(2);
+
+    // Step 2: Upload both artifacts via signed local upload URLs
+    const pngGrant = ingestData.uploadGrants.find((g) => g.artifactId === 'art_png')!;
+    const jsonGrant = ingestData.uploadGrants.find((g) => g.artifactId === 'art_scene')!;
+
+    const pngPut = await fetch(pngGrant.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': ArtifactMimeType.Png },
+      body: VALID_PNG_BYTES,
+    });
+    expect(pngPut.status).toBe(200);
+
+    const jsonPut = await fetch(jsonGrant.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': ArtifactMimeType.Json },
+      body: jsonBytes,
+    });
+    expect(jsonPut.status).toBe(200);
+
+    // Step 3: Finalize bug
+    const finalizeRes = await fetch(`${baseUrl}/api/v1/ingest/bugs/${ingestData.bugId}/finalize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bug-Smasher-Key': project.ingestKey,
+      },
+      body: JSON.stringify({
+        bugId: ingestData.bugId,
+        uploadedArtifactIds: ['art_png', 'art_scene'],
+      }),
+    });
+    expect(finalizeRes.status).toBe(200);
+    const finalizedBug = (await finalizeRes.json()) as BugReport;
+    expect(finalizedBug.finalizedAt).toBeDefined();
+    expect(finalizedBug.artifacts.every((a) => a.verified)).toBe(true);
+
+    // Admin inspects bug + redacted telemetry
+    const bugDetailRes = await fetch(`${baseUrl}/api/v1/bugs/${ingestData.bugId}`, {
+      headers: { Cookie: session.cookieHeader },
+    });
+    expect(bugDetailRes.status).toBe(200);
+    const bugDetail = (await bugDetailRes.json()) as BugReport;
+    expect(bugDetail.environment.url).not.toContain('supersecret');
+    expect(bugDetail.wasmDiagnostics?.customState?.['api_key']).toBe('[REDACTED]');
+
+    const telemetryRes = await fetch(`${baseUrl}/api/v1/bugs/${ingestData.bugId}/telemetry`, {
+      headers: { Cookie: session.cookieHeader },
+    });
+    expect(telemetryRes.status).toBe(200);
+    const telemetry = (await telemetryRes.json()) as {
+      appLogs: Array<{ message: string }>;
+      networkLogs: Array<{ url: string; requestHeaders?: Record<string, string> }>;
+    };
+    expect(telemetry.appLogs[0]?.message).not.toContain('alice@example.com');
+    expect(telemetry.appLogs[0]?.message).not.toContain('tok_secret_123');
+    expect(telemetry.networkLogs[0]?.url).not.toContain('abc123');
+    expect(telemetry.networkLogs[0]?.requestHeaders?.['Authorization']).toBe('[REDACTED]');
+
+    // Admin downloads verified PNG artifact & verifies headers
+    const downloadRes = await fetch(
+      `${baseUrl}/api/v1/bugs/${ingestData.bugId}/artifacts/art_png`,
+      { headers: { Cookie: session.cookieHeader } },
+    );
+    expect(downloadRes.status).toBe(200);
+    expect(downloadRes.headers.get('content-type')).toBe('image/png');
+    expect(downloadRes.headers.get('content-disposition')).toBe(
+      'attachment; filename="screenshot.png"',
+    );
+    expect(downloadRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(downloadRes.headers.get('cache-control')).toBe('no-store');
+    const downloadedBytes = Buffer.from(await downloadRes.arrayBuffer());
+    expect(downloadedBytes.equals(VALID_PNG_BYTES)).toBe(true);
+
+    // Admin updates bug & posts comment
+    const patchRes = await fetch(`${baseUrl}/api/v1/bugs/${ingestData.bugId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({ status: BugStatus.InProgress, assignee: 'pete' }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json()) as BugReport;
+    expect(patched.status).toBe(BugStatus.InProgress);
+    expect(patched.assignee).toBe('pete');
+
+    const commentRes = await fetch(`${baseUrl}/api/v1/bugs/${ingestData.bugId}/comments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({ body: 'Investigating brush bounds check.' }),
+    });
+    expect(commentRes.status).toBe(201);
+    const comment = (await commentRes.json()) as BugComment;
+    expect(comment.body).toBe('Investigating brush bounds check.');
+
+    // Rotate ingest key -> old key fails with 401, new key succeeds
+    const rotateRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}/rotate-key`, {
+      method: 'POST',
+      headers: {
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+    });
+    expect(rotateRes.status).toBe(200);
+    const rotated = (await rotateRes.json()) as ProjectWithKey;
+    expect(rotated.ingestKey).not.toBe(project.ingestKey);
+
+    const oldKeyRes = await fetch(`${baseUrl}/api/v1/ingest/bugs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bug-Smasher-Key': project.ingestKey,
+      },
+      body: JSON.stringify({
+        title: 'Should fail',
+        description: '',
+        severity: BugSeverity.Low,
+        platform: BugPlatform.Web,
+        environment: { platform: BugPlatform.Web },
+        artifacts: [],
+      }),
+    });
+    expect(oldKeyRes.status).toBe(401);
+  });
+
+  it('rejects spoofed PNG containing ELF magic bytes on finalize and deletes the file from storage', async () => {
+    const { session } = await loginAsAdmin(baseUrl);
+    const projRes = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({ name: 'Magic Check App', platform: BugPlatform.Web }),
+    });
+    const project = (await projRes.json()) as ProjectWithKey;
+
+    const ingestRes = await fetch(`${baseUrl}/api/v1/ingest/bugs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bug-Smasher-Key': project.ingestKey,
+      },
+      body: JSON.stringify({
+        title: 'Spoofed screenshot upload',
+        description: 'Testing ELF disguised as PNG',
+        severity: BugSeverity.Medium,
+        platform: BugPlatform.Web,
+        environment: { platform: BugPlatform.Web },
+        artifacts: [
+          {
+            artifactId: 'art_spoof',
+            kind: ArtifactKind.Screenshot,
+            filename: 'evil.png',
+            mimeType: ArtifactMimeType.Png,
+            sizeBytes: FAKE_ELF_BYTES.byteLength,
+            sha256: sha256Hex(FAKE_ELF_BYTES),
+          },
+        ],
+      }),
+    });
+    expect(ingestRes.status).toBe(201);
+    const ingestData = (await ingestRes.json()) as IngestBugResponse;
+    const grant = ingestData.uploadGrants[0]!;
+
+    const putRes = await fetch(grant.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': ArtifactMimeType.Png },
+      body: FAKE_ELF_BYTES,
+    });
+    expect(putRes.status).toBe(200);
+
+    // File exists right before finalize
+    expect(await storage.readFirstBytes(grant.gcsPath, 16)).not.toBeNull();
+
+    // Finalize MUST reject and delete the spoofed file!
+    const finalizeRes = await fetch(`${baseUrl}/api/v1/ingest/bugs/${ingestData.bugId}/finalize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bug-Smasher-Key': project.ingestKey,
+      },
+      body: JSON.stringify({
+        bugId: ingestData.bugId,
+        uploadedArtifactIds: ['art_spoof'],
+      }),
+    });
+    expect(finalizeRes.status).toBe(400);
+
+    // Confirm file was deleted from local storage
+    expect(await storage.readObject(grant.gcsPath)).toBeNull();
+
+    // Confirm unverified artifact download is rejected with 403
+    const downloadRes = await fetch(
+      `${baseUrl}/api/v1/bugs/${ingestData.bugId}/artifacts/art_spoof`,
+      { headers: { Cookie: session.cookieHeader } },
+    );
+    expect(downloadRes.status).toBe(403);
+  });
+
+  it('rejects path traversal attempts in LocalFsArtifactStorage', async () => {
+    expect(() => storage.resolveSafePath('../outside.txt')).toThrow(/traversal|Invalid/i);
+    expect(() => storage.resolveSafePath('projects/../../etc/passwd')).toThrow(
+      /traversal|Invalid/i,
+    );
+    expect(() => storage.resolveSafePath('projects/a\\..\\evil.png')).toThrow(/traversal|Invalid/i);
+    expect(() => storage.resolveSafePath('/etc/passwd')).toThrow(/Invalid/i);
+    expect(() => storage.resolveSafePath('projects/p1/bugs/b1/file\0.png')).toThrow(
+      /traversal|Invalid/i,
+    );
+
+    await expect(
+      storage.writeObject('../../escape.bin', new Uint8Array([1, 2, 3]), ArtifactMimeType.Png),
+    ).rejects.toThrow();
+  });
+
+  it('rejects disallowed CORS origins and enforces rate limiting', async () => {
+    // Disallowed origin on admin API
+    const badAdminCors = await fetch(`${baseUrl}/api/health`, {
+      headers: { Origin: 'https://evil.attacker.example' },
+    });
+    expect(badAdminCors.status).toBe(403);
+    expect(badAdminCors.headers.get('access-control-allow-origin')).toBeNull();
+
+    // Disallowed origin on ingest endpoint
+    const badIngestCors = await fetch(`${baseUrl}/api/v1/ingest/bugs`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://evil.attacker.example',
+        'Access-Control-Request-Method': 'POST',
+      },
+    });
+    expect(badIngestCors.status).toBe(403);
+    expect(badIngestCors.headers.get('access-control-allow-origin')).toBeNull();
+
+    // Dedicated tightly rate-limited app instance on 127.0.0.1:0
+    const limitedApp = await createApp({
+      repository: new InMemoryBugRepository(),
+      storage,
+      authVerifier: new LocalDevAuthVerifier(),
+      config: {
+        sessionSecret: crypto.randomBytes(32).toString('hex'),
+        uploadTokenSecret: crypto.randomBytes(32).toString('hex'),
+        publicBaseUrl: 'http://127.0.0.1:0',
+        cookieSecure: false,
+        rateLimitMax: 3,
+        rateLimitWindowMs: 60_000,
+      },
+    });
+    await limitedApp.listen({ host: '127.0.0.1', port: 0 });
+    const limitedAddr = limitedApp.server.address() as AddressInfo;
+    const limitedUrl = `http://127.0.0.1:${limitedAddr.port}`;
+
+    try {
+      expect((await fetch(`${limitedUrl}/api/health`)).status).toBe(200);
+      expect((await fetch(`${limitedUrl}/api/health`)).status).toBe(200);
+      expect((await fetch(`${limitedUrl}/api/health`)).status).toBe(200);
+      const throttled = await fetch(`${limitedUrl}/api/health`);
+      expect(throttled.status).toBe(429);
+    } finally {
+      await limitedApp.close();
+    }
+  });
+});

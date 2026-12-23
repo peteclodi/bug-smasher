@@ -7,6 +7,7 @@ out/
 build/
 .angular/
 storybook-static/
+*.tsbuildinfo
 
 # Rust / WASM
 target/
