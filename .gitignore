@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+out/
+build/
+.angular/
+storybook-static/
+
+# Rust / WASM
+target/
+crates/*/pkg/
+Cargo.lock.bak
+
+# Firebase / GCP
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.runtimeconfig.json
+
+# Testing / Coverage
+coverage/
+playwright-report/
+test-results/
+.vitest/
+
+# Local runtime & secrets
+.env
+.env.*
+!.env.example
+.local-artifacts/
+*.pem
+*.key
+service-account*.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

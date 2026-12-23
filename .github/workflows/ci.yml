@@ -1,0 +1,211 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  detect:
+    name: Detect Workspace Components
+    runs-on: ubuntu-latest
+    outputs:
+      has_ts: ${{ steps.check.outputs.has_ts }}
+      has_storybook: ${{ steps.check.outputs.has_storybook }}
+      has_e2e: ${{ steps.check.outputs.has_e2e }}
+      has_rust: ${{ steps.check.outputs.has_rust }}
+      has_rust_native: ${{ steps.check.outputs.has_rust_native }}
+      has_wasm: ${{ steps.check.outputs.has_wasm }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        shell: bash
+        run: |
+          test -f package.json && echo "has_ts=true" >> "$GITHUB_OUTPUT" || echo "has_ts=false" >> "$GITHUB_OUTPUT"
+          test -f apps/admin-web/.storybook/main.ts && echo "has_storybook=true" >> "$GITHUB_OUTPUT" || echo "has_storybook=false" >> "$GITHUB_OUTPUT"
+          test -f playwright.config.ts && echo "has_e2e=true" >> "$GITHUB_OUTPUT" || echo "has_e2e=false" >> "$GITHUB_OUTPUT"
+          test -f Cargo.toml && echo "has_rust=true" >> "$GITHUB_OUTPUT" || echo "has_rust=false" >> "$GITHUB_OUTPUT"
+          test -f crates/bug-smasher-rust/Cargo.toml && echo "has_rust_native=true" >> "$GITHUB_OUTPUT" || echo "has_rust_native=false" >> "$GITHUB_OUTPUT"
+          test -f crates/bug-smasher-wasm/Cargo.toml && echo "has_wasm=true" >> "$GITHUB_OUTPUT" || echo "has_wasm=false" >> "$GITHUB_OUTPUT"
+
+  verify-ts:
+    name: TypeScript Lint, Typecheck, Test & Build
+    needs: [detect]
+    if: needs.detect.outputs.has_ts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Format check
+        run: npm run format:check
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit & Integration tests
+        run: npm run test
+      - name: Build workspaces
+        run: npm run build
+
+  verify-storybook:
+    name: Storybook Interaction Tests (Headless)
+    needs: [detect, verify-ts]
+    if: needs.detect.outputs.has_storybook == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run headless Storybook interaction tests
+        run: npm run test:storybook
+
+  verify-e2e:
+    name: End-to-End Tests (Headless Chrome)
+    needs: [detect, verify-ts]
+    if: needs.detect.outputs.has_e2e == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.detect.outputs.has_wasm == 'true'
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        if: needs.detect.outputs.has_wasm == 'true'
+      - uses: taiki-e/install-action@wasm-pack
+        if: needs.detect.outputs.has_wasm == 'true'
+      - name: Install dependencies
+        run: npm ci
+      - name: Build WASM collector
+        if: needs.detect.outputs.has_wasm == 'true'
+        run: wasm-pack build crates/bug-smasher-wasm --target web --release
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run E2E tests
+        run: npm run test:e2e
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+
+  verify-rust-linux:
+    name: Rust & WASM Verification (Linux)
+    needs: [detect]
+    if: needs.detect.outputs.has_rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@wasm-pack
+        if: needs.detect.outputs.has_wasm == 'true'
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (strict)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Cargo test (workspace)
+        run: cargo test --workspace
+      - name: Build WASM package
+        if: needs.detect.outputs.has_wasm == 'true'
+        run: wasm-pack build crates/bug-smasher-wasm --target web --release
+
+  verify-rust-windows:
+    name: Rust Native SDK (Windows)
+    needs: [detect]
+    if: needs.detect.outputs.has_rust_native == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy on Windows
+        run: cargo clippy -p bug-smasher-rust --all-targets -- -D warnings
+      - name: Test on Windows
+        run: cargo test -p bug-smasher-rust
+
+  verify-rust-android:
+    name: Rust Native SDK (Android ABIs)
+    needs: [detect]
+    if: needs.detect.outputs.has_rust_native == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Check Android arm64-v8a
+        run: cargo check -p bug-smasher-rust --target aarch64-linux-android
+      - name: Check Android armeabi-v7a
+        run: cargo check -p bug-smasher-rust --target armv7-linux-androideabi
+      - name: Check Android x86_64
+        run: cargo check -p bug-smasher-rust --target x86_64-linux-android
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - detect
+      - verify-ts
+      - verify-storybook
+      - verify-e2e
+      - verify-rust-linux
+      - verify-rust-windows
+      - verify-rust-android
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate CI job outcomes
+        shell: bash
+        env:
+          RESULTS: >-
+            detect=${{ needs.detect.result }}
+            verify-ts=${{ needs.verify-ts.result }}
+            verify-storybook=${{ needs.verify-storybook.result }}
+            verify-e2e=${{ needs.verify-e2e.result }}
+            verify-rust-linux=${{ needs.verify-rust-linux.result }}
+            verify-rust-windows=${{ needs.verify-rust-windows.result }}
+            verify-rust-android=${{ needs.verify-rust-android.result }}
+        run: |
+          failed=0
+          for entry in $RESULTS; do
+            name="${entry%%=*}"
+            result="${entry#*=}"
+            echo "Job ${name}: ${result}"
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              failed=1
+            fi
+          done
+          exit "$failed"

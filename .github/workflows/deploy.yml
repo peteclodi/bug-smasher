@@ -1,0 +1,114 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Run CI Gate
+    uses: ./.github/workflows/ci.yml
+
+  detect-deploy:
+    name: Check Deploy Readiness
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        shell: bash
+        run: |
+          if [[ -f infra/Dockerfile && -f firebase.json ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    name: Deploy Cloud Run & Firebase Hosting
+    needs: [ci, detect-deploy]
+    if: needs.detect-deploy.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_REGION }}
+      CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+      GCS_ARTIFACTS_BUCKET: ${{ vars.GCS_ARTIFACTS_BUCKET }}
+      ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
+      IMAGE_URI: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/bug-smasher/${{ vars.CLOUD_RUN_SERVICE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to GCP via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push API container image
+        run: |
+          docker build -f infra/Dockerfile -t "${IMAGE_URI}:${{ github.sha }}" -t "${IMAGE_URI}:latest" .
+          docker push "${IMAGE_URI}:${{ github.sha }}"
+          docker push "${IMAGE_URI}:latest"
+
+      - name: Deploy Cloud Run service
+        run: |
+          gcloud run deploy "${CLOUD_RUN_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --image="${IMAGE_URI}:${{ github.sha }}" \
+            --service-account="${{ vars.GCP_RUNTIME_SA }}" \
+            --platform=managed \
+            --min-instances=0 \
+            --max-instances=3 \
+            --memory=512Mi \
+            --cpu=1 \
+            --allow-unauthenticated \
+            --set-env-vars="NODE_ENV=production,GCP_PROJECT_ID=${GCP_PROJECT_ID},GCS_ARTIFACTS_BUCKET=${GCS_ARTIFACTS_BUCKET},ADMIN_EMAILS=${ADMIN_EMAILS}" \
+            --quiet
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies and build Admin Web
+        run: |
+          npm ci
+          npm run build --workspace=@bug-smasher/admin-web
+
+      - name: Deploy Firebase Hosting and Firestore rules/indexes
+        run: |
+          npx -y firebase-tools@latest deploy \
+            --only hosting,firestore \
+            --project "${GCP_PROJECT_ID}" \
+            --non-interactive
+
+      - name: Production smoke test & security headers check
+        shell: bash
+        run: |
+          set -euo pipefail
+          HEALTH_URL="https://${GCP_PROJECT_ID}.web.app/api/health"
+          STATUS=$(curl -sS -o /tmp/health.json -w "%{http_code}" "$HEALTH_URL")
+          echo "GET ${HEALTH_URL} -> HTTP ${STATUS}"
+          cat /tmp/health.json
+          test "$STATUS" -eq 200
+          HEADERS=$(curl -sSI "https://${GCP_PROJECT_ID}.web.app/")
+          echo "$HEADERS" | grep -iq "x-content-type-options: nosniff"
+          echo "$HEADERS" | grep -iq "content-security-policy:"
