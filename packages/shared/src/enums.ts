@@ -1,0 +1,86 @@
+export enum BugPlatform {
+  Web = 'web',
+  Wasm = 'wasm',
+  Windows = 'windows',
+  Android = 'android',
+  Desktop = 'desktop',
+  Unknown = 'unknown',
+}
+
+export enum BugSeverity {
+  Critical = 'critical',
+  High = 'high',
+  Medium = 'medium',
+  Low = 'low',
+}
+
+export enum BugStatus {
+  Open = 'open',
+  InProgress = 'in_progress',
+  Resolved = 'resolved',
+  Closed = 'closed',
+  WontFix = 'wont_fix',
+}
+
+export enum ArtifactKind {
+  Screenshot = 'screenshot',
+  AppLogs = 'app_logs',
+  NetworkLogs = 'network_logs',
+  WasmDiagnostics = 'wasm_diagnostics',
+  MiniDump = 'minidump',
+  DomSnapshot = 'dom_snapshot',
+  SceneGraph = 'scene_graph',
+  Custom = 'custom',
+}
+
+export enum CaptureTargetKind {
+  DomElement = 'dom_element',
+  CanvasObject = 'canvas_object',
+  MarqueeGroup = 'marquee_group',
+  FullViewport = 'full_viewport',
+  NativeWindow = 'native_window',
+}
+
+export enum LogLevel {
+  Trace = 'trace',
+  Debug = 'debug',
+  Info = 'info',
+  Warn = 'warn',
+  Error = 'error',
+  Fatal = 'fatal',
+}
+
+export enum McpScope {
+  Read = 'read',
+  Triage = 'triage',
+  Admin = 'admin',
+}
+
+export enum CommentAuthorType {
+  User = 'user',
+  Agent = 'agent',
+  System = 'system',
+}
+
+export enum ArtifactMimeType {
+  Png = 'image/png',
+  Jpeg = 'image/jpeg',
+  Webp = 'image/webp',
+  Json = 'application/json',
+  TextPlain = 'text/plain',
+  Gzip = 'application/gzip',
+  MiniDump = 'application/x-dmp',
+}
+
+export enum WidgetCorner {
+  BottomRight = 'bottom_right',
+  BottomLeft = 'bottom_left',
+  TopRight = 'top_right',
+  TopLeft = 'top_left',
+}
+
+export enum WidgetTheme {
+  Dark = 'dark',
+  Light = 'light',
+  Auto = 'auto',
+}

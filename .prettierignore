@@ -1,0 +1,12 @@
+node_modules/
+dist/
+out/
+build/
+target/
+.angular/
+storybook-static/
+coverage/
+playwright-report/
+test-results/
+crates/*/pkg/
+package-lock.json

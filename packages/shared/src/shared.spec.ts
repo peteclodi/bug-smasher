@@ -1,0 +1,259 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ArtifactKind,
+  ArtifactMimeType,
+  BugPlatform,
+  BugSeverity,
+  BugStatus,
+  CaptureTargetKind,
+  FinalizeBugRequestSchema,
+  IngestBugRequestSchema,
+  IngestBugResponseSchema,
+  MAX_ARTIFACT_BYTES,
+  MAX_BUG_TOTAL_BYTES,
+  McpScope,
+  redactHeaders,
+  redactPii,
+  redactUrl,
+  sanitizeAttributes,
+  validateMagicBytes,
+} from './index.js';
+
+describe('@bug-smasher/shared enums', () => {
+  it('exposes expected enum values', () => {
+    expect(BugPlatform.Web).toBe('web');
+    expect(BugPlatform.Wasm).toBe('wasm');
+    expect(BugSeverity.Critical).toBe('critical');
+    expect(BugStatus.Open).toBe('open');
+    expect(ArtifactKind.Screenshot).toBe('screenshot');
+    expect(CaptureTargetKind.MarqueeGroup).toBe('marquee_group');
+    expect(McpScope.Admin).toBe('admin');
+    expect(ArtifactMimeType.MiniDump).toBe('application/x-dmp');
+  });
+});
+
+describe('@bug-smasher/shared schemas', () => {
+  const validSha = 'a'.repeat(64);
+
+  it('validates a well-formed IngestBugRequest', () => {
+    const result = IngestBugRequestSchema.safeParse({
+      title: 'Canvas freezes after resize',
+      description: 'WebGPU swapchain failed to recreate.',
+      severity: BugSeverity.High,
+      platform: BugPlatform.Wasm,
+      environment: {
+        platform: BugPlatform.Wasm,
+        viewportWidth: 1920,
+        viewportHeight: 1080,
+      },
+      artifacts: [
+        {
+          artifactId: 'art-1',
+          kind: ArtifactKind.Screenshot,
+          filename: 'screenshot.png',
+          mimeType: ArtifactMimeType.Png,
+          sizeBytes: 1024,
+          sha256: validSha,
+        },
+      ],
+      tags: ['webgpu', 'resize'],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects path traversal in artifact filenames', () => {
+    const result = IngestBugRequestSchema.safeParse({
+      title: 'Bad filename',
+      description: 'Attempted traversal',
+      severity: BugSeverity.Low,
+      platform: BugPlatform.Web,
+      environment: { platform: BugPlatform.Web },
+      artifacts: [
+        {
+          artifactId: 'art-1',
+          kind: ArtifactKind.AppLogs,
+          filename: '../../etc/passwd',
+          mimeType: ArtifactMimeType.TextPlain,
+          sizeBytes: 128,
+          sha256: validSha,
+        },
+      ],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects requests exceeding MAX_BUG_TOTAL_BYTES', () => {
+    const result = IngestBugRequestSchema.safeParse({
+      title: 'Oversized bug',
+      description: 'Too many large artifacts',
+      severity: BugSeverity.Medium,
+      platform: BugPlatform.Windows,
+      environment: { platform: BugPlatform.Windows },
+      artifacts: [
+        {
+          artifactId: 'a1',
+          kind: ArtifactKind.MiniDump,
+          filename: 'dump1.dmp',
+          mimeType: ArtifactMimeType.MiniDump,
+          sizeBytes: MAX_ARTIFACT_BYTES,
+          sha256: validSha,
+        },
+        {
+          artifactId: 'a2',
+          kind: ArtifactKind.MiniDump,
+          filename: 'dump2.dmp',
+          mimeType: ArtifactMimeType.MiniDump,
+          sizeBytes: MAX_ARTIFACT_BYTES,
+          sha256: validSha,
+        },
+        {
+          artifactId: 'a3',
+          kind: ArtifactKind.MiniDump,
+          filename: 'dump3.dmp',
+          mimeType: ArtifactMimeType.MiniDump,
+          sizeBytes: MAX_BUG_TOTAL_BYTES - 2 * MAX_ARTIFACT_BYTES + 1,
+          sha256: validSha,
+        },
+      ],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('validates IngestBugResponse and FinalizeBugRequest', () => {
+    const resp = IngestBugResponseSchema.safeParse({
+      bugId: 'bug_123',
+      status: BugStatus.Open,
+      uploadGrants: [
+        {
+          artifactId: 'art-1',
+          uploadUrl: 'https://storage.googleapis.com/bucket/path',
+          gcsPath: 'projects/p1/bugs/bug_123/art-1.png',
+          expiresAt: '2026-12-23T22:00:00Z',
+        },
+      ],
+      createdAt: '2026-12-23T21:50:00Z',
+    });
+    expect(resp.success).toBe(true);
+
+    const fin = FinalizeBugRequestSchema.safeParse({
+      bugId: 'bug_123',
+      uploadedArtifactIds: ['art-1'],
+    });
+    expect(fin.success).toBe(true);
+  });
+});
+
+describe('@bug-smasher/shared redaction', () => {
+  it('redacts Bearer tokens, JWTs, emails, and credit cards', () => {
+    const jwt =
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
+    const input = `Auth Bearer secret_tok_123 for alice@example.com with jwt ${jwt} and card 4111-1111-1111-1111 (id 1700000000123)`;
+    const out = redactPii(input);
+    expect(out).not.toContain('secret_tok_123');
+    expect(out).not.toContain('alice@example.com');
+    expect(out).not.toContain(jwt);
+    expect(out).not.toContain('4111-1111-1111-1111');
+    expect(out).toContain('1700000000123');
+  });
+
+  it('redacts sensitive HTTP headers case-insensitively', () => {
+    const redacted = redactHeaders({
+      Authorization: 'Bearer abcdef',
+      Cookie: 'session=xyz',
+      'Set-Cookie': 'session=xyz; HttpOnly',
+      'X-Api-Key': 'key-123',
+      'X-Bug-Smasher-Key': 'bsk-999',
+      'X-Custom-User': 'bob@example.com',
+      'Content-Type': 'application/json',
+    });
+    expect(redacted['Authorization']).toBe('[REDACTED]');
+    expect(redacted['Cookie']).toBe('[REDACTED]');
+    expect(redacted['Set-Cookie']).toBe('[REDACTED]');
+    expect(redacted['X-Api-Key']).toBe('[REDACTED]');
+    expect(redacted['X-Bug-Smasher-Key']).toBe('[REDACTED]');
+    expect(redacted['X-Custom-User']).toBe('[REDACTED]');
+    expect(redacted['Content-Type']).toBe('application/json');
+  });
+
+  it('redacts sensitive URL query parameters and userinfo', () => {
+    const url =
+      'https://admin:superpass@api.example.com/v1/bugs?token=abc&key=123&secret=s&password=p&code=c&auth=a&session=ses&page=2';
+    const out = redactUrl(url);
+    expect(out).toContain('page=2');
+    expect(out).not.toContain('superpass');
+    expect(out).not.toContain('token=abc');
+    expect(out).not.toContain('key=123');
+    expect(out).not.toContain('secret=s');
+    expect(out).not.toContain('password=p');
+    expect(out).not.toContain('code=c');
+    expect(out).not.toContain('auth=a');
+    expect(out).not.toContain('session=ses');
+
+    const rel = redactUrl('/callback?code=oauth123&state=ok');
+    expect(rel).toBe('/callback?code=%5BREDACTED%5D&state=ok');
+  });
+
+  it('sanitizes attribute maps', () => {
+    const out = sanitizeAttributes({
+      token: 'raw-token',
+      userEmail: 'user@example.com',
+      retryCount: 3,
+      enabled: true,
+    });
+    expect(out['token']).toBe('[REDACTED]');
+    expect(out['userEmail']).toBe('[REDACTED]');
+    expect(out['retryCount']).toBe(3);
+    expect(out['enabled']).toBe(true);
+  });
+});
+
+describe('@bug-smasher/shared magic bytes', () => {
+  it('accepts valid PNG, JPEG, WebP, GZIP, MDMP, JSON, and UTF-8 text', () => {
+    expect(
+      validateMagicBytes(
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
+        ArtifactMimeType.Png,
+      ),
+    ).toBe(true);
+    expect(
+      validateMagicBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), ArtifactMimeType.Jpeg),
+    ).toBe(true);
+    expect(
+      validateMagicBytes(
+        new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
+        ArtifactMimeType.Webp,
+      ),
+    ).toBe(true);
+    expect(validateMagicBytes(new Uint8Array([0x1f, 0x8b, 0x08]), ArtifactMimeType.Gzip)).toBe(
+      true,
+    );
+    expect(
+      validateMagicBytes(new Uint8Array([0x4d, 0x44, 0x4d, 0x50, 0x93]), ArtifactMimeType.MiniDump),
+    ).toBe(true);
+    expect(validateMagicBytes(new TextEncoder().encode('{"ok":true}'), ArtifactMimeType.Json)).toBe(
+      true,
+    );
+    expect(
+      validateMagicBytes(new TextEncoder().encode('hello log line\n'), ArtifactMimeType.TextPlain),
+    ).toBe(true);
+  });
+
+  it('rejects spoofed images and executable binaries (ELF / MZ / Mach-O)', () => {
+    const elf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]);
+    const mz = new Uint8Array([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]);
+    const macho = new Uint8Array([0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01]);
+
+    expect(validateMagicBytes(elf, ArtifactMimeType.Png)).toBe(false);
+    expect(validateMagicBytes(mz, ArtifactMimeType.Png)).toBe(false);
+    expect(validateMagicBytes(elf, ArtifactMimeType.TextPlain)).toBe(false);
+    expect(validateMagicBytes(mz, ArtifactMimeType.TextPlain)).toBe(false);
+    expect(validateMagicBytes(macho, ArtifactMimeType.TextPlain)).toBe(false);
+    expect(validateMagicBytes(mz, ArtifactMimeType.Json)).toBe(false);
+    expect(
+      validateMagicBytes(new TextEncoder().encode('{invalid json'), ArtifactMimeType.Json),
+    ).toBe(false);
+    expect(validateMagicBytes(new Uint8Array([0xff, 0xfe, 0x00]), ArtifactMimeType.TextPlain)).toBe(
+      false,
+    );
+  });
+});

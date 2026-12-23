@@ -1,0 +1,35 @@
+{
+  "name": "bug-smasher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,html,css,scss,json,md}\" --ignore-path .prettierignore",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,html,css,scss,json,md}\" --ignore-path .prettierignore",
+    "lint": "eslint \"packages/*/src/**/*.ts\" \"apps/*/src/**/*.ts\"",
+    "typecheck": "tsc -b packages/shared packages/web-sdk packages/mcp-stdio apps/api",
+    "test": "vitest run",
+    "test:storybook": "node -e \"import('node:fs').then(async fs => { const cfg = 'apps/admin-web/vitest.storybook.config.ts'; if (!fs.existsSync(cfg)) { console.log('Storybook Vitest config not yet created (Phase 5).'); process.exit(0); } const { execFileSync } = await import('node:child_process'); execFileSync('npx', ['vitest', 'run', '--config', cfg], { stdio: 'inherit' }); })\"",
+    "test:e2e": "playwright test",
+    "build": "npm run build --workspaces --if-present"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.0.0",
+    "@vitest/browser": "^5.1.2",
+    "@vitest/browser-playwright": "^5.1.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.0.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "tsx": "^4.19.3",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}
