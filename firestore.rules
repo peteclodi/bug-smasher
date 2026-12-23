@@ -1,0 +1,188 @@
+rules_version = '2';
+
+// ===============================================================
+// Bug Smasher — Cloud Firestore Security Rules (Project: bug-smasher-ce9fb)
+// ===============================================================
+//
+// Security Architecture: Strict Backend-for-Frontend (BFF) Default-Deny
+// -----------------------------------------------------------------------
+// ALL browser, widget, native (Windows/Android), and MCP client traffic
+// communicates exclusively with the authenticated Fastify API (`apps/api`)
+// deployed on Cloud Run. The API accesses Cloud Firestore via the
+// server-side `@google-cloud/firestore` SDK using IAM service account
+// credentials, which bypasses client-side Firestore Security Rules.
+//
+// Authentication & Authorization Boundary (enforced in `apps/api`):
+//   - Admin Portal: Firebase Auth ID token verified server-side with
+//     `checkRevoked = true` and admin claim/allowlist check, exchanged for
+//     an HMAC-signed HttpOnly session cookie + CSRF double-submit token.
+//   - Bug Ingest: Per-project API key passed in `X-Bug-Smasher-Key`,
+//     verified via SHA-256 hash lookup against `projects.ingestKeyHash`.
+//   - Hosted MCP: Scoped bearer key passed in `Authorization: Bearer ...`,
+//     verified via SHA-256 hash lookup against `mcpKeys.keyHash`.
+//   - Schema & DoS Controls: Strict Zod validation (`@bug-smasher/shared`),
+//     request body limits, rate limiting, and CORS origin enforcement.
+//
+// Because zero client SDKs read from or write to Firestore directly,
+// EVERY collection, subcollection, and fallback path below is locked down
+// with `allow read, write: if false;`.
+//
+// ===============================================================
+// Assumed Data Model (Managed Exclusively by `apps/api`)
+// ===============================================================
+//
+// Collection: projects
+// Document ID: {projectId} (string, 1..128)
+// Fields:
+//   - id: string (required, immutable, 1..128, matches {projectId})
+//   - name: string (required, 1..128)
+//   - slug: string (required, 1..64, unique lookup)
+//   - platform: string enum ('web' | 'wasm' | 'windows' | 'android' | 'desktop' | 'unknown')
+//   - createdAt: string ISO-8601 (required, immutable, 1..64)
+//   - updatedAt: string ISO-8601 (required, 1..64)
+//   - widgetConfig: map (corner, theme, hotkey, capture flags, log limits, allowedOrigins <= 50)
+//   - ingestKeyPrefix: string (required)
+//   - ingestKeyHash: string (required, SENSITIVE server-only SHA-256 hash — NEVER expose to clients)
+//
+// Collection: bugs
+// Document ID: {bugId} (string, 1..128)
+// Fields:
+//   - id: string (required, immutable, 1..128, matches {bugId})
+//   - projectId: string (required, immutable, 1..128)
+//   - title: string (required, 1..256)
+//   - description: string (required, 0..32768)
+//   - severity: string enum ('critical' | 'high' | 'medium' | 'low')
+//   - status: string enum ('open' | 'in_progress' | 'resolved' | 'closed' | 'wont_fix')
+//   - platform: string enum ('web' | 'wasm' | 'windows' | 'android' | 'desktop' | 'unknown')
+//   - environment: map (platform, optional OS/viewport/GPU/version metadata)
+//   - captureTarget: map (optional, kind, boundingBox, objects <= 200, note <= 2048)
+//   - wasmDiagnostics: map (optional, modules <= 32, totalMemoryBytes, panicCount, capturedAt)
+//   - artifacts: list<map> (required, <= 20 verified ArtifactRef items)
+//   - tags: list<string> (required, <= 32 items, each 1..64)
+//   - reporterEmail: string (optional, PII, email <= 254 — NEVER expose publicly)
+//   - assignee: string (optional, <= 128)
+//   - createdAt: string ISO-8601 (required, immutable, 1..64)
+//   - updatedAt: string ISO-8601 (required, 1..64)
+//   - finalizedAt: string ISO-8601 (optional, <= 64)
+//   - commentCount: int (required, >= 0, atomically incremented via server transaction)
+//
+// Subcollection: bugs/{bugId}/comments
+// Document ID: {commentId} (string, 1..128)
+// Fields:
+//   - id: string (required, immutable, 1..128)
+//   - bugId: string (required, immutable, 1..128, matches {bugId})
+//   - projectId: string (required, immutable, 1..128)
+//   - authorId: string (required, immutable, 1..128)
+//   - authorName: string (required, 1..128)
+//   - authorType: string enum ('user' | 'agent' | 'system')
+//   - body: string (required, 1..16384)
+//   - createdAt: string ISO-8601 (required, immutable, 1..64)
+//
+// Subcollection: bugs/{bugId}/telemetry
+// Document ID: {telemetryId} (canonical ID: 'latest')
+// Fields:
+//   - bugId: string (required, immutable, 1..128, matches {bugId})
+//   - projectId: string (required, immutable, 1..128)
+//   - appLogs: list<map> (required, <= 5000 entries, redacted server-side)
+//   - networkLogs: list<map> (required, <= 2000 entries, redacted server-side)
+//   - updatedAt: string ISO-8601 (required, 1..64)
+//
+// Collection: mcpKeys
+// Document ID: {keyId} (string, 1..128)
+// Fields:
+//   - id: string (required, immutable, 1..128)
+//   - projectId: string (required, immutable, 1..128)
+//   - name: string (required, 1..128)
+//   - keyPrefix: string (required, 1..32)
+//   - keyHash: string (required, SENSITIVE server-only SHA-256 hash — NEVER expose to clients)
+//   - scopes: list<string> (required, >= 1, values in ['read', 'triage', 'admin'])
+//   - createdBy: string (required, immutable, 1..128)
+//   - createdAt: string ISO-8601 (required, immutable, 1..64)
+//   - lastUsedAt: string ISO-8601 (optional, <= 64)
+//   - revokedAt: string ISO-8601 (optional, <= 64)
+//
+// Collection: auditLogs
+// Document ID: {entryId} (string, 1..128)
+// Fields (append-only, immutable after creation):
+//   - id: string (required, immutable, 1..128)
+//   - projectId: string (optional, <= 128)
+//   - actorId: string (required, immutable, 1..128)
+//   - actorType: string enum ('user' | 'agent' | 'system', immutable)
+//   - action: string (required, immutable, 1..128)
+//   - resourceType: string (required, immutable, 1..64)
+//   - resourceId: string (required, immutable, 1..128)
+//   - metadata: map (optional, primitive values)
+//   - createdAt: string ISO-8601 (required, immutable, 1..64)
+//
+// Collection: sessions
+// Document ID: {sessionId} (high-entropy opaque server token)
+// Fields (HIGHLY SENSITIVE — strictly server-only):
+//   - id: string (required, immutable)
+//   - user: map (uid, email [PII], displayName, isAdmin)
+//   - csrfToken: string (required, SENSITIVE secret)
+//   - createdAt: string ISO-8601 (required, immutable)
+//   - expiresAt: string ISO-8601 (required)
+//   - revokedAt: string ISO-8601 (optional)
+//
+// ===============================================================
+// TODO(security): Future Direct Client SDK Access Guardrails
+// ===============================================================
+// If any collection is ever opened to direct Firebase Client SDK access
+// (e.g., real-time listeners in the Admin Portal):
+//   1. Keep `sessions`, `mcpKeys` (contains `keyHash`), `projects` (contains
+//      `ingestKeyHash`), and `auditLogs` strictly server-only (`if false`),
+//      or split sensitive hashes/PII into separate server-only documents.
+//   2. Authorize reads/writes exclusively via trusted Firebase Auth custom
+//      claims (`request.auth != null && request.auth.token.admin == true`)
+//      and never trust client-supplied fields in `request.resource.data`.
+//   3. Apply the Validator Function Pattern in BOTH `create` and `update`
+//      rules with strict `hasOnly(...)`, type checks, string/list size caps,
+//      enum validation, and immutable field checks (`id`, `projectId`,
+//      `createdAt`, `authorId`).
+//   4. Verify all rules with `@firebase/rules-unit-testing` against the
+//      Firestore Emulator before deploying to production.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Projects (contains sensitive `ingestKeyHash`) — BFF Admin SDK only.
+    match /projects/{projectId} {
+      allow read, write: if false;
+    }
+
+    // Bug reports (may contain PII `reporterEmail` & internal diagnostics) — BFF Admin SDK only.
+    match /bugs/{bugId} {
+      allow read, write: if false;
+
+      // Bug triage comments (human, agent, system) — BFF Admin SDK only.
+      match /comments/{commentId} {
+        allow read, write: if false;
+      }
+
+      // Bug telemetry snapshots (`latest`: appLogs & networkLogs) — BFF Admin SDK only.
+      match /telemetry/{telemetryId} {
+        allow read, write: if false;
+      }
+    }
+
+    // MCP API keys (contains sensitive `keyHash`) — BFF Admin SDK only.
+    match /mcpKeys/{keyId} {
+      allow read, write: if false;
+    }
+
+    // Immutable audit trail — BFF Admin SDK only.
+    match /auditLogs/{entryId} {
+      allow read, write: if false;
+    }
+
+    // BFF authentication sessions (contains `csrfToken` & user PII) — BFF Admin SDK only.
+    match /sessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    // Catch-all default deny for any undocumented or future collection/subcollection.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

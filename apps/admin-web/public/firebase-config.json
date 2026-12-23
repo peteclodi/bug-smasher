@@ -1,4 +1,9 @@
 {
-  "configured": false,
-  "projectId": "bug-smasher-ce9fb"
+  "configured": true,
+  "projectId": "bug-smasher-ce9fb",
+  "appId": "1:217121473250:web:c07ee74e4a67578e1754bb",
+  "storageBucket": "bug-smasher-ce9fb.firebasestorage.app",
+  "apiKey": "AIzaSyAx23DBksG38JLRXentRxruVYxx5jDiY94",
+  "authDomain": "bug-smasher-ce9fb.firebaseapp.com",
+  "messagingSenderId": "217121473250"
 }

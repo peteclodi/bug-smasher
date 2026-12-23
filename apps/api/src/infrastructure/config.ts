@@ -100,28 +100,42 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   // Cloud Run explicitly injects HOST=0.0.0.0 in Dockerfile; default MUST be 127.0.0.1.
   const host = env.HOST?.trim() || '127.0.0.1';
   const port = parsePort(env.PORT);
-  const publicBaseUrl = (env.PUBLIC_BASE_URL?.trim() || `http://${host}:${port}`).replace(
-    /\/+$/,
-    '',
-  );
+
+  const firestoreProjectId =
+    env.FIRESTORE_PROJECT_ID?.trim() ||
+    env.GCP_PROJECT_ID?.trim() ||
+    env.GOOGLE_CLOUD_PROJECT?.trim() ||
+    undefined;
+
+  const gcsBucket = env.GCS_BUCKET?.trim() || env.GCS_ARTIFACTS_BUCKET?.trim() || undefined;
+
+  const fallbackBaseUrl =
+    isProduction && firestoreProjectId
+      ? `https://${firestoreProjectId}.web.app`
+      : `http://${host}:${port}`;
+  const publicBaseUrl = (env.PUBLIC_BASE_URL?.trim() || fallbackBaseUrl).replace(/\/+$/, '');
 
   const sessionSecret = resolveRequiredSecret(env, 'SESSION_SECRET', isProduction);
   const uploadTokenSecret = resolveRequiredSecret(env, 'UPLOAD_TOKEN_SECRET', isProduction);
 
-  const defaultDevOrigins = isProduction
-    ? []
+  const defaultProdOrigins =
+    isProduction && firestoreProjectId
+      ? [`https://${firestoreProjectId}.web.app`, `https://${firestoreProjectId}.firebaseapp.com`]
+      : [];
+  const defaultOrigins = isProduction
+    ? defaultProdOrigins
     : ['http://127.0.0.1:4200', 'http://localhost:4200', 'http://127.0.0.1:4300'];
   const configuredOrigins = parseCsv(env.ADMIN_ALLOWED_ORIGINS);
-  const adminAllowedOrigins = configuredOrigins.length > 0 ? configuredOrigins : defaultDevOrigins;
+  const adminAllowedOrigins = configuredOrigins.length > 0 ? configuredOrigins : defaultOrigins;
 
   const storageMode =
-    env.STORAGE_MODE === StorageMode.Gcs || (isProduction && Boolean(env.GCS_BUCKET))
+    env.STORAGE_MODE === StorageMode.Gcs || (isProduction && Boolean(gcsBucket))
       ? StorageMode.Gcs
       : StorageMode.LocalFs;
 
   const repositoryMode =
     env.REPOSITORY_MODE === RepositoryMode.Firestore ||
-    (isProduction && Boolean(env.FIRESTORE_PROJECT_ID || env.GOOGLE_CLOUD_PROJECT))
+    (isProduction && Boolean(firestoreProjectId))
       ? RepositoryMode.Firestore
       : RepositoryMode.InMemory;
 
@@ -149,10 +163,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     adminEmails: parseCsv(env.ADMIN_EMAILS),
     storageMode,
     localStorageDir,
-    gcsBucket: env.GCS_BUCKET?.trim() || undefined,
+    gcsBucket,
     repositoryMode,
-    firestoreProjectId:
-      env.FIRESTORE_PROJECT_ID?.trim() || env.GOOGLE_CLOUD_PROJECT?.trim() || undefined,
+    firestoreProjectId,
     authMode,
     rateLimitMax: parsePositiveInt(env.RATE_LIMIT_MAX, 300),
     rateLimitWindowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 60_000),

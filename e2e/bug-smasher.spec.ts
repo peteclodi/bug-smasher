@@ -1,0 +1,717 @@
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  ArtifactKind,
+  ArtifactMimeType,
+  BugPlatform,
+  BugSeverity,
+  BugStatus,
+  type IngestBugResponse,
+} from '@bug-smasher/shared';
+import { sha256Hex } from '../apps/api/src/index.js';
+import { startLiveE2eCluster, type LiveE2eCluster } from './test-servers.js';
+
+const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(CURRENT_DIR, '..');
+
+// Fake PNG payload carrying ELF executable magic header (\x7fELF)
+const FAKE_ELF_MAGIC_BYTES = Buffer.from([
+  0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xde, 0xad, 0xbe, 0xef,
+]);
+
+interface JsonRpcResponse {
+  jsonrpc: string;
+  id: number | string | null;
+  result?: {
+    content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+    tools?: Array<{ name: string }>;
+    isError?: boolean;
+  };
+  error?: { code: number; message: string };
+}
+
+interface TrackedBrowserDiagnostics {
+  pageErrors: string[];
+  consoleErrors: string[];
+}
+
+async function attachDiagnosticsTracker(
+  page: Page,
+  options: { allowSyntheticSimError?: boolean } = {},
+): Promise<TrackedBrowserDiagnostics> {
+  const diagnostics: TrackedBrowserDiagnostics = {
+    pageErrors: [],
+    consoleErrors: [],
+  };
+
+  await page.addInitScript(() => {
+    const violations: string[] = [];
+    (window as unknown as { __bsCspViolations?: string[] }).__bsCspViolations = violations;
+    window.addEventListener('securitypolicyviolation', (event: SecurityPolicyViolationEvent) => {
+      // Ignore Playwright's own CDP Page.addScriptToEvaluateOnNewDocument bootstrap (empty sourceFile)
+      if (!event.sourceFile) {
+        return;
+      }
+      violations.push(`${event.violatedDirective}: ${event.blockedURI} (${event.sourceFile})`);
+    });
+  });
+
+  page.on('pageerror', (err) => {
+    diagnostics.pageErrors.push(err.message);
+  });
+
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') {
+      return;
+    }
+    const text = msg.text();
+    if (options.allowSyntheticSimError && text.startsWith('[gravitation-sim]')) {
+      return;
+    }
+    diagnostics.consoleErrors.push(text);
+  });
+
+  return diagnostics;
+}
+
+async function assertZeroBrowserErrors(page: Page, diag: TrackedBrowserDiagnostics): Promise<void> {
+  expect(diag.pageErrors).toEqual([]);
+  expect(diag.consoleErrors).toEqual([]);
+  const cspViolations = await page.evaluate(
+    () => (window as unknown as { __bsCspViolations?: string[] }).__bsCspViolations ?? [],
+  );
+  expect(cspViolations).toEqual([]);
+}
+
+async function invokeMcpJsonRpc(
+  mcpEndpointUrl: string,
+  bearerToken: string,
+  method: string,
+  params: Record<string, unknown>,
+  id: number,
+): Promise<{ status: number; headers: Headers; body: JsonRpcResponse }> {
+  const res = await fetch(mcpEndpointUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      Authorization: `Bearer ${bearerToken}`,
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      method,
+      params,
+    }),
+  });
+  const body = (await res.json()) as JsonRpcResponse;
+  return { status: res.status, headers: res.headers, body };
+}
+
+function runMcpStdioToolsList(
+  mcpEndpointUrl: string,
+  bearerToken: string,
+): Promise<JsonRpcResponse> {
+  const cliPath = path.join(REPO_ROOT, 'packages', 'mcp-stdio', 'dist', 'index.js');
+  return new Promise<JsonRpcResponse>((resolve, reject) => {
+    const child = spawn(process.execPath, [cliPath], {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        BUG_SMASHER_URL: mcpEndpointUrl,
+        BUG_SMASHER_API_KEY: bearerToken,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let stdoutBuf = '';
+    let stderrBuf = '';
+
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+
+    child.stdout.on('data', (chunk: string) => {
+      stdoutBuf += chunk;
+    });
+    child.stderr.on('data', (chunk: string) => {
+      stderrBuf += chunk;
+    });
+
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(`mcp-stdio exited with code ${String(code)}: ${stderrBuf}`));
+        return;
+      }
+      const firstLine = stdoutBuf
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0);
+      if (!firstLine) {
+        reject(new Error(`mcp-stdio produced empty stdout. stderr: ${stderrBuf}`));
+        return;
+      }
+      try {
+        resolve(JSON.parse(firstLine) as JsonRpcResponse);
+      } catch (err) {
+        reject(err);
+      }
+    });
+
+    const requestLine = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 77,
+      method: 'tools/list',
+      params: {},
+    });
+    child.stdin.write(`${requestLine}\n`);
+    child.stdin.end();
+  });
+}
+
+test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security Suite', () => {
+  let cluster: LiveE2eCluster;
+  let singlePickBugId = '';
+  let marqueeGroupBugId = '';
+  let readOnlyMcpToken = '';
+  let triageMcpToken = '';
+
+  test.beforeAll(async () => {
+    cluster = await startLiveE2eCluster();
+  });
+
+  test.afterAll(async () => {
+    await cluster.close();
+  });
+
+  test('1. Widget Live Capture: single canvas object pick + group marquee capture + WASM panic + 2-step PNG upload', async ({
+    page,
+  }) => {
+    const diag = await attachDiagnosticsTracker(page, { allowSyntheticSimError: true });
+
+    await page.goto(cluster.demoUrl);
+    await expect(page.getByTestId('wasm-ready-badge')).toHaveText('WASM Ready');
+
+    // --- Capture A: Single 3D Canvas Object Pick ---
+    await page.locator('bug-smasher-widget .bs-trigger').click();
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeVisible();
+    await expect(page.locator('bug-smasher-widget [data-badge="wasm"]')).toHaveText('WASM: 1');
+
+    await page.locator('bug-smasher-widget [data-mode="pick_object"]').click();
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();
+
+    // Click inside Orbiter Alpha Mesh on #sim-canvas (canvasBox x:40..170, y:45..175)
+    await page.locator('#sim-canvas').click({ position: { x: 100, y: 100 } });
+
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeVisible();
+    await expect(page.locator('bug-smasher-widget [data-badge="objects"]')).toHaveText(
+      'Objects: 1',
+    );
+    await expect(page.locator('bug-smasher-widget [data-badge="wasm"]')).toHaveText('WASM: 1');
+
+    await page
+      .locator('bug-smasher-widget #bs-title-input')
+      .fill('Orbiter Alpha NaN trajectory panic');
+    await page
+      .locator('bug-smasher-widget #bs-description-input')
+      .fill('Triggered during periapsis pass for pilot@gravitation.space');
+    await page.locator('bug-smasher-widget #bs-severity-select').selectOption(BugSeverity.Critical);
+    await page.locator('bug-smasher-widget button[type="submit"]').click();
+
+    const statusLocator = page.locator('bug-smasher-widget .bs-status');
+    await expect(statusLocator).toHaveText(/^Submitted! Bug ID: /);
+    const singleStatusText = (await statusLocator.textContent()) ?? '';
+    singlePickBugId = singleStatusText.replace('Submitted! Bug ID:', '').trim();
+    expect(singlePickBugId.length).toBeGreaterThan(4);
+    await expect(page.getByTestId('demo-submitted-bug-id')).toHaveText(
+      `Last Bug: ${singlePickBugId}`,
+    );
+
+    await page.locator('bug-smasher-widget .bs-close-btn').click();
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();
+
+    // --- Capture B: Group Marquee Drag across Canvas + Interactive DOM Controls ---
+    await page.getByTestId('demo-trigger-telemetry-btn').click();
+
+    await page.locator('bug-smasher-widget .bs-trigger').click();
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeVisible();
+    await page.locator('bug-smasher-widget [data-mode="group_marquee"]').click();
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();
+
+    const canvasBox = await page.locator('#sim-canvas').boundingBox();
+    const hudBox = await page.locator('#hud-cluster').boundingBox();
+    expect(canvasBox).not.toBeNull();
+    expect(hudBox).not.toBeNull();
+
+    const startX = canvasBox!.x + 20;
+    const startY = canvasBox!.y + 20;
+    const endX = hudBox!.x + hudBox!.width - 10;
+    const endY = Math.max(canvasBox!.y + canvasBox!.height - 10, hudBox!.y + hudBox!.height - 10);
+
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(endX, endY, { steps: 10 });
+    await page.mouse.up();
+
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeVisible();
+    const objectsBadgeText =
+      (await page.locator('bug-smasher-widget [data-badge="objects"]').textContent()) ?? '';
+    const capturedCount = Number.parseInt(objectsBadgeText.replace('Objects:', '').trim(), 10);
+    expect(capturedCount).toBeGreaterThanOrEqual(4);
+
+    await page
+      .locator('bug-smasher-widget #bs-title-input')
+      .fill('Multi-object HUD & thruster desync');
+    await page
+      .locator('bug-smasher-widget #bs-description-input')
+      .fill('Marquee capture covering 3D orbital meshes and thruster DOM controls');
+    await page.locator('bug-smasher-widget #bs-severity-select').selectOption(BugSeverity.High);
+    await page.locator('bug-smasher-widget button[type="submit"]').click();
+
+    await expect(statusLocator).toHaveText(/^Submitted! Bug ID: /);
+    const marqueeStatusText = (await statusLocator.textContent()) ?? '';
+    marqueeGroupBugId = marqueeStatusText.replace('Submitted! Bug ID:', '').trim();
+    expect(marqueeGroupBugId.length).toBeGreaterThan(4);
+    expect(marqueeGroupBugId).not.toBe(singlePickBugId);
+
+    await assertZeroBrowserErrors(page, diag);
+  });
+
+  test('2. Admin Dashboard Flow: HttpOnly BFF session, zero Web Storage tokens, object overlays, redacted logs/network, WASM panic, triage & comments', async ({
+    page,
+    context,
+  }) => {
+    const diag = await attachDiagnosticsTracker(page);
+
+    await page.goto(`${cluster.adminUrl}/login`);
+    await expect(page.getByTestId('dev-signin-btn')).toBeVisible();
+    await page.getByTestId('dev-signin-btn').click();
+
+    // Verify navigation to Bug Queue & session card
+    await expect(page.getByTestId('bug-queue-table')).toBeVisible();
+    await expect(page.getByTestId('session-user-card')).toContainText('pe***@bugsmasher.dev');
+
+    // Verify HttpOnly session cookie and ZERO tokens in localStorage / sessionStorage
+    const cookies = await context.cookies(cluster.adminUrl);
+    const sessionCookie = cookies.find((c) => c.name === 'bs_session');
+    expect(sessionCookie).toBeDefined();
+    expect(sessionCookie?.httpOnly).toBe(true);
+    expect(sessionCookie?.sameSite).toBe('Lax');
+
+    const webStorageCounts = await page.evaluate(() => ({
+      local: window.localStorage.length,
+      session: window.sessionStorage.length,
+    }));
+    expect(webStorageCounts).toEqual({ local: 0, session: 0 });
+
+    // Confirm both live-captured bugs appear in Bug Queue
+    await expect(page.getByTestId(`bug-row-${singlePickBugId}`)).toContainText(
+      'Orbiter Alpha NaN trajectory panic',
+    );
+    await expect(page.getByTestId(`bug-row-${singlePickBugId}`)).toContainText('WASM Panic (1)');
+    await expect(page.getByTestId(`bug-row-${marqueeGroupBugId}`)).toContainText(
+      'Multi-object HUD & thruster desync',
+    );
+
+    // Open Single-Object Bug Detail Inspector
+    await page.getByTestId(`bug-link-${singlePickBugId}`).click();
+    await expect(page.getByTestId('bug-detail-title')).toHaveText(
+      'Orbiter Alpha NaN trajectory panic',
+    );
+    await expect(page.getByTestId('screenshot-stage')).toBeVisible();
+
+    // Click captured 3D Canvas object overlay box and verify sanitized attributes
+    const canvasOverlayBox = page.getByTestId('overlay-box-scene3d:orbiter-alpha');
+    await expect(canvasOverlayBox).toBeVisible();
+    await canvasOverlayBox.click();
+    await expect(page.getByTestId('inspector-object-id')).toHaveText('scene3d:orbiter-alpha');
+    await expect(page.getByTestId('inspector-object-kind')).toHaveText('canvas_object');
+    await expect(page.getByTestId('inspector-object-label')).toHaveText('Orbiter Alpha Mesh');
+    await expect(page.getByTestId('inspector-attributes')).toContainText('mesh_orbiter_alpha');
+    await expect(page.getByTestId('inspector-attributes')).toContainText('wgsl_pbr_lit');
+    await expect(page.getByTestId('inspector-attributes')).toContainText('[REDACTED]');
+    await expect(page.getByTestId('inspector-attributes')).not.toContainText(
+      'synthetic_scene_token_must_redact',
+    );
+
+    // Switch to App Logs tab -> verify PII & JWT redaction
+    await page.getByTestId('tab-app_logs').click();
+    const appLogsPanel = page.getByTestId('app-logs-list');
+    await expect(appLogsPanel).toContainText('Barnes-Hut octree step 1024 completed');
+    await expect(appLogsPanel).toContainText('[REDACTED]');
+    await expect(appLogsPanel).not.toContainText('pilot@gravitation.space');
+    await expect(appLogsPanel).not.toContainText('sig_demo_secret');
+
+    // Switch to Network tab -> verify redacted Authorization header & URL query secret
+    await page.getByTestId('tab-network').click();
+    const networkTimeline = page.getByTestId('network-timeline');
+    await expect(networkTimeline).toContainText('/mock-telemetry');
+    await expect(networkTimeline).toContainText('[REDACTED]');
+    await expect(networkTimeline).not.toContainText('demo_header_secret_54321');
+    await expect(networkTimeline).not.toContainText('demo_query_secret_98765');
+
+    // Switch to WASM Diagnostics tab -> verify Rust WASM panic message, location & state
+    await page.getByTestId('tab-wasm').click();
+    const wasmPanel = page.getByTestId('wasm-diagnostics-panel');
+    await expect(wasmPanel).toContainText('gravitation-physics-wasm');
+    await expect(wasmPanel).toContainText(
+      'index out of bounds: the len is 4096 but the index is 4096',
+    );
+    await expect(wasmPanel).toContainText('crates/physics/src/octree.rs:187:13');
+    await expect(wasmPanel).toContainText('4096');
+
+    // Triage severity & status
+    await page.getByTestId('detail-status-select').selectOption(BugStatus.InProgress);
+    await page.getByTestId('detail-severity-select').selectOption(BugSeverity.High);
+    await expect(page.getByTestId('detail-status-select')).toHaveValue(BugStatus.InProgress);
+    await expect(page.getByTestId('detail-severity-select')).toHaveValue(BugSeverity.High);
+
+    // Post a triage comment
+    await page.getByTestId('tab-comments').click();
+    await page
+      .getByTestId('comment-input')
+      .fill('Confirmed Barnes-Hut octree leaf index boundary off-by-one.');
+    await page.getByTestId('comment-submit-btn').click();
+    await expect(page.getByTestId('comments-panel')).toContainText(
+      'Confirmed Barnes-Hut octree leaf index boundary off-by-one.',
+    );
+
+    // Also inspect Group Marquee bug overlays to verify both DOM and Canvas objects were captured
+    await page.getByTestId('nav-bugs').click();
+    await page.getByTestId(`bug-link-${marqueeGroupBugId}`).click();
+    await expect(page.getByTestId('bug-detail-title')).toHaveText(
+      'Multi-object HUD & thruster desync',
+    );
+    await expect(page.getByTestId('overlay-box-dom:button#thrust-btn')).toBeVisible();
+    await expect(page.getByTestId('overlay-box-scene3d:gravity-well-core')).toBeVisible();
+    await page.getByTestId('inspector-pill-dom:button#thrust-btn').click();
+    await expect(page.getByTestId('inspector-object-kind')).toHaveText('dom_element');
+    await expect(page.getByTestId('inspector-attributes')).toContainText('thruster-prograde');
+
+    await assertZeroBrowserErrors(page, diag);
+  });
+
+  test('3. Projects & Widget Generator: switch all 4 platform snippet tabs and assert reactive code updates', async ({
+    page,
+  }) => {
+    const diag = await attachDiagnosticsTracker(page);
+
+    await page.goto(`${cluster.adminUrl}/login`);
+    await page.getByTestId('dev-signin-btn').click();
+    await page.getByTestId('nav-projects').click();
+
+    const snippetCode = page.getByTestId('generated-snippet-code');
+    await expect(snippetCode).toContainText(
+      "import { mountBugSmasherWidget } from '@bug-smasher/web-sdk'",
+    );
+    await expect(snippetCode).toContainText("corner: 'bottom_right'");
+    await expect(snippetCode).toContainText('captureConsole: true');
+
+    // Toggle corner + captureConsole option and verify snippet updates reactively
+    await page.getByTestId('widget-corner-select').selectOption('top_left');
+    await page.getByTestId('toggle-capture-console').uncheck();
+    await expect(snippetCode).toContainText("corner: 'top_left'");
+    await expect(snippetCode).toContainText('captureConsole: false');
+
+    // Switch through Rust WASM, Windows Native, and Android Native tabs
+    await page.getByTestId('snippet-tab-rust_wasm').click();
+    await expect(snippetCode).toContainText('use bug_smasher_wasm::');
+    await expect(snippetCode).toContainText('.corner("top_left")');
+    await expect(snippetCode).toContainText('.capture_console(false)');
+
+    await page.getByTestId('snippet-tab-windows_native').click();
+    await expect(snippetCode).toContainText('use bug_smasher_rust::');
+    await expect(snippetCode).toContainText('Corner::from_wire("top_left")');
+    await expect(snippetCode).toContainText('capture_logs: false');
+
+    await page.getByTestId('snippet-tab-android_native').click();
+    await expect(snippetCode).toContainText('BugSmasherClient::for_android');
+    await expect(snippetCode).toContainText('overlay_corner: "top_left".into()');
+    await expect(snippetCode).toContainText('capture_logcat_breadcrumbs: false');
+
+    await assertZeroBrowserErrors(page, diag);
+  });
+
+  test('4. MCP Console, Live /mcp Streamable HTTP Protocol, RBAC enforcement & @bug-smasher/mcp-stdio smoke check', async ({
+    page,
+  }) => {
+    const diag = await attachDiagnosticsTracker(page);
+
+    await page.goto(`${cluster.adminUrl}/login`);
+    await page.getByTestId('dev-signin-btn').click();
+    await page.getByTestId('nav-mcp').click();
+
+    // 4a. Create a Read-only MCP key via MCP Console UI
+    await page.getByTestId('mcp-key-name-input').fill('E2E Read-Only Auditor');
+    const triageCheckbox = page.getByTestId('scope-checkbox-triage');
+    if (await triageCheckbox.isChecked()) {
+      await triageCheckbox.uncheck();
+    }
+    await expect(page.getByTestId('scope-checkbox-read')).toBeChecked();
+    await page.getByTestId('create-mcp-key-btn').click();
+
+    await expect(page.getByTestId('one-time-mcp-banner')).toBeVisible();
+    readOnlyMcpToken = ((await page.getByTestId('one-time-mcp-token').textContent()) ?? '').trim();
+    expect(readOnlyMcpToken).toMatch(/^bsmcp_/);
+    await page.getByTestId('dismiss-mcp-banner-btn').click();
+
+    // 4b. Create a Read + Triage MCP key via MCP Console UI
+    await page.getByTestId('mcp-key-name-input').fill('E2E Triage Engineer Agent');
+    await triageCheckbox.check();
+    await page.getByTestId('create-mcp-key-btn').click();
+
+    await expect(page.getByTestId('one-time-mcp-banner')).toBeVisible();
+    triageMcpToken = ((await page.getByTestId('one-time-mcp-token').textContent()) ?? '').trim();
+    expect(triageMcpToken).toMatch(/^bsmcp_/);
+    expect(triageMcpToken).not.toBe(readOnlyMcpToken);
+    await page.getByTestId('dismiss-mcp-banner-btn').click();
+
+    // 4c. Execute `get_bug_details` in Interactive MCP Tool Playground
+    await page.getByTestId('mcp-tool-select').selectOption('get_bug_details');
+    await page
+      .getByTestId('mcp-args-textarea')
+      .fill(JSON.stringify({ bugId: singlePickBugId }, null, 2));
+    await page.getByTestId('run-mcp-tool-btn').click();
+
+    await expect(page.getByTestId('mcp-exec-status')).toHaveText('STATUS: OK');
+    await expect(page.getByTestId('mcp-tool-output')).toContainText(
+      'Orbiter Alpha NaN trajectory panic',
+    );
+
+    // 4d. Direct POST http://127.0.0.1:<port>/mcp JSON-RPC verification
+    const mcpUrl = `${cluster.apiUrl}/mcp`;
+
+    // search_bugs
+    const searchRes = await invokeMcpJsonRpc(
+      mcpUrl,
+      readOnlyMcpToken,
+      'tools/call',
+      {
+        name: 'search_bugs',
+        arguments: { projectId: cluster.demoProject.id, hasWasmError: true },
+      },
+      1,
+    );
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.body.result?.isError).not.toBe(true);
+    const searchText = searchRes.body.result?.content?.[0]?.text ?? '';
+    expect(searchText).toContain(singlePickBugId);
+
+    // get_bug_details
+    const detailRes = await invokeMcpJsonRpc(
+      mcpUrl,
+      readOnlyMcpToken,
+      'tools/call',
+      {
+        name: 'get_bug_details',
+        arguments: { bugId: singlePickBugId },
+      },
+      2,
+    );
+    expect(detailRes.status).toBe(200);
+    const detailJson = JSON.parse(detailRes.body.result?.content?.[0]?.text ?? '{}') as {
+      bug: { artifacts: Array<{ artifactId: string; kind: string }> };
+    };
+    const screenshotArt = detailJson.bug.artifacts.find((a) => a.kind === ArtifactKind.Screenshot);
+    expect(screenshotArt).toBeDefined();
+
+    // get_bug_artifact -> multimodal base64 PNG verification
+    const artifactRes = await invokeMcpJsonRpc(
+      mcpUrl,
+      readOnlyMcpToken,
+      'tools/call',
+      {
+        name: 'get_bug_artifact',
+        arguments: {
+          bugId: singlePickBugId,
+          artifactId: screenshotArt!.artifactId,
+        },
+      },
+      3,
+    );
+    expect(artifactRes.status).toBe(200);
+    const imageBlock = artifactRes.body.result?.content?.find((item) => item.type === 'image');
+    expect(imageBlock).toBeDefined();
+    expect(imageBlock?.mimeType).toBe(ArtifactMimeType.Png);
+    const decodedPng = Buffer.from(imageBlock?.data ?? '', 'base64');
+    expect(decodedPng.subarray(0, 8)).toEqual(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    );
+
+    // Read-only key MUST be rejected (FORBIDDEN / error) when calling triage_bug
+    const forbiddenTriageRes = await invokeMcpJsonRpc(
+      mcpUrl,
+      readOnlyMcpToken,
+      'tools/call',
+      {
+        name: 'triage_bug',
+        arguments: {
+          bugId: singlePickBugId,
+          status: BugStatus.Resolved,
+        },
+      },
+      4,
+    );
+    expect(forbiddenTriageRes.body.result?.isError).toBe(true);
+    expect(forbiddenTriageRes.body.result?.content?.[0]?.text).toContain('FORBIDDEN');
+
+    // Triage-scoped key succeeds on triage_bug
+    const allowedTriageRes = await invokeMcpJsonRpc(
+      mcpUrl,
+      triageMcpToken,
+      'tools/call',
+      {
+        name: 'triage_bug',
+        arguments: {
+          bugId: singlePickBugId,
+          status: BugStatus.Resolved,
+        },
+      },
+      5,
+    );
+    expect(allowedTriageRes.status).toBe(200);
+    expect(allowedTriageRes.body.result?.isError).not.toBe(true);
+    expect(allowedTriageRes.body.result?.content?.[0]?.text).toContain('"status": "resolved"');
+
+    // 4e. @bug-smasher/mcp-stdio CLI proxy smoke check against live 127.0.0.1 /mcp
+    const stdioListResponse = await runMcpStdioToolsList(mcpUrl, readOnlyMcpToken);
+    const listedToolNames = (stdioListResponse.result?.tools ?? []).map((t) => t.name);
+    expect(listedToolNames).toEqual(
+      expect.arrayContaining([
+        'list_projects',
+        'search_bugs',
+        'get_bug_details',
+        'get_bug_artifact',
+        'get_wasm_diagnostics',
+        'triage_bug',
+        'add_bug_comment',
+        'generate_widget_snippet',
+      ]),
+    );
+
+    await assertZeroBrowserErrors(page, diag);
+  });
+
+  test('5. Security Assertions: strict CSP & security headers, missing CSRF rejected (403), fake PNG with ELF magic bytes rejected (400)', async () => {
+    // 5a. Verify Admin Hosting & API security headers
+    const adminIndexRes = await fetch(`${cluster.adminUrl}/`);
+    expect(adminIndexRes.status).toBe(200);
+    const adminCsp = adminIndexRes.headers.get('content-security-policy') ?? '';
+    expect(adminCsp).toContain("default-src 'self'");
+    expect(adminCsp).toContain("object-src 'none'");
+    expect(adminCsp).toContain("frame-ancestors 'none'");
+    expect(adminCsp).not.toContain('unsafe-inline');
+    expect(adminCsp).not.toContain('unsafe-eval');
+    expect(adminIndexRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(adminIndexRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(adminIndexRes.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+    expect(adminIndexRes.headers.get('permissions-policy')).toContain('camera=()');
+
+    const healthRes = await fetch(`${cluster.apiUrl}/api/health`);
+    expect(healthRes.status).toBe(200);
+    const apiCsp = healthRes.headers.get('content-security-policy') ?? '';
+    expect(apiCsp).not.toContain('unsafe-inline');
+    expect(apiCsp).not.toContain('unsafe-eval');
+    expect(healthRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(healthRes.headers.get('x-frame-options')).toBe('DENY');
+
+    // 5b. Authenticate a session and verify state-changing request WITHOUT CSRF token is rejected (403)
+    const csrfRes = await fetch(`${cluster.apiUrl}/api/auth/csrf`);
+    const { csrfToken: preCsrf } = (await csrfRes.json()) as { csrfToken: string };
+    const preCookie = csrfRes.headers
+      .getSetCookie()
+      .map((c) => c.split(';')[0])
+      .join('; ');
+
+    const loginRes = await fetch(`${cluster.apiUrl}/api/auth/session`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: preCookie,
+        'X-CSRF-Token': preCsrf,
+      },
+      body: JSON.stringify({ idToken: 'dev-admin:security-audit@bugsmasher.dev' }),
+    });
+    expect(loginRes.status).toBe(201);
+    const authCookie = loginRes.headers
+      .getSetCookie()
+      .map((c) => c.split(';')[0])
+      .join('; ');
+
+    const missingCsrfRes = await fetch(`${cluster.apiUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: authCookie,
+      },
+      body: JSON.stringify({
+        name: 'CSRF Bypass Attempt',
+        platform: BugPlatform.Web,
+      }),
+    });
+    expect(missingCsrfRes.status).toBe(403);
+
+    // 5c. Fake PNG carrying ELF executable magic bytes (\x7fELF) MUST be rejected with HTTP 400
+    const elfSha256 = sha256Hex(FAKE_ELF_MAGIC_BYTES);
+    const createMaliciousBugRes = await fetch(`${cluster.apiUrl}/api/v1/ingest/bugs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bug-Smasher-Key': cluster.demoProject.ingestKey,
+      },
+      body: JSON.stringify({
+        projectId: cluster.demoProject.id,
+        title: 'Disguised ELF binary upload test',
+        description: 'Attempting to smuggle ELF binary as image/png',
+        severity: BugSeverity.Low,
+        platform: BugPlatform.Web,
+        environment: { platform: BugPlatform.Web },
+        artifacts: [
+          {
+            artifactId: `malicious-elf-${crypto.randomUUID()}`,
+            kind: ArtifactKind.Screenshot,
+            filename: 'exploit.png',
+            mimeType: ArtifactMimeType.Png,
+            sizeBytes: FAKE_ELF_MAGIC_BYTES.byteLength,
+            sha256: elfSha256,
+          },
+        ],
+      }),
+    });
+    expect(createMaliciousBugRes.status).toBe(201);
+    const createdMalicious = (await createMaliciousBugRes.json()) as IngestBugResponse;
+    const grant = createdMalicious.uploadGrants[0];
+    expect(grant).toBeDefined();
+
+    const uploadElfRes = await fetch(grant!.uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': ArtifactMimeType.Png,
+      },
+      body: FAKE_ELF_MAGIC_BYTES,
+    });
+
+    if (uploadElfRes.status === 400) {
+      expect(uploadElfRes.status).toBe(400);
+    } else {
+      const finalizeElfRes = await fetch(
+        `${cluster.apiUrl}/api/v1/ingest/bugs/${createdMalicious.bugId}/finalize`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Bug-Smasher-Key': cluster.demoProject.ingestKey,
+          },
+          body: JSON.stringify({
+            bugId: createdMalicious.bugId,
+            uploadedArtifactIds: [grant!.artifactId],
+          }),
+        },
+      );
+      expect(finalizeElfRes.status).toBe(400);
+    }
+  });
+});

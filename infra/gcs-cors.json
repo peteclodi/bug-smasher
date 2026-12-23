@@ -1,0 +1,12 @@
+[
+  {
+    "origin": [
+      "https://bug-smasher-ce9fb.web.app",
+      "https://bug-smasher-ce9fb.firebaseapp.com",
+      "https://gravitation-8f550.web.app"
+    ],
+    "method": ["PUT", "HEAD", "OPTIONS"],
+    "responseHeader": ["Content-Type", "Content-Length", "ETag"],
+    "maxAgeSeconds": 3600
+  }
+]

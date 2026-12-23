@@ -660,6 +660,9 @@ export class BugSmasherWidgetElement extends HTMLElement {
     if (target) {
       this.captureTarget = target;
     }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
     await this.open();
   }
 
@@ -736,8 +739,19 @@ export class BugSmasherWidgetElement extends HTMLElement {
 
   private buildDom(): void {
     const doc = this.ownerDocument;
-    const styleEl = doc.createElement('style');
-    styleEl.textContent = WIDGET_STYLES;
+    let fallbackStyleEl: HTMLStyleElement | null = null;
+    if (
+      'adoptedStyleSheets' in this.shadow &&
+      typeof CSSStyleSheet !== 'undefined' &&
+      typeof CSSStyleSheet.prototype.replaceSync === 'function'
+    ) {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(WIDGET_STYLES);
+      this.shadow.adoptedStyleSheets = [sheet];
+    } else {
+      fallbackStyleEl = doc.createElement('style');
+      fallbackStyleEl.textContent = WIDGET_STYLES;
+    }
 
     this.triggerBtn = doc.createElement('button');
     this.triggerBtn.type = 'button';
@@ -988,7 +1002,11 @@ export class BugSmasherWidgetElement extends HTMLElement {
     body.append(modeBar, previewBox, badgesRow, this.formEl);
     this.dialogEl.append(header, body);
 
-    this.shadow.replaceChildren(styleEl, this.triggerBtn, this.dialogEl);
+    if (fallbackStyleEl) {
+      this.shadow.replaceChildren(fallbackStyleEl, this.triggerBtn, this.dialogEl);
+    } else {
+      this.shadow.replaceChildren(this.triggerBtn, this.dialogEl);
+    }
   }
 }
 

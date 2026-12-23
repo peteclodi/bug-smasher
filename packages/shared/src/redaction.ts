@@ -10,7 +10,10 @@ const SENSITIVE_HEADER_NAMES = new Set<string>([
 
 const SENSITIVE_QUERY_PARAMS = new Set<string>([
   'token',
+  'access_token',
   'key',
+  'api_key',
+  'apikey',
   'secret',
   'password',
   'code',
@@ -20,6 +23,8 @@ const SENSITIVE_QUERY_PARAMS = new Set<string>([
 
 const SENSITIVE_ATTR_KEYS = new Set<string>([
   'token',
+  'apitoken',
+  'api_token',
   'key',
   'apikey',
   'api_key',

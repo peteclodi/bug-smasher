@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Gravitation — Live WASM &amp; Canvas Host Demo</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="demo-shell">
+      <header class="demo-header">
+        <div>
+          <h1 class="demo-title">Gravitation N-Body Simulation Host</h1>
+          <p class="demo-subtitle">
+            Live Canvas 3D Object Provider + Rust WASM Telemetry + Bug Smasher Widget
+          </p>
+        </div>
+        <div class="demo-badges">
+          <span id="wasm-ready-badge" class="demo-badge" data-testid="wasm-ready-badge"
+            >Booting WASM...</span
+          >
+          <output id="last-submitted-bug-id" class="demo-badge" data-testid="demo-submitted-bug-id"
+            >No bug submitted</output
+          >
+        </div>
+      </header>
+
+      <section class="demo-stage" aria-label="Simulation viewport and HUD controls">
+        <div class="canvas-panel">
+          <canvas
+            id="sim-canvas"
+            data-testid="sim-canvas"
+            width="480"
+            height="260"
+            aria-label="Orbital physics simulation canvas"
+          ></canvas>
+        </div>
+
+        <aside class="hud-panel" id="hud-cluster" data-testid="demo-hud-cluster">
+          <div
+            id="telemetry-card"
+            class="telemetry-card"
+            data-testid="demo-telemetry-card"
+            data-panel="orbital-telemetry"
+            role="region"
+            aria-label="Orbital Telemetry Readout"
+          >
+            <strong>Orbital Velocity</strong>
+            <span id="velocity-readout">7.82 km/s (4096 bodies)</span>
+          </div>
+
+          <button
+            id="thrust-btn"
+            type="button"
+            class="hud-btn"
+            data-testid="demo-thrust-btn"
+            data-control="thruster-prograde"
+            aria-label="Engage Prograde Thruster"
+          >
+            Engage Prograde Thruster
+          </button>
+
+          <button
+            id="trigger-telemetry-btn"
+            type="button"
+            class="hud-btn hud-btn-secondary"
+            data-testid="demo-trigger-telemetry-btn"
+          >
+            Emit Diagnostics &amp; Network Call
+          </button>
+        </aside>
+      </section>
+    </main>
+
+    <script type="module" src="/app.bundle.js"></script>
+  </body>
+</html>

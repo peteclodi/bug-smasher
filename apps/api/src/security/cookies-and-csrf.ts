@@ -7,6 +7,11 @@ export const HOST_SESSION_COOKIE_NAME = '__Host-bs_session';
 export const DEV_SESSION_COOKIE_NAME = 'bs_session';
 export const HOST_CSRF_COOKIE_NAME = '__Host-bs_csrf';
 export const DEV_CSRF_COOKIE_NAME = 'bs_csrf';
+// Firebase Hosting CDN strips all incoming cookies except `__session` when rewriting `/api/**` to Cloud Run.
+// We emit `__Host-bs_session` as primary and mirror HMAC-signed state into `__session` (HttpOnly, Secure, SameSite=Lax, Path=/, no Domain) so both direct HTTPS origins and Firebase Hosting rewrites stay authenticated.
+// TODO(security): Remove `__session` mirror if migrating off Firebase Hosting CDN proxy to Cloud Load Balancing with full `__Host-` cookie forwarding.
+export const FIREBASE_HOSTING_SESSION_COOKIE_NAME = '__session';
+const PRE_AUTH_CSRF_PREFIX = 'csrf:';
 
 export const CSRF_HEADER_NAME = 'x-csrf-token';
 export const INGEST_KEY_HEADER_NAME = 'x-bug-smasher-key';
@@ -92,6 +97,33 @@ export function verifySignedSessionId(cookieValue: string, secret: string): stri
     return null;
   }
   return sessionId;
+}
+
+export function signPreAuthCsrfToken(csrfToken: string, secret: string): string {
+  const payload = `${PRE_AUTH_CSRF_PREFIX}${csrfToken}`;
+  const mac = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${mac}`;
+}
+
+export function verifySignedPreAuthCsrfToken(cookieValue: string, secret: string): string | null {
+  if (!cookieValue.startsWith(PRE_AUTH_CSRF_PREFIX)) {
+    return null;
+  }
+  const dotIndex = cookieValue.indexOf('.');
+  if (dotIndex <= PRE_AUTH_CSRF_PREFIX.length || dotIndex === cookieValue.length - 1) {
+    return null;
+  }
+  const payload = cookieValue.slice(0, dotIndex);
+  const providedMac = cookieValue.slice(dotIndex + 1);
+  const csrfToken = payload.slice(PRE_AUTH_CSRF_PREFIX.length);
+  if (!/^[a-fA-F0-9]{32,128}$/.test(csrfToken)) {
+    return null;
+  }
+  const expectedMac = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  if (!timingSafeStringEqual(providedMac, expectedMac)) {
+    return null;
+  }
+  return csrfToken;
 }
 
 export function validateCsrfToken(

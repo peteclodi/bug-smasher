@@ -595,6 +595,16 @@ export class ObjectPicker {
         event.stopPropagation();
         const rect = normalizeRect(dragOrigin.x, dragOrigin.y, event.clientX, event.clientY);
         dragOrigin = null;
+        // Suppress the browser's synthesized trailing click event from light-dismissing reopened <dialog closedby="any">
+        const swallowTrailingClick = (clickEvent: MouseEvent): void => {
+          clickEvent.preventDefault();
+          clickEvent.stopPropagation();
+          doc.removeEventListener('click', swallowTrailingClick, true);
+        };
+        doc.addEventListener('click', swallowTrailingClick, true);
+        setTimeout(() => {
+          doc.removeEventListener('click', swallowTrailingClick, true);
+        }, 0);
         const objects = this.queryMarqueeRect(rect, doc);
         finish(buildTargetFromSelected(objects, CaptureTargetKind.MarqueeGroup, rect));
       };

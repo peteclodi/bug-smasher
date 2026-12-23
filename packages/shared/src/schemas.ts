@@ -13,6 +13,9 @@ import {
   WidgetTheme,
 } from './enums.js';
 
+// Disable Zod v4 eval-based JIT compilation so strict CSP (`script-src 'self'` without `unsafe-eval`) never fires a SecurityPolicyViolationEvent.
+z.config({ jitless: true });
+
 export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
 export const MAX_BUG_TOTAL_BYTES = 25 * 1024 * 1024;
 

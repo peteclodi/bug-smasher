@@ -70,6 +70,7 @@ export {
   CSRF_HEADER_NAME,
   DEV_CSRF_COOKIE_NAME,
   DEV_SESSION_COOKIE_NAME,
+  FIREBASE_HOSTING_SESSION_COOKIE_NAME,
   generateSecureToken,
   getCsrfCookieName,
   getSessionCookieName,
@@ -78,9 +79,11 @@ export {
   INGEST_KEY_HEADER_NAME,
   SESSION_TTL_SECONDS,
   sha256Hex,
+  signPreAuthCsrfToken,
   signSessionId,
   timingSafeStringEqual,
   validateCsrfToken,
+  verifySignedPreAuthCsrfToken,
   verifySignedSessionId,
 } from './security/cookies-and-csrf.js';
 

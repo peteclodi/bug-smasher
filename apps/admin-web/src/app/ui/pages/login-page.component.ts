@@ -9,20 +9,18 @@ import { AdminStore } from '../../application/admin.store';
   template: `
     <div class="bs-login-wrap">
       <section class="bs-card bs-login-card" aria-labelledby="login-heading">
-        <div class="bs-brand" style="padding-inline: 0; margin-block-end: 1rem">
+        <div class="bs-brand bs-px-0 bs-mb-md">
           <span class="bs-brand-mark" aria-hidden="true">BS</span>
           <div>
-            <h1 id="login-heading" class="bs-page-title" style="font-size: 1.25rem">
-              Bug Smasher Admin
-            </h1>
-            <p class="bs-brand-sub" style="margin: 0">
+            <h1 id="login-heading" class="bs-page-title bs-title-md">Bug Smasher Admin</h1>
+            <p class="bs-brand-sub bs-m-0">
               HttpOnly BFF session authentication &bull; Zero browser token storage
             </p>
           </div>
         </div>
 
         @if (store.authError(); as err) {
-          <div class="bs-banner bs-banner-danger" role="alert" style="margin-block-end: 1rem">
+          <div class="bs-banner bs-banner-danger bs-mb-md" role="alert">
             <span>{{ err }}</span>
           </div>
         }
@@ -79,12 +77,9 @@ import { AdminStore } from '../../application/admin.store';
           </form>
 
           @if (store.devModeEnabled()) {
-            <div
-              class="bs-card"
-              style="background-color: var(--bs-bg-elevated); margin-block-start: 0.5rem"
-            >
-              <div class="bs-row-between" style="margin-block-end: 0.6rem">
-                <strong style="font-size: 0.84rem">Local Dev Sandbox Mode</strong>
+            <div class="bs-card bs-elevated-card bs-mt-sm">
+              <div class="bs-row-between bs-mb-sm">
+                <strong class="bs-text-sm">Local Dev Sandbox Mode</strong>
                 <span class="bs-badge bs-badge-warn">DEV ONLY</span>
               </div>
               <div class="bs-stack">

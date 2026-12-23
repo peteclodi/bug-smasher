@@ -80,7 +80,8 @@ jobs:
             --memory=512Mi \
             --cpu=1 \
             --allow-unauthenticated \
-            --set-env-vars="NODE_ENV=production,GCP_PROJECT_ID=${GCP_PROJECT_ID},GCS_ARTIFACTS_BUCKET=${GCS_ARTIFACTS_BUCKET},ADMIN_EMAILS=${ADMIN_EMAILS}" \
+            --set-env-vars="NODE_ENV=production,GCP_PROJECT_ID=${GCP_PROJECT_ID},GCS_ARTIFACTS_BUCKET=${GCS_ARTIFACTS_BUCKET},PUBLIC_BASE_URL=https://${GCP_PROJECT_ID}.web.app,ADMIN_EMAILS=${ADMIN_EMAILS}" \
+            --set-secrets="SESSION_SECRET=bug-smasher-session-secret:latest,UPLOAD_TOKEN_SECRET=bug-smasher-upload-token-secret:latest" \
             --quiet
 
       - uses: actions/setup-node@v4
@@ -91,6 +92,7 @@ jobs:
       - name: Install dependencies and build Admin Web
         run: |
           npm ci
+          npm run build --workspace=@bug-smasher/shared --workspace=@bug-smasher/web-sdk
           npm run build --workspace=@bug-smasher/admin-web
 
       - name: Deploy Firebase Hosting and Firestore rules/indexes

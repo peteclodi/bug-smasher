@@ -29,10 +29,10 @@ import { SnippetPlatform } from '../../domain/view-models';
 
     <!-- Native Modal Dialog (Modern Web Guidance) -->
     <dialog #createDialog class="bs-dialog" aria-labelledby="create-project-title">
-      <h1 id="create-project-title" class="bs-page-title" style="font-size: 1.2rem">
+      <h1 id="create-project-title" class="bs-page-title bs-title-md">
         Create Bug Smasher Project
       </h1>
-      <p class="bs-page-subtitle" style="margin-block-end: 1rem">
+      <p class="bs-page-subtitle bs-mb-md">
         Provisions an isolated project namespace and a SHA-256 hashed ingest API key.
       </p>
 
@@ -93,7 +93,7 @@ import { SnippetPlatform } from '../../domain/view-models';
           />
         </div>
 
-        <div class="bs-row" style="justify-content: flex-end; margin-block-start: 0.5rem">
+        <div class="bs-row bs-justify-end bs-mt-sm">
           <button type="button" class="bs-btn" (click)="closeCreateDialog(createDialog)">
             Cancel
           </button>
@@ -127,7 +127,7 @@ import { SnippetPlatform } from '../../domain/view-models';
 
     @if (store.oneTimeIngestSecret(); as secretKey) {
       <section class="bs-banner" role="status" data-testid="one-time-ingest-banner">
-        <div class="bs-stack" style="gap: 0.25rem">
+        <div class="bs-stack bs-gap-2xs">
           <strong>One-Time Ingest API Key Generated (copy now — never shown again):</strong>
           <code data-testid="one-time-ingest-secret">{{ secretKey }}</code>
         </div>
@@ -160,7 +160,7 @@ import { SnippetPlatform } from '../../domain/view-models';
       <div class="bs-grid-2">
         <!-- Ingest Key & Allowed Origins Card -->
         <section class="bs-card bs-stack" aria-labelledby="project-security-heading">
-          <div class="bs-card-header" style="margin-block-end: 0">
+          <div class="bs-card-header bs-mb-0">
             <h2 id="project-security-heading" class="bs-card-title">
               Ingest Credentials &amp; Allowed Origins
             </h2>
@@ -168,7 +168,7 @@ import { SnippetPlatform } from '../../domain/view-models';
           </div>
 
           <div class="bs-log-item bs-row-between">
-            <div class="bs-stack" style="gap: 0.2rem">
+            <div class="bs-stack bs-gap-2xs">
               <span class="bs-label">Active Ingest Key Prefix</span>
               <code data-testid="active-ingest-prefix">{{ activeProj.ingestKeyPrefix }}******</code>
             </div>
@@ -182,7 +182,7 @@ import { SnippetPlatform } from '../../domain/view-models';
             </button>
           </div>
 
-          <div class="bs-stack" style="gap: 0.5rem">
+          <div class="bs-stack bs-gap-sm">
             <span class="bs-label">CORS Allowed Origins (Ingest Allowlist)</span>
             <div class="bs-row">
               @for (origin of store.draftWidgetConfig().allowedOrigins; track origin) {
@@ -190,8 +190,7 @@ import { SnippetPlatform } from '../../domain/view-models';
                   {{ origin }}
                   <button
                     type="button"
-                    class="bs-btn bs-btn-sm"
-                    style="padding: 0 0.35rem; border: none"
+                    class="bs-btn bs-btn-sm bs-chip-dismiss"
                     [attr.aria-label]="'Remove origin ' + origin"
                     (click)="store.removeDraftAllowedOrigin(origin)"
                   >
@@ -204,8 +203,7 @@ import { SnippetPlatform } from '../../domain/view-models';
             <div class="bs-row">
               <input
                 type="url"
-                class="bs-input bs-mono"
-                style="flex: 1"
+                class="bs-input bs-mono bs-flex-1"
                 aria-label="New allowed origin URL"
                 placeholder="https://app.example.com"
                 data-testid="new-origin-input"
@@ -226,7 +224,7 @@ import { SnippetPlatform } from '../../domain/view-models';
 
         <!-- Widget Live Configurator & Preview -->
         <section class="bs-card bs-stack" aria-labelledby="widget-config-heading">
-          <div class="bs-card-header" style="margin-block-end: 0">
+          <div class="bs-card-header bs-mb-0">
             <h2 id="widget-config-heading" class="bs-card-title">
               Live Capture Widget Configurator
             </h2>
@@ -284,7 +282,7 @@ import { SnippetPlatform } from '../../domain/view-models';
             </div>
           </div>
 
-          <div class="bs-row" style="gap: 1.2rem">
+          <div class="bs-row bs-gap-xl">
             <label class="bs-checkbox-row" for="cfg-console">
               <input
                 id="cfg-console"
@@ -325,9 +323,9 @@ import { SnippetPlatform } from '../../domain/view-models';
             [class.bs-preview-light]="store.draftWidgetConfig().theme === widgetThemes.Light"
             data-testid="widget-live-preview"
           >
-            <div style="text-align: center">
-              <div style="font-weight: 600; font-size: 0.85rem">{{ activeProj.name }} Preview</div>
-              <div class="bs-muted" style="font-size: 0.76rem">
+            <div class="bs-text-center">
+              <div class="bs-fw-600 bs-text-sm">{{ activeProj.name }} Preview</div>
+              <div class="bs-muted bs-text-xs">
                 Hotkey: <code>{{ store.draftWidgetConfig().hotkey }}</code> &bull; Collectors:
                 {{ activeCollectorsLabel() }}
               </div>
@@ -343,7 +341,7 @@ import { SnippetPlatform } from '../../domain/view-models';
               data-testid="widget-preview-pill"
             >
               <span>Report Bug</span>
-              <span class="bs-mono" style="font-size: 0.7rem; opacity: 0.8">
+              <span class="bs-mono bs-pill-hotkey">
                 {{ store.draftWidgetConfig().hotkey }}
               </span>
             </div>

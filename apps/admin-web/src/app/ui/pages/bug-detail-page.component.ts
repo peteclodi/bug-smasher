@@ -47,9 +47,9 @@ interface KeyValuePair {
   template: `
     @if (store.selectedBug(); as bug) {
       <header class="bs-page-header">
-        <div class="bs-stack" style="gap: 0.35rem">
+        <div class="bs-stack bs-gap-xs">
           <div class="bs-row">
-            <a [routerLink]="['/', routes.Bugs]" class="bs-mono" style="font-size: 0.82rem">
+            <a [routerLink]="['/', routes.Bugs]" class="bs-mono bs-text-sm">
               &larr; Back to Bug Queue
             </a>
             <span class="bs-badge">{{ bug.id }}</span>
@@ -61,7 +61,7 @@ interface KeyValuePair {
             }
           </div>
           <h1 class="bs-page-title" data-testid="bug-detail-title">{{ bug.title }}</h1>
-          <div class="bs-row bs-muted" style="font-size: 0.8rem">
+          <div class="bs-row bs-muted bs-text-sm">
             <span>Created: {{ bug.createdAt }}</span>
             @if (bug.reporterEmail; as email) {
               <span>&bull; Reporter: {{ maskEmail(email) }}</span>
@@ -178,7 +178,7 @@ interface KeyValuePair {
           </div>
 
           @if (store.capturedObjects().length > 0) {
-            <div class="bs-row" style="margin-block-end: 0.9rem">
+            <div class="bs-row bs-mb-md">
               @for (obj of store.capturedObjects(); track obj.id; let idx = $index) {
                 <button
                   type="button"
@@ -224,9 +224,7 @@ interface KeyValuePair {
               </dl>
 
               <div>
-                <div class="bs-label" style="margin-block-end: 0.45rem">
-                  Captured DOM / Canvas / 3D Scene Attributes
-                </div>
+                <div class="bs-label bs-mb-sm">Captured DOM / Canvas / 3D Scene Attributes</div>
                 <dl class="bs-kv-list" data-testid="inspector-attributes">
                   @for (pair of selectedObjectAttributes(); track pair.key) {
                     <dt>{{ pair.key }}</dt>
@@ -273,11 +271,9 @@ interface KeyValuePair {
               <div class="bs-grid-2">
                 <div class="bs-stack">
                   <h3 class="bs-card-title">Report Summary</h3>
-                  <p style="margin: 0; color: var(--bs-text-secondary)">{{ bug.description }}</p>
+                  <p class="bs-m-0 bs-text-secondary">{{ bug.description }}</p>
 
-                  <h3 class="bs-card-title" style="margin-block-start: 0.5rem">
-                    Environment Metadata
-                  </h3>
+                  <h3 class="bs-card-title bs-mt-sm">Environment Metadata</h3>
                   <dl class="bs-kv-list">
                     <dt>Platform</dt>
                     <dd>{{ bug.environment.platform }}</dd>
@@ -306,9 +302,9 @@ interface KeyValuePair {
                   <h3 class="bs-card-title">Verified GCS Artifacts (Attachment Download)</h3>
                   @for (art of bug.artifacts; track art.artifactId) {
                     <div class="bs-log-item bs-row-between">
-                      <div class="bs-stack" style="gap: 0.2rem">
+                      <div class="bs-stack bs-gap-2xs">
                         <strong class="bs-mono">{{ art.filename }}</strong>
-                        <span class="bs-muted" style="font-size: 0.75rem">
+                        <span class="bs-muted bs-text-xs">
                           {{ art.kind }} &bull; {{ art.mimeType }} &bull;
                           {{ bytesLabel(art.sizeBytes) }} &bull; sha256:{{
                             art.sha256.slice(0, 12)
@@ -339,8 +335,7 @@ interface KeyValuePair {
                     <label class="bs-label" for="log-level-select">Level Filter</label>
                     <select
                       id="log-level-select"
-                      class="bs-select"
-                      style="inline-size: auto"
+                      class="bs-select bs-inline-auto"
                       data-testid="log-level-filter"
                       [ngModel]="store.logLevelFilter()"
                       (ngModelChange)="store.setLogLevelFilter($event)"
@@ -355,7 +350,7 @@ interface KeyValuePair {
 
                 <div class="bs-log-list" data-testid="app-logs-list">
                   @for (entry of store.filteredAppLogs(); track entry.timestamp + entry.message) {
-                    <div class="bs-log-item bs-stack" style="gap: 0.35rem">
+                    <div class="bs-log-item bs-stack bs-gap-xs">
                       <div class="bs-row-between">
                         <div class="bs-row">
                           <span class="bs-badge" [class]="'bs-badge bs-badge-' + entry.level">
@@ -363,7 +358,7 @@ interface KeyValuePair {
                           </span>
                           <strong class="bs-mono">{{ entry.source }}</strong>
                         </div>
-                        <span class="bs-mono bs-muted" style="font-size: 0.75rem">
+                        <span class="bs-mono bs-muted bs-text-xs">
                           {{ entry.timestamp }}
                         </span>
                       </div>
@@ -390,11 +385,11 @@ interface KeyValuePair {
                   req of store.bugTelemetry()?.networkLogs ?? [];
                   track req.timestamp + req.url
                 ) {
-                  <div class="bs-log-item bs-stack" style="gap: 0.4rem">
+                  <div class="bs-log-item bs-stack bs-gap-xs">
                     <div class="bs-row-between">
                       <div class="bs-row">
                         <span class="bs-badge bs-badge-info">{{ req.method }}</span>
-                        <code style="word-break: break-all">{{ safeUrl(req.url) }}</code>
+                        <code class="bs-break-all">{{ safeUrl(req.url) }}</code>
                       </div>
                       <div class="bs-row">
                         <span
@@ -409,7 +404,7 @@ interface KeyValuePair {
                     </div>
 
                     @if (req.errorMessage) {
-                      <div style="color: var(--bs-danger); font-size: 0.8rem">
+                      <div class="bs-text-danger bs-text-sm">
                         {{ req.errorMessage }}
                       </div>
                     }
@@ -435,21 +430,19 @@ interface KeyValuePair {
                   <div class="bs-grid-3">
                     <div class="bs-log-item">
                       <div class="bs-label">Total Linear Memory</div>
-                      <div style="font-size: 1.2rem; font-weight: 700; margin-block-start: 0.25rem">
+                      <div class="bs-stat-value">
                         {{ bytesLabel(wasm.totalMemoryBytes) }}
                       </div>
                     </div>
                     <div class="bs-log-item">
                       <div class="bs-label">Rust / WASM Panics</div>
-                      <div
-                        style="font-size: 1.2rem; font-weight: 700; margin-block-start: 0.25rem; color: var(--bs-danger)"
-                      >
+                      <div class="bs-stat-value bs-text-danger">
                         {{ wasm.panicCount }}
                       </div>
                     </div>
                     <div class="bs-log-item">
                       <div class="bs-label">Loaded WASM Modules</div>
-                      <div style="font-size: 1.2rem; font-weight: 700; margin-block-start: 0.25rem">
+                      <div class="bs-stat-value">
                         {{ wasm.modules.length }}
                       </div>
                     </div>
@@ -469,7 +462,7 @@ interface KeyValuePair {
                           <dd>{{ mod.tableLength ?? 0 }} slots</dd>
                           @if (mod.lastPanicLocation) {
                             <dt>Panic Location</dt>
-                            <dd style="color: var(--bs-warn)">{{ mod.lastPanicLocation }}</dd>
+                            <dd class="bs-text-warn">{{ mod.lastPanicLocation }}</dd>
                           }
                         </dl>
                         @if (mod.lastPanicMessage) {
@@ -481,9 +474,7 @@ interface KeyValuePair {
 
                   @if (wasm.customState) {
                     <div>
-                      <h4 class="bs-card-title" style="margin-block-end: 0.5rem">
-                        Registered WASM Custom State Snapshot
-                      </h4>
+                      <h4 class="bs-card-title bs-mb-sm">Registered WASM Custom State Snapshot</h4>
                       <dl class="bs-kv-list">
                         @for (entry of toCustomStatePairs(wasm.customState); track entry.key) {
                           <dt>{{ entry.key }}</dt>
@@ -510,7 +501,7 @@ interface KeyValuePair {
                     <dd>{{ nativeDiag.adapterName }}</dd>
                     @if (nativeDiag.exceptionCode) {
                       <dt>Exception Code</dt>
-                      <dd style="color: var(--bs-danger)">{{ nativeDiag.exceptionCode }}</dd>
+                      <dd class="bs-text-danger">{{ nativeDiag.exceptionCode }}</dd>
                     }
                     @if (nativeDiag.crashingThread) {
                       <dt>Crashing Thread</dt>
@@ -531,7 +522,7 @@ interface KeyValuePair {
                   }
 
                   <div>
-                    <h4 class="bs-card-title" style="margin-block-end: 0.5rem">
+                    <h4 class="bs-card-title bs-mb-sm">
                       Native Framebuffer &amp; wgpu Breadcrumbs
                     </h4>
                     <div class="bs-log-list">
@@ -550,7 +541,7 @@ interface KeyValuePair {
               <div class="bs-stack" data-testid="comments-panel">
                 <div class="bs-log-list">
                   @for (cmt of store.bugComments(); track cmt.id) {
-                    <div class="bs-log-item bs-stack" style="gap: 0.3rem">
+                    <div class="bs-log-item bs-stack bs-gap-xs">
                       <div class="bs-row-between">
                         <div class="bs-row">
                           <strong>{{ cmt.authorName }}</strong>
@@ -560,11 +551,11 @@ interface KeyValuePair {
                             <span class="bs-badge">{{ cmt.authorType }}</span>
                           }
                         </div>
-                        <span class="bs-mono bs-muted" style="font-size: 0.75rem">
+                        <span class="bs-mono bs-muted bs-text-xs">
                           {{ cmt.createdAt }}
                         </span>
                       </div>
-                      <p style="margin: 0">{{ cmt.body }}</p>
+                      <p class="bs-m-0">{{ cmt.body }}</p>
                     </div>
                   } @empty {
                     <p class="bs-muted">No triage notes or AI MCP annotations yet.</p>

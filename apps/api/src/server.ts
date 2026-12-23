@@ -40,13 +40,16 @@ import {
   buildCsrfCookieOptions,
   buildSessionCookieOptions,
   CSRF_HEADER_NAME,
+  FIREBASE_HOSTING_SESSION_COOKIE_NAME,
   generateSecureToken,
   getCsrfCookieName,
   getSessionCookieName,
   INGEST_KEY_HEADER_NAME,
   SESSION_TTL_SECONDS,
+  signPreAuthCsrfToken,
   signSessionId,
   validateCsrfToken,
+  verifySignedPreAuthCsrfToken,
   verifySignedSessionId,
 } from './security/cookies-and-csrf.js';
 import {
@@ -343,7 +346,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   });
 
   async function loadValidSession(request: FastifyRequest): Promise<SessionRecord | null> {
-    const rawCookie = request.cookies[sessionCookieName];
+    const rawCookie =
+      request.cookies[sessionCookieName] ?? request.cookies[FIREBASE_HOSTING_SESSION_COOKIE_NAME];
     if (!rawCookie) {
       return null;
     }
@@ -403,11 +407,25 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     const existingSession = await loadValidSession(request);
     const csrfToken = existingSession ? existingSession.csrfToken : generateSecureToken(32);
     reply.setCookie(csrfCookieName, csrfToken, buildCsrfCookieOptions(config.cookieSecure));
-    return { csrfToken };
+    if (!existingSession) {
+      reply.setCookie(
+        FIREBASE_HOSTING_SESSION_COOKIE_NAME,
+        signPreAuthCsrfToken(csrfToken, config.sessionSecret),
+        buildSessionCookieOptions(config.cookieSecure),
+      );
+    }
+    return {
+      csrfToken,
+      authenticated: Boolean(existingSession),
+    };
   });
 
   app.post('/api/auth/session', async (request, reply) => {
-    const cookieCsrf = request.cookies[csrfCookieName];
+    const rawHostingCookie = request.cookies[FIREBASE_HOSTING_SESSION_COOKIE_NAME];
+    const fallbackPreAuthCsrf = rawHostingCookie
+      ? (verifySignedPreAuthCsrfToken(rawHostingCookie, config.sessionSecret) ?? undefined)
+      : undefined;
+    const cookieCsrf = request.cookies[csrfCookieName] ?? fallbackPreAuthCsrf;
     const headerCsrf = getHeaderString(request.headers[CSRF_HEADER_NAME]);
     if (!validateCsrfToken(cookieCsrf, headerCsrf)) {
       throw new AppError(403, AppErrorCode.Forbidden, 'Invalid or missing CSRF token');
@@ -436,6 +454,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       signedCookieValue,
       buildSessionCookieOptions(config.cookieSecure),
     );
+    reply.setCookie(
+      FIREBASE_HOSTING_SESSION_COOKIE_NAME,
+      signedCookieValue,
+      buildSessionCookieOptions(config.cookieSecure),
+    );
     reply.setCookie(csrfCookieName, csrfToken, buildCsrfCookieOptions(config.cookieSecure));
 
     return reply.code(201).send({
@@ -451,6 +474,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     // Invalidate all active sessions for the user on logout.
     await repository.revokeAllUserSessions(session.user.uid, now);
     reply.clearCookie(sessionCookieName, buildSessionCookieOptions(config.cookieSecure, 0));
+    reply.clearCookie(
+      FIREBASE_HOSTING_SESSION_COOKIE_NAME,
+      buildSessionCookieOptions(config.cookieSecure, 0),
+    );
     reply.clearCookie(csrfCookieName, buildCsrfCookieOptions(config.cookieSecure, 0));
     return { ok: true };
   });

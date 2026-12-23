@@ -138,6 +138,22 @@ describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () =
       }),
     ).toThrow(/UPLOAD_TOKEN_SECRET/);
 
+    const prodConfig = loadConfig({
+      NODE_ENV: 'production',
+      GCP_PROJECT_ID: 'bug-smasher-ce9fb',
+      GCS_ARTIFACTS_BUCKET: 'bug-smasher-ce9fb-artifacts',
+      ADMIN_EMAILS: 'pete.clodi@gmail.com',
+      SESSION_SECRET: 'a'.repeat(64),
+      UPLOAD_TOKEN_SECRET: 'b'.repeat(64),
+    });
+    expect(prodConfig.firestoreProjectId).toBe('bug-smasher-ce9fb');
+    expect(prodConfig.gcsBucket).toBe('bug-smasher-ce9fb-artifacts');
+    expect(prodConfig.publicBaseUrl).toBe('https://bug-smasher-ce9fb.web.app');
+    expect(prodConfig.adminAllowedOrigins).toEqual([
+      'https://bug-smasher-ce9fb.web.app',
+      'https://bug-smasher-ce9fb.firebaseapp.com',
+    ]);
+
     // Verify __Host-bs_session + Secure + HttpOnly + SameSite=Lax + Path=/ + no Domain when cookieSecure=true
     const secureApp = await createApp({
       repository: new InMemoryBugRepository(),
@@ -164,6 +180,38 @@ describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () =
       expect(hostCookie).toContain('SameSite=Lax');
       expect(hostCookie).toContain('Path=/');
       expect(hostCookie).not.toContain('Domain=');
+
+      // Verify Firebase Hosting CDN proxy compatibility where all cookies except `__session` are stripped
+      const csrfRes = await fetch(`${secureUrl}/api/auth/csrf`);
+      const csrfBody = (await csrfRes.json()) as { csrfToken: string };
+      const preSessionOnly =
+        csrfRes.headers
+          .getSetCookie()
+          .find((c) => c.startsWith('__session='))
+          ?.split(';')[0] ?? '';
+      expect(preSessionOnly).toContain('__session=csrf:');
+
+      const hostingLoginRes = await fetch(`${secureUrl}/api/auth/session`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: preSessionOnly,
+          'X-CSRF-Token': csrfBody.csrfToken,
+        },
+        body: JSON.stringify({ idToken: 'dev-admin:hosting@bugsmasher.local' }),
+      });
+      expect(hostingLoginRes.status).toBe(201);
+      const hostingSessionOnly =
+        hostingLoginRes.headers
+          .getSetCookie()
+          .find((c) => c.startsWith('__session='))
+          ?.split(';')[0] ?? '';
+      expect(hostingSessionOnly).toMatch(/^__session=[a-f0-9]+\./);
+
+      const hostingMeRes = await fetch(`${secureUrl}/api/auth/me`, {
+        headers: { Cookie: hostingSessionOnly },
+      });
+      expect(hostingMeRes.status).toBe(200);
     } finally {
       await secureApp.close();
     }

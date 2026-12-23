@@ -66,7 +66,7 @@ import { AdminRoute } from '../../domain/view-models';
             <div class="bs-user-card" data-testid="session-user-card">
               <div class="bs-user-name">{{ user.displayName }}</div>
               <div class="bs-user-email" title="Masked for PII safety">{{ user.maskedEmail }}</div>
-              <div class="bs-row" style="margin-block-start: 0.4rem">
+              <div class="bs-row bs-mt-xs">
                 <span class="bs-badge bs-badge-accent">HttpOnly + Memory CSRF</span>
               </div>
             </div>

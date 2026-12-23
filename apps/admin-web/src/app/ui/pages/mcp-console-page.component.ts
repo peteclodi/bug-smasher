@@ -24,7 +24,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
 
     @if (store.oneTimeMcpSecret(); as createdSecret) {
       <section class="bs-banner" role="status" data-testid="one-time-mcp-banner">
-        <div class="bs-stack" style="gap: 0.25rem">
+        <div class="bs-stack bs-gap-2xs">
           <strong>
             One-Time MCP Bearer Token for "{{ createdSecret.summary.name }}" (copy now — stored as
             SHA-256 hash only):
@@ -60,7 +60,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
     <div class="bs-grid-2">
       <!-- Scoped MCP Key Management -->
       <section class="bs-card bs-stack" aria-labelledby="mcp-keys-heading">
-        <div class="bs-card-header" style="margin-block-end: 0">
+        <div class="bs-card-header bs-mb-0">
           <h2 id="mcp-keys-heading" class="bs-card-title">Scoped MCP API Keys</h2>
           <span class="bs-badge">{{ store.mcpKeys().length }} keys</span>
         </div>
@@ -82,7 +82,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
 
           <div class="bs-field">
             <span class="bs-label">Granted Scopes (Principle of Least Privilege)</span>
-            <div class="bs-row" style="gap: 1rem">
+            <div class="bs-row bs-gap-lg">
               <label class="bs-checkbox-row" for="scope-read">
                 <input
                   id="scope-read"
@@ -133,7 +133,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
         <div class="bs-stack">
           @for (key of store.mcpKeys(); track key.id) {
             <div class="bs-log-item bs-row-between" [attr.data-testid]="'mcp-key-row-' + key.id">
-              <div class="bs-stack" style="gap: 0.25rem">
+              <div class="bs-stack bs-gap-2xs">
                 <div class="bs-row">
                   <strong>{{ key.name }}</strong>
                   <code class="bs-muted">{{ key.keyPrefix }}***</code>
@@ -147,9 +147,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
                   @for (sc of key.scopes; track sc) {
                     <span class="bs-badge bs-badge-wasm">{{ sc }}</span>
                   }
-                  <span class="bs-muted" style="font-size: 0.74rem">
-                    by {{ maskCreator(key.createdBy) }}
-                  </span>
+                  <span class="bs-muted bs-text-xs"> by {{ maskCreator(key.createdBy) }} </span>
                 </div>
               </div>
 
@@ -172,7 +170,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
 
       <!-- Copy-Ready Client Config Cards -->
       <section class="bs-card bs-stack" aria-labelledby="mcp-clients-heading">
-        <div class="bs-card-header" style="margin-block-end: 0">
+        <div class="bs-card-header bs-mb-0">
           <h2 id="mcp-clients-heading" class="bs-card-title">Copy-Ready MCP Client Configs</h2>
           <button
             type="button"
@@ -214,10 +212,10 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
 
     <!-- Interactive MCP Tool Playground -->
     <section class="bs-card bs-stack" aria-labelledby="mcp-playground-heading">
-      <div class="bs-card-header" style="margin-block-end: 0">
+      <div class="bs-card-header bs-mb-0">
         <div>
           <h2 id="mcp-playground-heading" class="bs-card-title">Interactive MCP Tool Playground</h2>
-          <p class="bs-muted" style="margin: 0.2rem 0 0; font-size: 0.82rem">
+          <p class="bs-page-subtitle bs-text-sm">
             Execute hosted MCP tools against the active project and inspect structured JSON
             responses.
           </p>
@@ -255,8 +253,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
             <label class="bs-label" for="playground-args">JSON Arguments</label>
             <textarea
               id="playground-args"
-              class="bs-textarea"
-              style="min-block-size: 165px"
+              class="bs-textarea bs-min-h-args"
               data-testid="mcp-args-textarea"
               [ngModel]="store.mcpArgumentsJson()"
               (ngModelChange)="store.setMcpArgumentsJson($event)"
@@ -286,7 +283,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
                   {{ exec.result.durationMs }} ms
                 </span>
               </div>
-              <span class="bs-muted" style="font-size: 0.78rem">
+              <span class="bs-muted bs-text-xs">
                 {{ exec.result.outputSummary }}
               </span>
             </div>
@@ -296,7 +293,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
               data-testid="mcp-tool-output"
             ><code>{{ exec.formattedPayload }}</code></pre>
           } @else {
-            <div class="bs-log-item bs-muted" style="min-block-size: 210px">
+            <div class="bs-log-item bs-muted bs-min-h-empty">
               Select a tool and click <strong>Run Tool</strong> to inspect the live MCP response
               payload.
             </div>

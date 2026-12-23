@@ -198,18 +198,26 @@ export class HttpAdminAuthAdapter extends AdminAuthPort {
   private readonly http = inject(AdminBffHttpClient);
   private readonly securitySession = inject(SecuritySessionState);
 
-  private async ensureCsrfHandshake(): Promise<string | null> {
-    const current = this.securitySession.getCsrfToken();
-    if (current) {
-      return current;
-    }
-    const csrfRes = await this.http.requestJson<{ csrfToken: string }>(
+  private async fetchCsrfHandshake(): Promise<{
+    csrfToken: string | null;
+    authenticated?: boolean;
+  }> {
+    const csrfRes = await this.http.requestJson<{ csrfToken: string; authenticated?: boolean }>(
       '/api/auth/csrf',
       HttpMethod.Get,
       undefined,
       { suppressUnauthorizedRedirect: true },
     );
     this.securitySession.setCsrfToken(csrfRes.csrfToken);
+    return csrfRes;
+  }
+
+  private async ensureCsrfHandshake(): Promise<string | null> {
+    const current = this.securitySession.getCsrfToken();
+    if (current) {
+      return current;
+    }
+    const csrfRes = await this.fetchCsrfHandshake();
     return csrfRes.csrfToken;
   }
 
@@ -218,10 +226,22 @@ export class HttpAdminAuthAdapter extends AdminAuthPort {
     const devMode = !fbReady || isLocalhostRuntime();
 
     let csrfToken: string | null;
+    let hasActiveSession: boolean | undefined;
     try {
-      csrfToken = await this.ensureCsrfHandshake();
+      const handshake = await this.fetchCsrfHandshake();
+      csrfToken = handshake.csrfToken;
+      hasActiveSession = handshake.authenticated;
     } catch {
       csrfToken = null;
+    }
+
+    if (hasActiveSession === false) {
+      return {
+        authenticated: false,
+        user: null,
+        csrfToken,
+        devModeEnabled: devMode,
+      };
     }
 
     try {

@@ -149,16 +149,16 @@ import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-m
           @for (bug of store.filteredBugs(); track bug.id) {
             <tr [attr.data-testid]="'bug-row-' + bug.id">
               <th scope="row">
-                <div class="bs-stack" style="gap: 0.3rem">
+                <div class="bs-stack bs-gap-xs">
                   <a
                     [routerLink]="['/', routes.Bugs, bug.id]"
                     [attr.data-testid]="'bug-link-' + bug.id"
-                    style="font-weight: 600"
+                    class="bs-fw-600"
                   >
                     {{ bug.title }}
                   </a>
                   <div class="bs-row">
-                    <span class="bs-mono bs-muted" style="font-size: 0.75rem">{{ bug.id }}</span>
+                    <span class="bs-mono bs-muted bs-text-xs">{{ bug.id }}</span>
                     @if ((bug.wasmDiagnostics?.panicCount ?? 0) > 0) {
                       <span class="bs-badge bs-badge-wasm">
                         WASM Panic ({{ bug.wasmDiagnostics?.panicCount }})
@@ -177,8 +177,7 @@ import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-m
 
               <td>
                 <select
-                  class="bs-select"
-                  style="min-inline-size: 118px"
+                  class="bs-select bs-min-w-severity"
                   [attr.aria-label]="'Severity for ' + bug.title"
                   [attr.data-testid]="'quick-severity-' + bug.id"
                   [ngModel]="bug.severity"
@@ -192,8 +191,7 @@ import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-m
 
               <td>
                 <select
-                  class="bs-select"
-                  style="min-inline-size: 132px"
+                  class="bs-select bs-min-w-status"
                   [attr.aria-label]="'Status for ' + bug.title"
                   [attr.data-testid]="'quick-status-' + bug.id"
                   [ngModel]="bug.status"
@@ -224,7 +222,7 @@ import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-m
             </tr>
           } @empty {
             <tr>
-              <td colspan="6" style="text-align: center; padding: 2rem" class="bs-muted">
+              <td colspan="6" class="bs-muted bs-empty-cell">
                 No bug reports match the active filter criteria.
               </td>
             </tr>
