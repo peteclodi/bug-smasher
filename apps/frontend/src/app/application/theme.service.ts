@@ -1,29 +1,8 @@
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
-import { palette, updatePrimaryPalette, usePreset } from '@primeuix/themes';
-import Aura from '@primeuix/themes/aura';
-import Lara from '@primeuix/themes/lara';
-import Nora from '@primeuix/themes/nora';
-import { ThemeAccentName, ThemeColorMode, ThemePresetName } from '../domain/view-models';
+import { ThemeColorMode } from '../domain/view-models';
 
 export const THEME_MODE_STORAGE_KEY = 'bs_theme_mode';
-export const THEME_PRESET_STORAGE_KEY = 'bs_theme_preset';
-export const THEME_ACCENT_STORAGE_KEY = 'bs_theme_accent';
-export const DARK_MODE_CLASS_NAME = 'bs-dark';
-
-const PRESET_MAP = {
-  [ThemePresetName.Aura]: Aura,
-  [ThemePresetName.Lara]: Lara,
-  [ThemePresetName.Nora]: Nora,
-} as const;
-
-const ACCENT_HEX_MAP: Readonly<Record<ThemeAccentName, string>> = {
-  [ThemeAccentName.Teal]: '#14b8a6',
-  [ThemeAccentName.Indigo]: '#6366f1',
-  [ThemeAccentName.Emerald]: '#10b981',
-  [ThemeAccentName.Amber]: '#f59e0b',
-  [ThemeAccentName.Rose]: '#f43f5e',
-  [ThemeAccentName.Sky]: '#0ea5e9',
-};
+export const DARK_MODE_CLASS_NAME = 'dark';
 
 function readStorage(key: string): string | null {
   try {
@@ -63,48 +42,11 @@ function parseColorMode(raw: string | null): ThemeColorMode {
   return ThemeColorMode.System;
 }
 
-function parsePreset(raw: string | null): ThemePresetName {
-  if (raw === ThemePresetName.Lara) {
-    return ThemePresetName.Lara;
-  }
-  if (raw === ThemePresetName.Nora) {
-    return ThemePresetName.Nora;
-  }
-  return ThemePresetName.Aura;
-}
-
-function parseAccent(raw: string | null): ThemeAccentName {
-  switch (raw) {
-    case ThemeAccentName.Indigo:
-      return ThemeAccentName.Indigo;
-    case ThemeAccentName.Emerald:
-      return ThemeAccentName.Emerald;
-    case ThemeAccentName.Amber:
-      return ThemeAccentName.Amber;
-    case ThemeAccentName.Rose:
-      return ThemeAccentName.Rose;
-    case ThemeAccentName.Sky:
-      return ThemeAccentName.Sky;
-    default:
-      return ThemeAccentName.Teal;
-  }
-}
-
 function readSystemPrefersDark(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return true;
   }
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
-function applyPrimeThemePreset(presetName: ThemePresetName, accentName: ThemeAccentName): void {
-  try {
-    usePreset(PRESET_MAP[presetName]);
-    const colorScale = palette(ACCENT_HEX_MAP[accentName]);
-    updatePrimaryPalette(colorScale);
-  } catch {
-    // Headless unit tests without PrimeNG config initialized skip style-sheet injection safely.
-  }
 }
 
 @Injectable({ providedIn: 'root' })
@@ -116,8 +58,6 @@ export class ThemeService {
   private storageListener: ((event: StorageEvent) => void) | null = null;
 
   readonly colorMode = signal<ThemeColorMode>(ThemeColorMode.System);
-  readonly preset = signal<ThemePresetName>(ThemePresetName.Aura);
-  readonly accent = signal<ThemeAccentName>(ThemeAccentName.Teal);
   readonly systemPrefersDark = signal<boolean>(true);
   readonly panelOpen = signal<boolean>(false);
 
@@ -132,15 +72,15 @@ export class ThemeService {
     return this.systemPrefersDark();
   });
 
-  readonly activeModeIcon = computed<string>(() => {
+  readonly activeModeLabel = computed<string>(() => {
     const mode = this.colorMode();
     if (mode === ThemeColorMode.Light) {
-      return 'pi pi-sun';
+      return 'Light';
     }
     if (mode === ThemeColorMode.Dark) {
-      return 'pi pi-moon';
+      return 'Dark';
     }
-    return 'pi pi-desktop';
+    return 'System';
   });
 
   constructor() {
@@ -155,17 +95,14 @@ export class ThemeService {
 
     this.systemPrefersDark.set(readSystemPrefersDark());
     this.colorMode.set(parseColorMode(readStorage(THEME_MODE_STORAGE_KEY)));
-    this.preset.set(parsePreset(readStorage(THEME_PRESET_STORAGE_KEY)));
-    this.accent.set(parseAccent(readStorage(THEME_ACCENT_STORAGE_KEY)));
 
     this.syncDocumentTheme();
-    applyPrimeThemePreset(this.preset(), this.accent());
 
     if (typeof window !== 'undefined') {
       if (typeof window.matchMedia === 'function') {
         this.mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
         this.mediaListener = (event: MediaQueryListEvent): void => {
-          // Never remove an explicit user pin when the OS preference changes to match it.
+          // Never remove an explicit user choice when the OS preference changes to match it.
           this.systemPrefersDark.set(event.matches);
           this.syncDocumentTheme();
         };
@@ -176,12 +113,6 @@ export class ThemeService {
         if (event.key === THEME_MODE_STORAGE_KEY) {
           this.colorMode.set(parseColorMode(event.newValue));
           this.syncDocumentTheme();
-        } else if (event.key === THEME_PRESET_STORAGE_KEY) {
-          this.preset.set(parsePreset(event.newValue));
-          applyPrimeThemePreset(this.preset(), this.accent());
-        } else if (event.key === THEME_ACCENT_STORAGE_KEY) {
-          this.accent.set(parseAccent(event.newValue));
-          applyPrimeThemePreset(this.preset(), this.accent());
         }
       };
       window.addEventListener('storage', this.storageListener);
@@ -196,26 +127,6 @@ export class ThemeService {
       writeStorage(THEME_MODE_STORAGE_KEY, mode);
     }
     this.syncDocumentTheme();
-  }
-
-  setPreset(preset: ThemePresetName): void {
-    this.preset.set(preset);
-    if (preset === ThemePresetName.Aura) {
-      removeStorage(THEME_PRESET_STORAGE_KEY);
-    } else {
-      writeStorage(THEME_PRESET_STORAGE_KEY, preset);
-    }
-    applyPrimeThemePreset(preset, this.accent());
-  }
-
-  setAccent(accent: ThemeAccentName): void {
-    this.accent.set(accent);
-    if (accent === ThemeAccentName.Teal) {
-      removeStorage(THEME_ACCENT_STORAGE_KEY);
-    } else {
-      writeStorage(THEME_ACCENT_STORAGE_KEY, accent);
-    }
-    applyPrimeThemePreset(this.preset(), accent);
   }
 
   togglePanel(): void {

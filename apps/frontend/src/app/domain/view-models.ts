@@ -38,21 +38,6 @@ export enum ThemeColorMode {
   Dark = 'dark',
 }
 
-export enum ThemePresetName {
-  Aura = 'aura',
-  Lara = 'lara',
-  Nora = 'nora',
-}
-
-export enum ThemeAccentName {
-  Teal = 'teal',
-  Indigo = 'indigo',
-  Emerald = 'emerald',
-  Amber = 'amber',
-  Rose = 'rose',
-  Sky = 'sky',
-}
-
 export enum SnippetPlatform {
   AngularWeb = 'angular_web',
   RustWasm = 'rust_wasm',

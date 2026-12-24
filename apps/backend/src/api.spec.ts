@@ -1,5 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -779,5 +781,121 @@ describe('FirebaseAuthVerifier error diagnostics & RBAC', () => {
 
     expect(warnings.some((w) => w.includes('auth/insufficient-permission'))).toBe(true);
     expect(warnings.every((w) => !w.includes('iam-fail'))).toBe(true);
+  });
+});
+
+describe('Local HTTPS / TLS Configuration', () => {
+  it('throws if only one of TLS_CERT_PATH or TLS_KEY_PATH is provided', () => {
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'development',
+        TLS_CERT_PATH: '/tmp/cert.pem',
+      }),
+    ).toThrow(/TLS_CERT_PATH.*TLS_KEY_PATH/);
+
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'development',
+        TLS_KEY_PATH: '/tmp/key.pem',
+      }),
+    ).toThrow(/TLS_CERT_PATH.*TLS_KEY_PATH/);
+  });
+
+  it('enables secure cookies, https baseUrl, and https dev origins when TLS paths are set', () => {
+    const cfg = loadConfig({
+      NODE_ENV: 'development',
+      PORT: '8443',
+      TLS_CERT_PATH: '/tmp/cert.pem',
+      TLS_KEY_PATH: '/tmp/key.pem',
+    });
+    expect(cfg.cookieSecure).toBe(true);
+    expect(cfg.publicBaseUrl).toBe('https://127.0.0.1:8443');
+    expect(cfg.adminAllowedOrigins).toContain('https://127.0.0.1:4300');
+    expect(cfg.adminAllowedOrigins).toContain('https://localhost:4300');
+  });
+
+  it('serves GET /api/health over HTTPS when configured with a TLS certificate and key', async () => {
+    const tlsTmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bug-smasher-tls-test-'));
+    const certPath = path.join(tlsTmpDir, 'localhost.pem');
+    const keyPath = path.join(tlsTmpDir, 'localhost-key.pem');
+    let tlsApp: FastifyInstance | undefined;
+
+    try {
+      execFileSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-keyout',
+          keyPath,
+          '-out',
+          certPath,
+          '-days',
+          '1',
+          '-subj',
+          '/CN=127.0.0.1',
+        ],
+        { stdio: 'ignore' },
+      );
+
+      tlsApp = await createApp({
+        repository: new InMemoryBugRepository(),
+        storage: new LocalFsArtifactStorage({
+          sandboxDir: tlsTmpDir,
+          uploadTokenSecret: crypto.randomBytes(32).toString('hex'),
+        }),
+        authVerifier: new LocalDevAuthVerifier(),
+        config: {
+          host: '127.0.0.1',
+          port: 0,
+          publicBaseUrl: 'https://127.0.0.1:0',
+          cookieSecure: true,
+          tlsCertPath: certPath,
+          tlsKeyPath: keyPath,
+          sessionSecret: crypto.randomBytes(32).toString('hex'),
+          uploadTokenSecret: crypto.randomBytes(32).toString('hex'),
+        },
+      });
+
+      await tlsApp.listen({ host: '127.0.0.1', port: 0 });
+      const addr = tlsApp.server.address() as AddressInfo;
+
+      const response = await new Promise<{ statusCode: number; body: string }>(
+        (resolve, reject) => {
+          const req = https.request(
+            {
+              hostname: '127.0.0.1',
+              port: addr.port,
+              path: '/api/health',
+              method: 'GET',
+              rejectUnauthorized: false,
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on('data', (chunk: Buffer) => chunks.push(chunk));
+              res.on('end', () => {
+                resolve({
+                  statusCode: res.statusCode ?? 0,
+                  body: Buffer.concat(chunks).toString('utf8'),
+                });
+              });
+            },
+          );
+          req.on('error', reject);
+          req.end();
+        },
+      );
+
+      expect(response.statusCode).toBe(200);
+      expect(JSON.parse(response.body)).toMatchObject({ status: 'ok' });
+    } finally {
+      if (tlsApp) {
+        await tlsApp.close();
+      }
+      await fs.rm(tlsTmpDir, { recursive: true, force: true });
+    }
   });
 });

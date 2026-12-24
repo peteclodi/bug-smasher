@@ -5,8 +5,8 @@ export PATH := $(HOME)/.cargo/bin:$(PATH)
 .DEFAULT_GOAL := help
 
 .PHONY: help list-targets completion \
-	install \
-	dev-backend dev-frontend storybook \
+	install ssl \
+	dev-backend dev-backend-https dev-frontend storybook watch watch-backend watch-frontend watch-mcp \
 	build build-wasm build-rust build-backend build-frontend build-mcp \
 	test test-ts test-rust test-storybook test-e2e \
 	lint typecheck format format-check check \
@@ -54,16 +54,36 @@ completion: ## Output bash target completion script (eval "$(make -s completion)
 install: ## Install npm dependencies
 	npm ci
 
+ssl: ## Generate local mkcert TLS certificates (.certs/localhost.pem)
+	./scripts/setup-ssl.sh
+
 ##@ Development
 
 dev-backend: ## Start Fastify backend in watch mode
 	npx tsx watch apps/backend/src/index.ts
 
-dev-frontend: ## Start Angular frontend dev server
+dev-backend-https: ## Start Fastify backend over HTTPS using local mkcert certs
+	@test -f .certs/localhost.pem && test -f .certs/localhost-key.pem || ./scripts/setup-ssl.sh
+	TLS_CERT_PATH=.certs/localhost.pem TLS_KEY_PATH=.certs/localhost-key.pem npx tsx watch apps/backend/src/index.ts
+
+dev-frontend: ## Start Angular frontend dev server over HTTPS (https://127.0.0.1:4300)
+	@test -f .certs/localhost.pem && test -f .certs/localhost-key.pem || ./scripts/setup-ssl.sh
 	npm exec --workspace=@bug-smasher/admin-web -- ng serve
 
 storybook: ## Start Storybook dev server (port 6006)
 	npm exec --workspace=@bug-smasher/admin-web -- storybook dev -p 6006
+
+watch: ## Watch and continuously rebuild all TypeScript workspaces
+	npx tsc -b --watch --preserveWatchOutput
+
+watch-backend: ## Watch and continuously rebuild shared + backend on file changes
+	npx tsc -b apps/backend --watch --preserveWatchOutput
+
+watch-frontend: ## Watch and continuously rebuild Angular frontend on file changes
+	npm exec --workspace=@bug-smasher/admin-web -- ng build --watch --configuration development
+
+watch-mcp: ## Watch and continuously rebuild shared + mcp-stdio on file changes
+	npx tsc -b packages/mcp-stdio --watch --preserveWatchOutput
 
 ##@ Build
 

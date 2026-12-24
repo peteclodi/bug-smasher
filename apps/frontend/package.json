@@ -17,11 +17,13 @@
     "@angular/router": "22.3.4",
     "@bug-smasher/shared": "*",
     "@bug-smasher/web-sdk": "*",
-    "@primeuix/themes": "^3.1.1",
+    "@spartan-ng/brain": "^1.11.3",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "firebase": "^11.0.0",
-    "primeicons": "^8.1.0",
-    "primeng": "^22.1.6",
-    "rxjs": "^7.8.2"
+    "luxon": "^3.7.2",
+    "rxjs": "^7.8.2",
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@angular-devkit/build-angular": "22.3.2",
@@ -36,6 +38,6 @@
     "postcss": "^8.5.0",
     "storybook": "^11.1.0",
     "tailwindcss": "^4.3.5",
-    "tailwindcss-primeui": "^0.6.1"
+    "tw-animate-css": "^1.5.0"
   }
 }

@@ -99,7 +99,10 @@ async function startCli(): Promise<void> {
   const config = loadConfig();
   const app = await createApp({ config, logger: true });
   await app.listen({ host: config.host, port: config.port });
-  app.log.info(`Bug Smasher API v${API_VERSION} listening on http://${config.host}:${config.port}`);
+  const protocol = config.tlsCertPath && config.tlsKeyPath ? 'https' : 'http';
+  app.log.info(
+    `Bug Smasher API v${API_VERSION} listening on ${protocol}://${config.host}:${config.port}`,
+  );
 }
 
 if (isDirectCliExecution()) {

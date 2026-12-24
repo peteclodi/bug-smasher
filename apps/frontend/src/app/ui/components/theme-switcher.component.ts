@@ -1,27 +1,26 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { ButtonModule } from 'primeng/button';
-import { TagModule } from 'primeng/tag';
+import { BrnToggleGroupImports, type ToggleValue } from '@spartan-ng/brain/toggle-group';
 import { ThemeService } from '../../application/theme.service';
-import { ThemeAccentName, ThemeColorMode, ThemePresetName } from '../../domain/view-models';
-
-interface AccentOption {
-  readonly name: ThemeAccentName;
-  readonly label: string;
-  readonly swatchClass: string;
-}
+import { ThemeColorMode } from '../../domain/view-models';
+import {
+  HlmBadgeDirective,
+  HlmBadgeVariant,
+  HlmButtonDirective,
+  HlmButtonSize,
+  HlmButtonVariant,
+} from '../helm';
 
 @Component({
   selector: 'bs-theme-switcher',
-  imports: [ButtonModule, TagModule],
+  imports: [BrnToggleGroupImports, HlmButtonDirective, HlmBadgeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="relative inline-flex flex-col items-stretch">
       <button
-        pButton
+        hlmBtn
         type="button"
-        severity="secondary"
-        [outlined]="true"
-        size="small"
+        [variant]="buttonVariants.Outline"
+        [size]="buttonSizes.Sm"
         data-testid="theme-switcher-toggle"
         [attr.aria-expanded]="theme.panelOpen()"
         aria-controls="bs-theme-switcher-panel"
@@ -29,10 +28,61 @@ interface AccentOption {
         (click)="theme.togglePanel()"
       >
         <span class="inline-flex items-center gap-2">
-          <i [class]="theme.activeModeIcon()" aria-hidden="true"></i>
+          @if (theme.colorMode() === modes.Light) {
+            <svg
+              class="size-3.5 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" />
+              <path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" />
+              <path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" />
+              <path d="M20 12h2" />
+              <path d="m6.34 17.66-1.41 1.41" />
+              <path d="m19.07 4.93-1.41 1.41" />
+            </svg>
+          } @else if (theme.colorMode() === modes.Dark) {
+            <svg
+              class="size-3.5 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+          } @else {
+            <svg
+              class="size-3.5 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect width="20" height="14" x="2" y="3" rx="2" />
+              <path d="M8 21h8" />
+              <path d="M12 17v4" />
+            </svg>
+          }
           <span>Theme</span>
         </span>
-        <p-tag [value]="theme.preset()" severity="secondary" />
+        <span hlmBadge [variant]="badgeVariants.Secondary" data-testid="theme-active-mode-badge">
+          {{ theme.activeModeLabel() }}
+        </span>
       </button>
 
       @if (theme.panelOpen()) {
@@ -43,114 +93,144 @@ interface AccentOption {
           aria-label="Theme settings"
           data-testid="theme-switcher-panel"
         >
-          <div
-            class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--p-content-border-color)]"
-          >
-            <strong
-              class="text-xs font-semibold uppercase tracking-wide text-[var(--p-text-muted-color)]"
-            >
+          <div class="flex items-center justify-between gap-2 border-b border-border pb-2">
+            <strong class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Appearance
             </strong>
             <button
-              pButton
+              hlmBtn
               type="button"
-              icon="pi pi-times"
-              severity="secondary"
-              [text]="true"
-              size="small"
+              [variant]="buttonVariants.Ghost"
+              [size]="buttonSizes.Icon"
               aria-label="Close theme settings"
               data-testid="theme-switcher-close"
               (click)="theme.closePanel()"
-            ></button>
+            >
+              <svg
+                class="size-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
           </div>
 
-          <div class="space-y-2 pt-2">
-            <div class="text-xs font-medium text-[var(--p-text-muted-color)]">Color Mode</div>
-            <div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Color mode">
+          <div class="space-y-2 pt-3">
+            <div class="text-xs font-medium text-muted-foreground">Color Mode</div>
+            <div
+              brnToggleGroup
+              type="single"
+              class="grid grid-cols-3 gap-1.5"
+              role="group"
+              aria-label="Color mode"
+              [value]="theme.colorMode()"
+              (valueChange)="onModeChange($event)"
+            >
               <button
-                pButton
+                hlmBtn
+                brnToggleGroupItem
                 type="button"
-                size="small"
-                [severity]="theme.colorMode() === modes.System ? 'primary' : 'secondary'"
-                [outlined]="theme.colorMode() !== modes.System"
+                [size]="buttonSizes.Sm"
+                [variant]="
+                  theme.colorMode() === modes.System
+                    ? buttonVariants.Default
+                    : buttonVariants.Outline
+                "
+                [value]="modes.System"
                 data-testid="theme-mode-system"
-                [attr.aria-pressed]="theme.colorMode() === modes.System"
                 [title]="
                   theme.systemPrefersDark() ? 'System (currently dark)' : 'System (currently light)'
                 "
-                (click)="theme.setColorMode(modes.System)"
+                class="px-2"
               >
-                <i class="pi pi-desktop" aria-hidden="true"></i>
+                <svg
+                  class="size-3.5 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect width="20" height="14" x="2" y="3" rx="2" />
+                  <path d="M8 21h8" />
+                  <path d="M12 17v4" />
+                </svg>
                 <span>Sys</span>
               </button>
               <button
-                pButton
+                hlmBtn
+                brnToggleGroupItem
                 type="button"
-                size="small"
-                [severity]="theme.colorMode() === modes.Light ? 'primary' : 'secondary'"
-                [outlined]="theme.colorMode() !== modes.Light"
+                [size]="buttonSizes.Sm"
+                [variant]="
+                  theme.colorMode() === modes.Light
+                    ? buttonVariants.Default
+                    : buttonVariants.Outline
+                "
+                [value]="modes.Light"
                 data-testid="theme-mode-light"
-                [attr.aria-pressed]="theme.colorMode() === modes.Light"
-                (click)="theme.setColorMode(modes.Light)"
+                class="px-2"
               >
-                <i class="pi pi-sun" aria-hidden="true"></i>
+                <svg
+                  class="size-3.5 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2" />
+                  <path d="M12 20v2" />
+                  <path d="m4.93 4.93 1.41 1.41" />
+                  <path d="m17.66 17.66 1.41 1.41" />
+                  <path d="M2 12h2" />
+                  <path d="M20 12h2" />
+                  <path d="m6.34 17.66-1.41 1.41" />
+                  <path d="m19.07 4.93-1.41 1.41" />
+                </svg>
                 <span>Light</span>
               </button>
               <button
-                pButton
+                hlmBtn
+                brnToggleGroupItem
                 type="button"
-                size="small"
-                [severity]="theme.colorMode() === modes.Dark ? 'primary' : 'secondary'"
-                [outlined]="theme.colorMode() !== modes.Dark"
+                [size]="buttonSizes.Sm"
+                [variant]="
+                  theme.colorMode() === modes.Dark ? buttonVariants.Default : buttonVariants.Outline
+                "
+                [value]="modes.Dark"
                 data-testid="theme-mode-dark"
-                [attr.aria-pressed]="theme.colorMode() === modes.Dark"
-                (click)="theme.setColorMode(modes.Dark)"
+                class="px-2"
               >
-                <i class="pi pi-moon" aria-hidden="true"></i>
+                <svg
+                  class="size-3.5 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                </svg>
                 <span>Dark</span>
               </button>
             </div>
-            <div class="text-[0.7rem] text-[var(--p-text-muted-color)]">
+            <div class="text-xs text-muted-foreground" data-testid="theme-os-preference">
               OS preference: {{ theme.systemPrefersDark() ? 'Dark' : 'Light' }}
-            </div>
-          </div>
-
-          <div class="space-y-2 pt-3">
-            <div class="text-xs font-medium text-[var(--p-text-muted-color)]">PrimeNG Preset</div>
-            <div class="grid grid-cols-3 gap-1.5" role="group" aria-label="PrimeNG preset">
-              @for (preset of presets; track preset) {
-                <button
-                  pButton
-                  type="button"
-                  size="small"
-                  [severity]="theme.preset() === preset ? 'primary' : 'secondary'"
-                  [outlined]="theme.preset() !== preset"
-                  [attr.data-testid]="'theme-preset-' + preset"
-                  [attr.aria-pressed]="theme.preset() === preset"
-                  (click)="theme.setPreset(preset)"
-                >
-                  {{ preset[0].toUpperCase() + preset.slice(1) }}
-                </button>
-              }
-            </div>
-          </div>
-
-          <div class="space-y-2 pt-3">
-            <div class="text-xs font-medium text-[var(--p-text-muted-color)]">Accent Palette</div>
-            <div class="flex flex-wrap gap-2" role="group" aria-label="Accent color">
-              @for (option of accents; track option.name) {
-                <button
-                  type="button"
-                  class="bs-accent-swatch"
-                  [class]="option.swatchClass"
-                  [class.bs-swatch-active]="theme.accent() === option.name"
-                  [attr.aria-label]="option.label"
-                  [attr.aria-pressed]="theme.accent() === option.name"
-                  [attr.data-testid]="'theme-accent-' + option.name"
-                  [title]="option.label"
-                  (click)="theme.setAccent(option.name)"
-                ></button>
-              }
             </div>
           </div>
         </section>
@@ -161,17 +241,17 @@ interface AccentOption {
 export class ThemeSwitcherComponent {
   readonly theme = inject(ThemeService);
   readonly modes = ThemeColorMode;
-  readonly presets: readonly ThemePresetName[] = [
-    ThemePresetName.Aura,
-    ThemePresetName.Lara,
-    ThemePresetName.Nora,
-  ];
-  readonly accents: readonly AccentOption[] = [
-    { name: ThemeAccentName.Teal, label: 'Teal accent', swatchClass: 'bg-teal-500' },
-    { name: ThemeAccentName.Indigo, label: 'Indigo accent', swatchClass: 'bg-indigo-500' },
-    { name: ThemeAccentName.Emerald, label: 'Emerald accent', swatchClass: 'bg-emerald-500' },
-    { name: ThemeAccentName.Amber, label: 'Amber accent', swatchClass: 'bg-amber-500' },
-    { name: ThemeAccentName.Rose, label: 'Rose accent', swatchClass: 'bg-rose-500' },
-    { name: ThemeAccentName.Sky, label: 'Sky accent', swatchClass: 'bg-sky-500' },
-  ];
+  readonly buttonVariants = HlmButtonVariant;
+  readonly buttonSizes = HlmButtonSize;
+  readonly badgeVariants = HlmBadgeVariant;
+
+  onModeChange(value: ToggleValue<ThemeColorMode>): void {
+    if (
+      value === ThemeColorMode.System ||
+      value === ThemeColorMode.Light ||
+      value === ThemeColorMode.Dark
+    ) {
+      this.theme.setColorMode(value);
+    }
+  }
 }

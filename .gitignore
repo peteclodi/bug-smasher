@@ -29,6 +29,7 @@ test-results/
 .vitest/
 
 # Local runtime & secrets
+.certs/
 .env
 .env.*
 !.env.example

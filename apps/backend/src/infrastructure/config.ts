@@ -23,6 +23,8 @@ export interface ApiConfig {
   port: number;
   publicBaseUrl: string;
   cookieSecure: boolean;
+  tlsCertPath?: string;
+  tlsKeyPath?: string;
   sessionSecret: string;
   uploadTokenSecret: string;
   adminAllowedOrigins: string[];
@@ -109,10 +111,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 
   const gcsBucket = env.GCS_BUCKET?.trim() || env.GCS_ARTIFACTS_BUCKET?.trim() || undefined;
 
+  const tlsCertPath = env.TLS_CERT_PATH?.trim() || undefined;
+  const tlsKeyPath = env.TLS_KEY_PATH?.trim() || undefined;
+  if (Boolean(tlsCertPath) !== Boolean(tlsKeyPath)) {
+    throw new Error('Both TLS_CERT_PATH and TLS_KEY_PATH must be set together to enable HTTPS');
+  }
+  const hasTls = Boolean(tlsCertPath && tlsKeyPath);
+
   const fallbackBaseUrl =
     isProduction && firestoreProjectId
       ? `https://${firestoreProjectId}.web.app`
-      : `http://${host}:${port}`;
+      : `${hasTls ? 'https' : 'http'}://${host}:${port}`;
   const publicBaseUrl = (env.PUBLIC_BASE_URL?.trim() || fallbackBaseUrl).replace(/\/+$/, '');
 
   const sessionSecret = resolveRequiredSecret(env, 'SESSION_SECRET', isProduction);
@@ -124,7 +133,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       : [];
   const defaultOrigins = isProduction
     ? defaultProdOrigins
-    : ['http://127.0.0.1:4200', 'http://localhost:4200', 'http://127.0.0.1:4300'];
+    : [
+        'http://127.0.0.1:4200',
+        'http://localhost:4200',
+        'http://127.0.0.1:4300',
+        'https://127.0.0.1:4300',
+        'https://localhost:4300',
+        'https://127.0.0.1:4200',
+        'https://localhost:4200',
+      ];
   const configuredOrigins = parseCsv(env.ADMIN_ALLOWED_ORIGINS);
   const adminAllowedOrigins = configuredOrigins.length > 0 ? configuredOrigins : defaultOrigins;
 
@@ -142,7 +159,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const authMode =
     isProduction || env.AUTH_MODE === AuthMode.Firebase ? AuthMode.Firebase : AuthMode.LocalDev;
 
-  const cookieSecure = isProduction || publicBaseUrl.startsWith('https://');
+  const cookieSecure = isProduction || hasTls || publicBaseUrl.startsWith('https://');
   const localStorageDir = path.resolve(
     env.LOCAL_STORAGE_DIR?.trim() || path.join(process.cwd(), '.bug-smasher-storage'),
   );
@@ -157,6 +174,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     port,
     publicBaseUrl,
     cookieSecure,
+    tlsCertPath,
+    tlsKeyPath,
     sessionSecret,
     uploadTokenSecret,
     adminAllowedOrigins,

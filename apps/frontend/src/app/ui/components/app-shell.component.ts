@@ -1,9 +1,8 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { ButtonModule } from 'primeng/button';
-import { TagModule } from 'primeng/tag';
 import { AdminStore } from '../../application/admin.store';
 import { AdminRoute } from '../../domain/view-models';
+import { HlmBadgeDirective, HlmBadgeVariant, HlmButtonDirective, HlmButtonVariant } from '../helm';
 import { ThemeSwitcherComponent } from './theme-switcher.component';
 
 @Component({
@@ -12,8 +11,8 @@ import { ThemeSwitcherComponent } from './theme-switcher.component';
     RouterOutlet,
     RouterLink,
     RouterLinkActive,
-    ButtonModule,
-    TagModule,
+    HlmButtonDirective,
+    HlmBadgeDirective,
     ThemeSwitcherComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,10 +44,26 @@ import { ThemeSwitcherComponent } from './theme-switcher.component';
             data-testid="nav-bugs"
           >
             <span class="inline-flex items-center gap-2">
-              <i class="pi pi-list" aria-hidden="true"></i>
+              <svg
+                class="size-4 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="8" x2="21" y1="6" y2="6" />
+                <line x1="8" x2="21" y1="12" y2="12" />
+                <line x1="8" x2="21" y1="18" y2="18" />
+                <line x1="3" x2="3.01" y1="6" y2="6" />
+                <line x1="3" x2="3.01" y1="12" y2="12" />
+                <line x1="3" x2="3.01" y1="18" y2="18" />
+              </svg>
               <span>Bug Queue</span>
             </span>
-            <p-tag [value]="'' + store.allBugs().length" severity="secondary" />
+            <span hlmBadge [variant]="badgeVariants.Secondary">{{ store.allBugs().length }}</span>
           </a>
 
           <a
@@ -59,10 +74,25 @@ import { ThemeSwitcherComponent } from './theme-switcher.component';
             data-testid="nav-projects"
           >
             <span class="inline-flex items-center gap-2">
-              <i class="pi pi-box" aria-hidden="true"></i>
+              <svg
+                class="size-4 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"
+                />
+                <path d="m3.3 7 8.7 5 8.7-5" />
+                <path d="M12 22V12" />
+              </svg>
               <span>Projects &amp; Widgets</span>
             </span>
-            <p-tag [value]="'' + store.projects().length" severity="secondary" />
+            <span hlmBadge [variant]="badgeVariants.Secondary">{{ store.projects().length }}</span>
           </a>
 
           <a
@@ -73,10 +103,23 @@ import { ThemeSwitcherComponent } from './theme-switcher.component';
             data-testid="nav-mcp"
           >
             <span class="inline-flex items-center gap-2">
-              <i class="pi pi-sparkles" aria-hidden="true"></i>
+              <svg
+                class="size-4 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"
+                />
+              </svg>
               <span>MCP Console</span>
             </span>
-            <p-tag value="AI" severity="info" />
+            <span hlmBadge [variant]="badgeVariants.Info">AI</span>
           </a>
         </nav>
 
@@ -88,22 +131,35 @@ import { ThemeSwitcherComponent } from './theme-switcher.component';
               <div class="bs-user-name">{{ user.displayName }}</div>
               <div class="bs-user-email" title="Masked for PII safety">{{ user.maskedEmail }}</div>
               <div class="bs-row bs-mt-xs">
-                <p-tag value="HttpOnly + Memory CSRF" severity="success" />
+                <span hlmBadge [variant]="badgeVariants.Success">HttpOnly + Memory CSRF</span>
               </div>
             </div>
           }
 
           <button
-            pButton
+            hlmBtn
             type="button"
-            severity="danger"
-            [outlined]="true"
-            icon="pi pi-sign-out"
-            label="Sign Out"
+            [variant]="buttonVariants.Destructive"
             data-testid="logout-btn"
             class="w-full"
             (click)="onLogout()"
-          ></button>
+          >
+            <svg
+              class="size-4 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" x2="9" y1="12" y2="12" />
+            </svg>
+            <span>Sign Out</span>
+          </button>
         </div>
       </aside>
 
@@ -116,6 +172,8 @@ import { ThemeSwitcherComponent } from './theme-switcher.component';
 export class AppShellComponent {
   readonly store = inject(AdminStore);
   readonly routes = AdminRoute;
+  readonly buttonVariants = HlmButtonVariant;
+  readonly badgeVariants = HlmBadgeVariant;
 
   async onLogout(): Promise<void> {
     await this.store.logout();

@@ -601,16 +601,11 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     expect(adminIndexRes.status).toBe(200);
     const adminCsp = adminIndexRes.headers.get('content-security-policy') ?? '';
     expect(adminCsp).toContain("default-src 'self'");
+    expect(adminCsp).toContain("style-src 'self'");
+    expect(adminCsp).toContain("font-src 'self'");
     expect(adminCsp).toContain("object-src 'none'");
     expect(adminCsp).toContain("frame-ancestors 'none'");
-    const scriptSrcDirective =
-      adminCsp
-        .split(';')
-        .map((d) => d.trim())
-        .find((d) => d.startsWith('script-src')) ?? '';
-    expect(scriptSrcDirective).toContain("'self'");
-    expect(scriptSrcDirective).not.toContain('unsafe-inline');
-    expect(scriptSrcDirective).not.toContain('unsafe-eval');
+    expect(adminCsp).not.toContain('unsafe-inline');
     expect(adminCsp).not.toContain('unsafe-eval');
     expect(adminIndexRes.headers.get('x-content-type-options')).toBe('nosniff');
     expect(adminIndexRes.headers.get('x-frame-options')).toBe('DENY');

@@ -1,20 +1,25 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { InputTextModule } from 'primeng/inputtext';
-import { MessageModule } from 'primeng/message';
-import { TagModule } from 'primeng/tag';
 import { AdminStore } from '../../application/admin.store';
 import { ThemeSwitcherComponent } from '../components/theme-switcher.component';
+import {
+  HlmAlertDirective,
+  HlmAlertVariant,
+  HlmBadgeDirective,
+  HlmBadgeVariant,
+  HlmButtonDirective,
+  HlmButtonVariant,
+  HlmInputDirective,
+} from '../helm';
 
 @Component({
   selector: 'bs-login-page',
   imports: [
     FormsModule,
-    ButtonModule,
-    InputTextModule,
-    MessageModule,
-    TagModule,
+    HlmButtonDirective,
+    HlmInputDirective,
+    HlmAlertDirective,
+    HlmBadgeDirective,
     ThemeSwitcherComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -36,34 +41,52 @@ import { ThemeSwitcherComponent } from '../components/theme-switcher.component';
         </div>
 
         @if (store.authError(); as err) {
-          <p-message severity="error" styleClass="w-full mb-4" role="alert">
+          <div hlmAlert [variant]="alertVariants.Destructive" class="mb-4" role="alert">
+            <svg
+              class="mt-0.5 size-4 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" x2="12" y1="8" y2="12" />
+              <line x1="12" x2="12.01" y1="16" y2="16" />
+            </svg>
             <span>{{ err }}</span>
-          </p-message>
+          </div>
         }
 
         <div class="bs-stack">
           <button
-            pButton
+            hlmBtn
             type="button"
-            icon="pi pi-google"
-            label="Continue with Google (Firebase Auth)"
             data-testid="google-signin-btn"
             class="w-full"
             [disabled]="store.authBusy()"
             (click)="onGoogleSignIn()"
-          ></button>
+          >
+            <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z"
+              />
+            </svg>
+            <span>Continue with Google (Firebase Auth)</span>
+          </button>
 
           <form class="bs-stack" (ngSubmit)="onEmailPasswordSubmit()">
             <div class="bs-field">
               <label class="bs-label" for="login-email">Admin Email</label>
               <input
-                pInputText
+                hlmInput
                 id="login-email"
                 name="email"
                 type="email"
                 autocomplete="username"
                 required
-                class="w-full"
                 [ngModel]="email()"
                 (ngModelChange)="email.set($event)"
               />
@@ -72,61 +95,73 @@ import { ThemeSwitcherComponent } from '../components/theme-switcher.component';
             <div class="bs-field">
               <label class="bs-label" for="login-password">Password</label>
               <input
-                pInputText
+                hlmInput
                 id="login-password"
                 name="password"
                 type="password"
                 autocomplete="current-password"
                 required
                 minlength="8"
-                class="w-full"
                 [ngModel]="password()"
                 (ngModelChange)="password.set($event)"
               />
             </div>
 
             <button
-              pButton
+              hlmBtn
               type="submit"
-              severity="secondary"
-              [outlined]="true"
-              icon="pi pi-sign-in"
-              label="Sign In with Email & Password"
+              [variant]="buttonVariants.Outline"
               data-testid="email-signin-btn"
               class="w-full"
               [disabled]="store.authBusy() || !email().trim() || password().length < 8"
-            ></button>
+            >
+              <svg
+                class="size-4 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+                <polyline points="10 17 15 12 10 7" />
+                <line x1="15" x2="3" y1="12" y2="12" />
+              </svg>
+              <span>Sign In with Email &amp; Password</span>
+            </button>
           </form>
 
           @if (store.devModeEnabled()) {
             <div class="bs-card bs-elevated-card bs-mt-sm">
               <div class="bs-row-between bs-mb-sm">
                 <strong class="bs-text-sm">Local Dev Sandbox Mode</strong>
-                <p-tag value="DEV ONLY" severity="warn" />
+                <span hlmBadge [variant]="badgeVariants.Warn">DEV ONLY</span>
               </div>
               <div class="bs-stack">
                 <div class="bs-field">
                   <label class="bs-label" for="dev-login-email">Sandbox Admin Email</label>
                   <input
-                    pInputText
+                    hlmInput
                     id="dev-login-email"
                     name="devEmail"
                     type="email"
-                    class="w-full"
                     [ngModel]="devEmail()"
                     (ngModelChange)="devEmail.set($event)"
                   />
                 </div>
                 <button
-                  pButton
+                  hlmBtn
                   type="button"
-                  severity="secondary"
-                  label="Sign In via Local Dev Session"
+                  [variant]="buttonVariants.Secondary"
                   data-testid="dev-signin-btn"
                   class="w-full"
                   [disabled]="store.authBusy() || !devEmail().trim()"
                   (click)="onDevSignIn()"
-                ></button>
+                >
+                  Sign In via Local Dev Session
+                </button>
               </div>
             </div>
           }
@@ -140,6 +175,9 @@ export class LoginPageComponent {
   readonly email = signal<string>('');
   readonly password = signal<string>('');
   readonly devEmail = signal<string>('pete@bugsmasher.dev');
+  readonly buttonVariants = HlmButtonVariant;
+  readonly badgeVariants = HlmBadgeVariant;
+  readonly alertVariants = HlmAlertVariant;
 
   async onGoogleSignIn(): Promise<void> {
     await this.store.signInWithGoogle();

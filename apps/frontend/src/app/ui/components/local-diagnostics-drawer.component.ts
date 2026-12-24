@@ -1,15 +1,21 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { LogLevel } from '@bug-smasher/shared';
-import { ButtonModule } from 'primeng/button';
-import { InputTextModule } from 'primeng/inputtext';
-import { TagModule } from 'primeng/tag';
 import { LocalDiagnosticsService } from '../../application/local-diagnostics.service';
 import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
+import {
+  HlmBadgeDirective,
+  HlmBadgeVariant,
+  HlmButtonDirective,
+  HlmButtonSize,
+  HlmButtonVariant,
+  HlmInputDirective,
+  HlmInputSize,
+} from '../helm';
 
 @Component({
   selector: 'bs-local-diagnostics-drawer',
-  imports: [FormsModule, ButtonModule, InputTextModule, TagModule],
+  imports: [FormsModule, HlmButtonDirective, HlmInputDirective, HlmBadgeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <button
@@ -20,19 +26,27 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
       aria-controls="bs-local-diagnostics-panel"
       (click)="diagnostics.toggleDrawer()"
     >
-      <i class="pi pi-terminal" aria-hidden="true"></i>
+      <svg
+        class="size-3.5 shrink-0"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <polyline points="4 17 10 11 4 5" />
+        <line x1="12" x2="20" y1="19" y2="19" />
+      </svg>
       <span>Local Logs</span>
-      <p-tag
-        [value]="'' + diagnostics.totalCount()"
-        severity="secondary"
-        data-testid="local-diagnostics-count"
-      />
+      <span hlmBadge [variant]="badgeVariants.Secondary" data-testid="local-diagnostics-count">
+        {{ diagnostics.totalCount() }}
+      </span>
       @if (diagnostics.errorCount() > 0) {
-        <p-tag
-          [value]="diagnostics.errorCount() + ' err'"
-          severity="danger"
-          data-testid="local-diagnostics-errors"
-        />
+        <span hlmBadge [variant]="badgeVariants.Destructive" data-testid="local-diagnostics-errors">
+          {{ diagnostics.errorCount() }} err
+        </span>
       }
       <span class="bs-pill-hotkey">Ctrl+Shift+L</span>
     </button>
@@ -48,65 +62,129 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
         <header class="bs-diag-header">
           <div class="bs-row">
             <strong class="bs-text-sm">Local Capture &amp; Network Diagnostics</strong>
-            <p-tag value="PII-Redacted" severity="success" />
+            <span hlmBadge [variant]="badgeVariants.Success">PII-Redacted</span>
           </div>
 
           <div class="bs-row">
             <button
-              pButton
+              hlmBtn
               type="button"
-              size="small"
-              severity="secondary"
-              [outlined]="true"
-              label="Refresh"
-              icon="pi pi-refresh"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
               data-testid="local-diag-refresh"
               (click)="diagnostics.refresh()"
-            ></button>
+            >
+              <svg
+                class="size-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                <path d="M8 16H3v5" />
+              </svg>
+              <span>Refresh</span>
+            </button>
             <button
-              pButton
+              hlmBtn
               type="button"
-              size="small"
-              severity="secondary"
-              [outlined]="true"
-              label="Copy JSON"
-              icon="pi pi-copy"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
               data-testid="local-diag-copy"
               (click)="onCopy()"
-            ></button>
+            >
+              <svg
+                class="size-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+              </svg>
+              <span>Copy JSON</span>
+            </button>
             <button
-              pButton
+              hlmBtn
               type="button"
-              size="small"
-              severity="secondary"
-              [outlined]="true"
-              label="Download"
-              icon="pi pi-download"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
               data-testid="local-diag-download"
               (click)="diagnostics.downloadJson()"
-            ></button>
+            >
+              <svg
+                class="size-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" x2="12" y1="15" y2="3" />
+              </svg>
+              <span>Download</span>
+            </button>
             <button
-              pButton
+              hlmBtn
               type="button"
-              size="small"
-              severity="danger"
-              [outlined]="true"
-              label="Clear"
-              icon="pi pi-trash"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Destructive"
               data-testid="local-diag-clear"
               (click)="diagnostics.clear()"
-            ></button>
+            >
+              <svg
+                class="size-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 6h18" />
+                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+              </svg>
+              <span>Clear</span>
+            </button>
             <button
-              pButton
+              hlmBtn
               type="button"
-              size="small"
-              severity="secondary"
-              [text]="true"
-              label="Close"
-              icon="pi pi-times"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Ghost"
               data-testid="local-diag-close"
               (click)="diagnostics.closeDrawer()"
-            ></button>
+            >
+              <svg
+                class="size-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+              <span>Close</span>
+            </button>
           </div>
         </header>
 
@@ -153,7 +231,8 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
 
             <label class="bs-sr-only" for="bs-diag-search">Filter diagnostics</label>
             <input
-              pInputText
+              hlmInput
+              [size]="inputSizes.Sm"
               id="bs-diag-search"
               type="search"
               class="bs-diag-search"
@@ -178,18 +257,20 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
                 @for (entry of diagnostics.filteredLogs(); track $index) {
                   <li class="bs-diag-row" [attr.data-level]="entry.level">
                     <span class="bs-diag-ts">{{ entry.timestamp.slice(11, 23) }}</span>
-                    <p-tag
-                      [value]="entry.level"
-                      [severity]="
+                    <span
+                      hlmBadge
+                      [variant]="
                         entry.level === levels.Error || entry.level === levels.Fatal
-                          ? 'danger'
+                          ? badgeVariants.Destructive
                           : entry.level === levels.Warn
-                            ? 'warn'
+                            ? badgeVariants.Warn
                             : entry.level === levels.Info
-                              ? 'info'
-                              : 'secondary'
+                              ? badgeVariants.Info
+                              : badgeVariants.Secondary
                       "
-                    />
+                    >
+                      {{ entry.level }}
+                    </span>
                     <span class="bs-diag-source">{{ entry.source }}</span>
                     <span class="bs-diag-msg">{{ entry.message }}</span>
                   </li>
@@ -204,16 +285,18 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
                 @for (entry of diagnostics.filteredNetwork(); track $index) {
                   <li class="bs-diag-row">
                     <span class="bs-diag-ts">{{ entry.timestamp.slice(11, 23) }}</span>
-                    <p-tag
-                      [value]="entry.status === 0 ? 'ERR' : '' + entry.status"
-                      [severity]="
+                    <span
+                      hlmBadge
+                      [variant]="
                         entry.status === 0 || entry.status >= 400
-                          ? 'danger'
+                          ? badgeVariants.Destructive
                           : entry.status >= 300
-                            ? 'warn'
-                            : 'success'
+                            ? badgeVariants.Warn
+                            : badgeVariants.Success
                       "
-                    />
+                    >
+                      {{ entry.status === 0 ? 'ERR' : entry.status }}
+                    </span>
                     <span class="bs-diag-source">{{ entry.method }}</span>
                     <span class="bs-diag-duration">{{ entry.durationMs.toFixed(0) }}ms</span>
                     <span class="bs-diag-msg">
@@ -237,6 +320,10 @@ export class LocalDiagnosticsDrawerComponent {
   readonly tabs = LocalDiagnosticsTab;
   readonly levels = LogLevel;
   readonly allOption = FilterAllOption.All;
+  readonly buttonVariants = HlmButtonVariant;
+  readonly buttonSizes = HlmButtonSize;
+  readonly badgeVariants = HlmBadgeVariant;
+  readonly inputSizes = HlmInputSize;
   readonly logLevels: readonly LogLevel[] = [
     LogLevel.Trace,
     LogLevel.Debug,

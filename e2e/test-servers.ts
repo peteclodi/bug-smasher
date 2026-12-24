@@ -23,9 +23,9 @@ const ADMIN_DIST_DIR = path.resolve(REPO_ROOT, 'apps', 'frontend', 'dist', 'admi
 const DEMO_HOST_DIR = path.resolve(REPO_ROOT, 'e2e', 'demo-host');
 const WASM_PKG_DIR = path.resolve(REPO_ROOT, 'crates', 'bug-smasher-wasm', 'pkg');
 
-// Matches firebase.json Content-Security-Policy (script-src strictly locked down; style-src allows 'unsafe-inline' for PrimeNG @primeuix/styled runtime theme injection)
+// Matches firebase.json Content-Security-Policy strictly (zero 'unsafe-inline', zero 'unsafe-eval')
 export const ADMIN_WEB_CSP =
-  "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://bug-smasher-ce9fb.web.app https://bug-smasher-ce9fb.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://storage.googleapis.com https://bug-smasher-ce9fb-artifacts.storage.googleapis.com; frame-src 'self' https://bug-smasher-ce9fb.firebaseapp.com https://bug-smasher-ce9fb.web.app https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://bug-smasher-ce9fb.web.app https://bug-smasher-ce9fb.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://storage.googleapis.com https://bug-smasher-ce9fb-artifacts.storage.googleapis.com; frame-src 'self' https://bug-smasher-ce9fb.firebaseapp.com https://bug-smasher-ce9fb.web.app https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',

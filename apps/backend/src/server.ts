@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
@@ -205,7 +206,8 @@ function resolveRuntimeBaseUrl(app: FastifyInstance, config: ApiConfig): string 
   if (addr && typeof addr === 'object') {
     const info = addr as AddressInfo;
     const host = info.address === '::' || info.address === '0.0.0.0' ? '127.0.0.1' : info.address;
-    return `http://${host}:${info.port}`;
+    const protocol = config.tlsCertPath && config.tlsKeyPath ? 'https' : 'http';
+    return `${protocol}://${host}:${info.port}`;
   }
   return config.publicBaseUrl;
 }
@@ -226,7 +228,16 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const csrfCookieName = getCsrfCookieName(config.cookieSecure);
   const adminAllowedOrigins = new Set(config.adminAllowedOrigins);
 
+  const tlsOptions =
+    config.tlsCertPath && config.tlsKeyPath
+      ? {
+          cert: fs.readFileSync(config.tlsCertPath),
+          key: fs.readFileSync(config.tlsKeyPath),
+        }
+      : undefined;
+
   const app = Fastify({
+    ...(tlsOptions ? { https: tlsOptions } : {}),
     routerOptions: {
       maxParamLength: 2048,
     },

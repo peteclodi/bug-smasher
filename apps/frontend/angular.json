@@ -34,8 +34,8 @@
               "budgets": [
                 {
                   "type": "initial",
-                  "maximumWarning": "1.5MB",
-                  "maximumError": "2.5MB"
+                  "maximumWarning": "1MB",
+                  "maximumError": "1.5MB"
                 }
               ],
               "optimization": {
@@ -61,6 +61,9 @@
           "options": {
             "host": "127.0.0.1",
             "port": 4300,
+            "ssl": true,
+            "sslCert": "../../.certs/localhost.pem",
+            "sslKey": "../../.certs/localhost-key.pem",
             "proxyConfig": "proxy.conf.json"
           },
           "configurations": {
