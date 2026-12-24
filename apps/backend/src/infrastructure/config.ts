@@ -42,6 +42,8 @@ export interface ApiConfig {
   rateLimitWindowMs: number;
   seedDemoProject: boolean;
   demoIngestKey?: string;
+  selfWidgetProjectId?: string;
+  selfWidgetIngestKey?: string;
 }
 
 function parseCsv(raw: string | undefined): string[] {
@@ -200,6 +202,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 
   const seedDemoProject = !isProduction && env.SEED_DEMO_PROJECT === 'true';
   const demoIngestKey = !isProduction ? env.DEMO_INGEST_KEY?.trim() : undefined;
+  const selfWidgetProjectId = env.SELF_WIDGET_PROJECT_ID?.trim() || undefined;
+  const selfWidgetIngestKey = env.SELF_WIDGET_INGEST_KEY?.trim() || undefined;
 
   return {
     nodeEnv,
@@ -226,5 +230,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     rateLimitWindowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 60_000),
     seedDemoProject,
     demoIngestKey,
+    selfWidgetProjectId,
+    selfWidgetIngestKey,
   };
 }

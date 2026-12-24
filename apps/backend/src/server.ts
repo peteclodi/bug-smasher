@@ -528,6 +528,23 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     version: API_VERSION,
   }));
 
+  // Public runtime config for dogfooding Bug Smasher's own live-capture widget.
+  // Exposes only the write-only public ingest key when explicitly configured via env/secret.
+  app.get('/api/v1/self-widget-config', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const projectId = config.selfWidgetProjectId?.trim();
+    const ingestKey = config.selfWidgetIngestKey?.trim();
+    if (!projectId || !ingestKey) {
+      return { enabled: false };
+    }
+    return {
+      enabled: true,
+      endpoint: resolveRuntimeBaseUrl(app, config),
+      projectId,
+      ingestKey,
+    };
+  });
+
   // Auth / BFF Session + CSRF endpoints
   app.get('/api/auth/csrf', async (request, reply) => {
     const existingSession = await loadValidSession(request);

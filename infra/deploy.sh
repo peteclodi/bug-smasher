@@ -42,8 +42,8 @@ gcloud run deploy "${CLOUD_RUN_SERVICE}" \
   --memory=512Mi \
   --cpu=1 \
   --allow-unauthenticated \
-  --set-env-vars="^|^NODE_ENV=production|GCP_PROJECT_ID=${GCP_PROJECT_ID}|GCS_ARTIFACTS_BUCKET=${GCS_ARTIFACTS_BUCKET}|PUBLIC_BASE_URL=https://${GCP_PROJECT_ID}.web.app|ADMIN_EMAILS=${ADMIN_EMAILS}" \
-  --set-secrets="SESSION_SECRET=bug-smasher-session-secret:latest,UPLOAD_TOKEN_SECRET=bug-smasher-upload-token-secret:latest" \
+  --set-env-vars="^|^NODE_ENV=production|GCP_PROJECT_ID=${GCP_PROJECT_ID}|GCS_ARTIFACTS_BUCKET=${GCS_ARTIFACTS_BUCKET}|PUBLIC_BASE_URL=https://${GCP_PROJECT_ID}.web.app|ADMIN_EMAILS=${ADMIN_EMAILS}|SELF_WIDGET_PROJECT_ID=proj_5268fcd32ae64d3c" \
+  --set-secrets="SESSION_SECRET=bug-smasher-session-secret:latest,UPLOAD_TOKEN_SECRET=bug-smasher-upload-token-secret:latest,SELF_WIDGET_INGEST_KEY=bug-smasher-self-ingest-key:latest" \
   --quiet
 
 echo "[deploy] Building Angular 22 Admin Web application..."

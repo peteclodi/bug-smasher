@@ -750,6 +750,82 @@ describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () =
       await limitedApp.close();
     }
   });
+
+  it('serves /api/v1/self-widget-config with no-store and supports self-dogfooding ingest', async () => {
+    const disabledRes = await fetch(`${baseUrl}/api/v1/self-widget-config`);
+    expect(disabledRes.status).toBe(200);
+    expect(disabledRes.headers.get('cache-control')).toBe('no-store');
+    expect(await disabledRes.json()).toEqual({ enabled: false });
+
+    const { session } = await loginAsAdmin(baseUrl);
+    const projRes = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({
+        name: 'Bug Smasher Admin',
+        slug: 'bug-smasher-admin',
+        platform: BugPlatform.Web,
+      }),
+    });
+    const selfProject = (await projRes.json()) as ProjectWithKey;
+
+    const selfApp = await createApp({
+      repository,
+      storage,
+      authVerifier: new LocalDevAuthVerifier(),
+      config: {
+        sessionSecret: crypto.randomBytes(32).toString('hex'),
+        uploadTokenSecret: crypto.randomBytes(32).toString('hex'),
+        publicBaseUrl: 'http://127.0.0.1:0',
+        cookieSecure: false,
+        rateLimitMax: 100,
+        rateLimitWindowMs: 60_000,
+        selfWidgetProjectId: selfProject.id,
+        selfWidgetIngestKey: selfProject.ingestKey,
+      },
+    });
+    await selfApp.listen({ host: '127.0.0.1', port: 0 });
+    const selfAddr = selfApp.server.address() as AddressInfo;
+    const selfUrl = `http://127.0.0.1:${selfAddr.port}`;
+    try {
+      const cfgRes = await fetch(`${selfUrl}/api/v1/self-widget-config`);
+      expect(cfgRes.status).toBe(200);
+      expect(cfgRes.headers.get('cache-control')).toBe('no-store');
+      const cfg = (await cfgRes.json()) as {
+        enabled: boolean;
+        endpoint: string;
+        projectId: string;
+        ingestKey: string;
+      };
+      expect(cfg.enabled).toBe(true);
+      expect(cfg.endpoint).toBe(selfUrl);
+      expect(cfg.projectId).toBe(selfProject.id);
+      expect(cfg.ingestKey).toBe(selfProject.ingestKey);
+
+      const ingestRes = await fetch(`${selfUrl}/api/v1/ingest/bugs`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Bug-Smasher-Key': cfg.ingestKey,
+        },
+        body: JSON.stringify({
+          title: 'Self-reported mobile layout glitch',
+          description: 'Testing dogfood widget ingest.',
+          severity: BugSeverity.Low,
+          platform: BugPlatform.Web,
+          environment: { platform: BugPlatform.Web },
+          artifacts: [],
+        }),
+      });
+      expect(ingestRes.status).toBe(201);
+    } finally {
+      await selfApp.close();
+    }
+  });
 });
 
 describe('RBAC, Access Requests & Session Revocation', () => {

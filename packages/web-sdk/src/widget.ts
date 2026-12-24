@@ -314,7 +314,7 @@ const WIDGET_STYLES = `
   cursor: pointer;
   box-shadow: var(--bs-shadow-trigger);
   right: 0;
-  bottom: 24px;
+  bottom: max(20px, env(safe-area-inset-bottom, 0px));
 }
 
 .bs-trigger-icon {
@@ -329,11 +329,11 @@ const WIDGET_STYLES = `
   flex-shrink: 0;
 }
 
-.bs-trigger[data-corner="bottom_right"] { right: 0; bottom: 24px; left: auto; top: auto; }
-.bs-trigger[data-corner="top_right"] { right: 0; top: 24px; left: auto; bottom: auto; }
+.bs-trigger[data-corner="bottom_right"] { right: 0; bottom: max(20px, env(safe-area-inset-bottom, 0px)); left: auto; top: auto; }
+.bs-trigger[data-corner="top_right"] { right: 0; top: max(20px, env(safe-area-inset-top, 0px)); left: auto; bottom: auto; }
 .bs-trigger[data-corner="bottom_left"] {
   left: 0;
-  bottom: 24px;
+  bottom: max(20px, env(safe-area-inset-bottom, 0px));
   right: auto;
   top: auto;
   border-inline-end: 1px solid var(--bs-accent-border);
@@ -343,7 +343,7 @@ const WIDGET_STYLES = `
 }
 .bs-trigger[data-corner="top_left"] {
   left: 0;
-  top: 24px;
+  top: max(20px, env(safe-area-inset-top, 0px));
   right: auto;
   bottom: auto;
   border-inline-end: 1px solid var(--bs-accent-border);
@@ -480,7 +480,7 @@ dialog.bs-dialog[open]::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 20px;
+  padding: max(14px, env(safe-area-inset-top, 0px)) 20px 14px;
   border-bottom: 1px solid var(--bs-border);
   background: var(--bs-header-bg);
   flex-shrink: 0;
@@ -877,7 +877,7 @@ dialog.bs-dialog[open]::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 14px 20px;
+  padding: 14px 20px max(14px, env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--bs-border);
   background: var(--bs-footer-bg);
   flex-shrink: 0;
@@ -935,7 +935,7 @@ dialog.bs-dialog[open]::backdrop {
 .bs-toast {
   position: fixed;
   right: 16px;
-  bottom: 72px;
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
   z-index: 2147483646;
   display: inline-flex;
   align-items: center;
@@ -962,6 +962,44 @@ dialog.bs-dialog[open]::backdrop {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+}
+
+@media (pointer: coarse) {
+  .bs-trigger,
+  .bs-close-btn,
+  .bs-btn,
+  .bs-mode-btn,
+  .bs-retake-btn,
+  .bs-toggle,
+  .bs-input,
+  .bs-select {
+    min-height: 44px;
+  }
+  .bs-close-btn {
+    min-width: 44px;
+  }
+}
+
+@media (max-width: 640px) {
+  .bs-header,
+  .bs-body,
+  .bs-footer {
+    padding-inline: 14px;
+  }
+  .bs-input,
+  .bs-textarea,
+  .bs-select {
+    font-size: 16px;
+  }
+  .bs-badges {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bs-footer {
+    justify-content: flex-end;
+  }
+  .bs-footer-hint {
+    display: none;
+  }
 }
 `;
 
@@ -1073,6 +1111,11 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
 
   public getCaptureMode(): WidgetCaptureMode {
     return this.captureMode;
+  }
+
+  public setTheme(theme: WidgetTheme): void {
+    this.theme = theme;
+    this.setAttribute('data-theme', theme);
   }
 
   public getCaptureTarget(): CaptureTarget | undefined {

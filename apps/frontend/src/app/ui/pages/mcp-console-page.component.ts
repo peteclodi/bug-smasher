@@ -17,7 +17,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
           MCP tools.
         </p>
       </div>
-      <span class="bs-badge bs-badge-wasm" data-testid="mcp-endpoint-badge">
+      <span class="bs-badge bs-badge-wasm bs-badge-wrap" data-testid="mcp-endpoint-badge">
         POST {{ store.apiOrigin() }}/mcp
       </span>
     </header>
@@ -205,6 +205,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
           class="bs-tabpanel-body"
         >
           <pre
+            tabindex="0"
             class="bs-code-block"
             data-testid="mcp-client-config-code"
           ><code>{{ store.activeMcpClientSnippet() }}</code></pre>
@@ -291,6 +292,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
             </div>
 
             <pre
+              tabindex="0"
               class="bs-code-block"
               data-testid="mcp-tool-output"
             ><code>{{ exec.formattedPayload }}</code></pre>

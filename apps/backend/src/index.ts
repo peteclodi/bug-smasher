@@ -1,7 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { BugPlatform, CommentAuthorType } from '@bug-smasher/shared';
 import { createApp, API_VERSION } from './server.js';
-import { loadConfig } from './infrastructure/config.js';
+import { loadConfig, RepositoryMode } from './infrastructure/config.js';
+import { InMemoryBugRepository } from './infrastructure/in-memory-repository.js';
+import { LocalFsArtifactStorage } from './infrastructure/local-fs-storage.js';
+import { BugService } from './application/bug-service.js';
 
 export { API_VERSION, createApp, type CreateAppOptions } from './server.js';
 export {
@@ -106,8 +110,50 @@ function isDirectCliExecution(): boolean {
 }
 
 async function startCli(): Promise<void> {
-  const config = loadConfig();
-  const app = await createApp({ config, logger: true });
+  const loadedConfig = loadConfig();
+  let config = loadedConfig;
+  let repository: InMemoryBugRepository | undefined;
+  let storage: LocalFsArtifactStorage | undefined;
+
+  if (
+    !loadedConfig.isProduction &&
+    loadedConfig.repositoryMode === RepositoryMode.InMemory &&
+    !loadedConfig.selfWidgetProjectId
+  ) {
+    repository = new InMemoryBugRepository();
+    storage = new LocalFsArtifactStorage({
+      sandboxDir: loadedConfig.localStorageDir,
+      uploadTokenSecret: loadedConfig.uploadTokenSecret,
+    });
+    const bootstrapService = new BugService(repository, storage);
+    const selfProject = await bootstrapService.createProject(
+      {
+        name: 'Bug Smasher Admin',
+        slug: 'bug-smasher-admin',
+        platform: BugPlatform.Web,
+        widgetConfig: {
+          allowedOrigins: loadedConfig.adminAllowedOrigins,
+        },
+      },
+      {
+        id: 'system-self-widget',
+        name: 'Self-Widget Bootstrap',
+        type: CommentAuthorType.System,
+      },
+    );
+    config = {
+      ...loadedConfig,
+      selfWidgetProjectId: selfProject.id,
+      selfWidgetIngestKey: selfProject.ingestKey,
+    };
+  }
+
+  const app = await createApp({
+    config,
+    ...(repository ? { repository } : {}),
+    ...(storage ? { storage } : {}),
+    logger: true,
+  });
   await app.listen({ host: config.host, port: config.port });
   const protocol = config.tlsCertPath && config.tlsKeyPath ? 'https' : 'http';
   app.log.info(

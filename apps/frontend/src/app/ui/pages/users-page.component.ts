@@ -111,11 +111,11 @@ interface PendingSelection {
                 </div>
               </div>
 
-              <div class="flex flex-wrap items-center gap-2">
+              <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                 <label class="bs-sr-only" [for]="'approve-role-' + req.id">Role</label>
                 <select
                   [id]="'approve-role-' + req.id"
-                  class="bs-select bs-inline-auto"
+                  class="bs-select bs-inline-auto min-w-[110px] flex-1 sm:flex-none"
                   [attr.data-testid]="'approve-role-' + req.id"
                   [ngModel]="getPendingSelection(req.id).role"
                   (ngModelChange)="setPendingRole(req.id, $event)"
@@ -128,7 +128,7 @@ interface PendingSelection {
                 <label class="bs-sr-only" [for]="'approve-scope-' + req.id">Project scope</label>
                 <select
                   [id]="'approve-scope-' + req.id"
-                  class="bs-select bs-inline-auto"
+                  class="bs-select bs-inline-auto min-w-[130px] flex-1 sm:flex-none"
                   [attr.data-testid]="'approve-scope-' + req.id"
                   [ngModel]="getPendingSelection(req.id).scope"
                   (ngModelChange)="setPendingScope(req.id, $event)"
@@ -143,6 +143,7 @@ interface PendingSelection {
                   hlmBtn
                   type="button"
                   [size]="buttonSizes.Sm"
+                  class="flex-1 sm:flex-none"
                   [attr.data-testid]="'approve-user-' + req.id"
                   [disabled]="store.usersBusy() || !store.canManageUsers()"
                   (click)="onApprove(req)"
@@ -154,6 +155,7 @@ interface PendingSelection {
                   type="button"
                   [size]="buttonSizes.Sm"
                   [variant]="buttonVariants.Destructive"
+                  class="flex-1 sm:flex-none"
                   [attr.data-testid]="'reject-user-' + req.id"
                   [disabled]="store.usersBusy() || !store.canManageUsers()"
                   (click)="onReject(req.id)"
@@ -240,6 +242,7 @@ interface PendingSelection {
           <button
             hlmBtn
             type="submit"
+            class="w-full sm:w-auto"
             data-testid="invite-submit-btn"
             [disabled]="store.usersBusy() || !inviteEmail().trim()"
           >
@@ -250,9 +253,9 @@ interface PendingSelection {
     }
 
     <!-- Members Directory -->
-    <div class="bs-table-wrapper">
-      <table class="bs-table" data-testid="users-table">
-        <caption>
+    <div tabindex="0" role="region" aria-labelledby="users-table-caption" class="bs-table-wrapper">
+      <table class="bs-table bs-table-users" data-testid="users-table">
+        <caption id="users-table-caption">
           Active, suspended, and rejected workspace members ({{
             store.managedUsers().length
           }})

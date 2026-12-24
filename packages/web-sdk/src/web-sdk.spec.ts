@@ -587,4 +587,85 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
       }
     }
   });
+
+  it('updates data-theme dynamically via setTheme()', () => {
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_test_key',
+      theme: WidgetTheme.Dark,
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+    });
+    expect(mounted.element.getAttribute('data-theme')).toBe(WidgetTheme.Dark);
+    mounted.element.setTheme(WidgetTheme.Light);
+    expect(mounted.element.getAttribute('data-theme')).toBe(WidgetTheme.Light);
+    mounted.element.setTheme(WidgetTheme.Auto);
+    expect(mounted.element.getAttribute('data-theme')).toBe(WidgetTheme.Auto);
+    mounted.destroy();
+  });
+
+  it('captures same-origin app API calls while ignoring self-ingest and self-widget-config endpoints', async () => {
+    const originalFetch = globalThis.fetch;
+    const mockFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    globalThis.fetch = mockFetch;
+
+    const client = new BugSmasherClient({
+      endpoint: 'https://bug-smasher.example.test',
+      ingestKey: 'bsk_live_self_key',
+      captureConsole: false,
+      captureNetwork: true,
+      captureWasm: false,
+    });
+
+    try {
+      await globalThis.fetch('https://bug-smasher.example.test/api/v1/bugs');
+      await globalThis.fetch('https://bug-smasher.example.test/api/v1/ingest/bugs', {
+        method: 'POST',
+      });
+      await globalThis.fetch('/api/v1/ingest/bugs/b1/finalize', { method: 'POST' });
+      await globalThis.fetch('https://bug-smasher.example.test/api/v1/self-widget-config');
+      await globalThis.fetch('/api/v1/self-widget-config');
+
+      const urls = client.getNetworkLogs().map((entry) => entry.url);
+      expect(urls).toEqual(['https://bug-smasher.example.test/api/v1/bugs']);
+    } finally {
+      client.destroy();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('supports touch marquee drag selection in ObjectPicker', async () => {
+    const btn = document.createElement('button');
+    btn.id = 'mobile-target-btn';
+    btn.textContent = 'Tap Me';
+    mockElementRect(btn, { x: 20, y: 20, width: 120, height: 60 });
+    document.body.appendChild(btn);
+
+    const picker = new ObjectPicker();
+    const targetPromise = picker.pickMarquee({ documentRef: document });
+
+    const makeTouchEvent = (type: string, x: number, y: number): Event => {
+      const evt = new Event(type, { bubbles: true, cancelable: true });
+      const touchPoint = { clientX: x, clientY: y } as Touch;
+      Object.defineProperty(evt, 'touches', { value: type === 'touchend' ? [] : [touchPoint] });
+      Object.defineProperty(evt, 'changedTouches', { value: [touchPoint] });
+      return evt;
+    };
+
+    document.dispatchEvent(makeTouchEvent('touchstart', 10, 10));
+    document.dispatchEvent(makeTouchEvent('touchmove', 160, 100));
+    document.dispatchEvent(makeTouchEvent('touchend', 160, 100));
+
+    const result = await targetPromise;
+    expect(result).not.toBeNull();
+    expect(result?.kind).toBe(CaptureTargetKind.MarqueeGroup);
+    expect(result?.boundingBox).toEqual({ x: 10, y: 10, width: 150, height: 90 });
+    expect(result?.objects.some((obj) => obj.id === 'dom:button#mobile-target-btn')).toBe(true);
+  });
 });

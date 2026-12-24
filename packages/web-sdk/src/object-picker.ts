@@ -405,7 +405,10 @@ export class ObjectPicker {
       overlayRoot.style.position = 'fixed';
       overlayRoot.style.inset = '0';
       overlayRoot.style.zIndex = '2147483646';
-      overlayRoot.style.pointerEvents = 'none';
+      overlayRoot.style.pointerEvents = mode === PickerMode.Marquee ? 'auto' : 'none';
+      if (mode === PickerMode.Marquee) {
+        overlayRoot.style.touchAction = 'none';
+      }
 
       const hoverBox = doc.createElement('div');
       hoverBox.setAttribute(IGNORE_ATTR, 'true');
@@ -429,16 +432,19 @@ export class ObjectPicker {
       const banner = doc.createElement('div');
       banner.setAttribute(IGNORE_ATTR, 'true');
       banner.style.position = 'fixed';
-      banner.style.top = '12px';
+      banner.style.top = 'max(12px, env(safe-area-inset-top, 0px))';
       banner.style.left = '50%';
       banner.style.transform = 'translateX(-50%)';
+      banner.style.maxWidth = 'calc(100vw - 24px)';
       banner.style.padding = '8px 14px';
-      banner.style.borderRadius = '999px';
+      banner.style.borderRadius = '16px';
       banner.style.background = '#0f172a';
       banner.style.color = '#f8fafc';
       banner.style.fontFamily = 'system-ui, sans-serif';
       banner.style.fontSize = '13px';
       banner.style.display = 'flex';
+      banner.style.flexWrap = 'wrap';
+      banner.style.justifyContent = 'center';
       banner.style.alignItems = 'center';
       banner.style.gap = '10px';
       banner.style.pointerEvents = 'auto';
@@ -460,7 +466,8 @@ export class ObjectPicker {
       doneBtn.textContent = 'Done (0)';
       doneBtn.style.border = 'none';
       doneBtn.style.borderRadius = '999px';
-      doneBtn.style.padding = '4px 10px';
+      doneBtn.style.padding = '6px 12px';
+      doneBtn.style.minHeight = '36px';
       doneBtn.style.background = '#2563eb';
       doneBtn.style.color = '#ffffff';
       doneBtn.style.cursor = 'pointer';
@@ -474,7 +481,8 @@ export class ObjectPicker {
       cancelBtn.textContent = 'Cancel';
       cancelBtn.style.border = '1px solid rgba(255, 255, 255, 0.35)';
       cancelBtn.style.borderRadius = '999px';
-      cancelBtn.style.padding = '4px 10px';
+      cancelBtn.style.padding = '6px 12px';
+      cancelBtn.style.minHeight = '36px';
       cancelBtn.style.background = 'transparent';
       cancelBtn.style.color = '#f8fafc';
       cancelBtn.style.cursor = 'pointer';
@@ -545,16 +553,57 @@ export class ObjectPicker {
 
       let dragOrigin: { x: number; y: number } | null = null;
 
+      const isBannerControl = (target: EventTarget | null): boolean =>
+        target instanceof Element && (banner === target || banner.contains(target));
+
+      const swallowTrailingClick = (): void => {
+        const handler = (clickEvent: MouseEvent): void => {
+          clickEvent.preventDefault();
+          clickEvent.stopPropagation();
+          doc.removeEventListener('click', handler, true);
+        };
+        doc.addEventListener('click', handler, true);
+        setTimeout(() => {
+          doc.removeEventListener('click', handler, true);
+        }, 0);
+      };
+
+      const updateMarqueeRect = (x: number, y: number): void => {
+        if (!dragOrigin) {
+          return;
+        }
+        const rect = normalizeRect(dragOrigin.x, dragOrigin.y, x, y);
+        marqueeBox.style.display = 'block';
+        marqueeBox.style.left = `${rect.x}px`;
+        marqueeBox.style.top = `${rect.y}px`;
+        marqueeBox.style.width = `${rect.width}px`;
+        marqueeBox.style.height = `${rect.height}px`;
+      };
+
+      const beginMarquee = (x: number, y: number): void => {
+        dragOrigin = { x, y };
+        marqueeBox.style.display = 'block';
+        marqueeBox.style.left = `${x}px`;
+        marqueeBox.style.top = `${y}px`;
+        marqueeBox.style.width = '0px';
+        marqueeBox.style.height = '0px';
+      };
+
+      const endMarquee = (x: number, y: number): void => {
+        if (!dragOrigin) {
+          return;
+        }
+        const rect = normalizeRect(dragOrigin.x, dragOrigin.y, x, y);
+        dragOrigin = null;
+        // Suppress the browser's synthesized trailing click event from light-dismissing reopened <dialog>
+        swallowTrailingClick();
+        const objects = this.queryMarqueeRect(rect, doc);
+        finish(buildTargetFromSelected(objects, CaptureTargetKind.MarqueeGroup, rect));
+      };
+
       const onMouseMove = (event: MouseEvent): void => {
         if (mode === PickerMode.Marquee) {
-          if (dragOrigin) {
-            const rect = normalizeRect(dragOrigin.x, dragOrigin.y, event.clientX, event.clientY);
-            marqueeBox.style.display = 'block';
-            marqueeBox.style.left = `${rect.x}px`;
-            marqueeBox.style.top = `${rect.y}px`;
-            marqueeBox.style.width = `${rect.width}px`;
-            marqueeBox.style.height = `${rect.height}px`;
-          }
+          updateMarqueeRect(event.clientX, event.clientY);
           return;
         }
 
@@ -572,19 +621,25 @@ export class ObjectPicker {
       };
 
       const onMouseDown = (event: MouseEvent): void => {
-        if (event.target instanceof Element && isIgnoredElement(event.target)) {
+        if (mode !== PickerMode.Marquee) {
+          if (event.target instanceof Element && isIgnoredElement(event.target)) {
+            return;
+          }
           return;
         }
-        if (mode === PickerMode.Marquee) {
-          event.preventDefault();
-          event.stopPropagation();
-          dragOrigin = { x: event.clientX, y: event.clientY };
-          marqueeBox.style.display = 'block';
-          marqueeBox.style.left = `${event.clientX}px`;
-          marqueeBox.style.top = `${event.clientY}px`;
-          marqueeBox.style.width = '0px';
-          marqueeBox.style.height = '0px';
+        if (isBannerControl(event.target)) {
+          return;
         }
+        if (
+          event.target !== overlayRoot &&
+          event.target instanceof Element &&
+          isIgnoredElement(event.target)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        beginMarquee(event.clientX, event.clientY);
       };
 
       const onMouseUp = (event: MouseEvent): void => {
@@ -593,20 +648,65 @@ export class ObjectPicker {
         }
         event.preventDefault();
         event.stopPropagation();
-        const rect = normalizeRect(dragOrigin.x, dragOrigin.y, event.clientX, event.clientY);
+        endMarquee(event.clientX, event.clientY);
+      };
+
+      const onTouchStart = (event: TouchEvent): void => {
+        if (mode !== PickerMode.Marquee) {
+          return;
+        }
+        if (isBannerControl(event.target)) {
+          return;
+        }
+        const touch = event.touches[0];
+        if (!touch) {
+          return;
+        }
+        if (event.cancelable) {
+          event.preventDefault();
+        }
+        event.stopPropagation();
+        beginMarquee(touch.clientX, touch.clientY);
+      };
+
+      const onTouchMove = (event: TouchEvent): void => {
+        if (mode !== PickerMode.Marquee || !dragOrigin) {
+          return;
+        }
+        const touch = event.touches[0];
+        if (!touch) {
+          return;
+        }
+        if (event.cancelable) {
+          event.preventDefault();
+        }
+        event.stopPropagation();
+        updateMarqueeRect(touch.clientX, touch.clientY);
+      };
+
+      const onTouchEnd = (event: TouchEvent): void => {
+        if (mode !== PickerMode.Marquee || !dragOrigin) {
+          return;
+        }
+        const touch = event.changedTouches[0];
+        if (!touch) {
+          dragOrigin = null;
+          marqueeBox.style.display = 'none';
+          return;
+        }
+        if (event.cancelable) {
+          event.preventDefault();
+        }
+        event.stopPropagation();
+        endMarquee(touch.clientX, touch.clientY);
+      };
+
+      const onTouchCancel = (): void => {
+        if (mode !== PickerMode.Marquee) {
+          return;
+        }
         dragOrigin = null;
-        // Suppress the browser's synthesized trailing click event from light-dismissing reopened <dialog closedby="any">
-        const swallowTrailingClick = (clickEvent: MouseEvent): void => {
-          clickEvent.preventDefault();
-          clickEvent.stopPropagation();
-          doc.removeEventListener('click', swallowTrailingClick, true);
-        };
-        doc.addEventListener('click', swallowTrailingClick, true);
-        setTimeout(() => {
-          doc.removeEventListener('click', swallowTrailingClick, true);
-        }, 0);
-        const objects = this.queryMarqueeRect(rect, doc);
-        finish(buildTargetFromSelected(objects, CaptureTargetKind.MarqueeGroup, rect));
+        marqueeBox.style.display = 'none';
       };
 
       const onClick = (event: MouseEvent): void => {
@@ -669,6 +769,10 @@ export class ObjectPicker {
       doc.addEventListener('mousemove', onMouseMove, true);
       doc.addEventListener('mousedown', onMouseDown, true);
       doc.addEventListener('mouseup', onMouseUp, true);
+      doc.addEventListener('touchstart', onTouchStart, { capture: true, passive: false });
+      doc.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
+      doc.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
+      doc.addEventListener('touchcancel', onTouchCancel, true);
       doc.addEventListener('click', onClick, true);
       doc.addEventListener('keydown', onKeyDown, true);
 
@@ -678,6 +782,10 @@ export class ObjectPicker {
         doc.removeEventListener('mousemove', onMouseMove, true);
         doc.removeEventListener('mousedown', onMouseDown, true);
         doc.removeEventListener('mouseup', onMouseUp, true);
+        doc.removeEventListener('touchstart', onTouchStart, { capture: true });
+        doc.removeEventListener('touchmove', onTouchMove, { capture: true });
+        doc.removeEventListener('touchend', onTouchEnd, { capture: true });
+        doc.removeEventListener('touchcancel', onTouchCancel, true);
         doc.removeEventListener('click', onClick, true);
         doc.removeEventListener('keydown', onKeyDown, true);
         overlayRoot.remove();

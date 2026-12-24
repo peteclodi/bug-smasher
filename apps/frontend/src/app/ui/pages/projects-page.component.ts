@@ -205,10 +205,10 @@ import { SnippetPlatform } from '../../domain/view-models';
             </div>
 
             @if (store.canWriteProjects()) {
-              <div class="bs-row">
+              <div class="flex flex-wrap items-center gap-2">
                 <input
                   type="url"
-                  class="bs-input bs-mono bs-flex-1"
+                  class="bs-input bs-mono min-w-0 flex-1 basis-[200px]"
                   aria-label="New allowed origin URL"
                   placeholder="https://app.example.com"
                   data-testid="new-origin-input"
@@ -217,7 +217,7 @@ import { SnippetPlatform } from '../../domain/view-models';
                 />
                 <button
                   type="button"
-                  class="bs-btn"
+                  class="bs-btn w-full sm:w-auto"
                   data-testid="add-origin-btn"
                   (click)="onAddOrigin()"
                 >
@@ -395,6 +395,7 @@ import { SnippetPlatform } from '../../domain/view-models';
           class="bs-tabpanel-body"
         >
           <pre
+            tabindex="0"
             class="bs-code-block"
             data-testid="generated-snippet-code"
           ><code>{{ store.generatedSnippet() }}</code></pre>

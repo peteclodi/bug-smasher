@@ -174,7 +174,12 @@ export class BugSmasherClient {
     });
     this.networkCapture = new NetworkCapture({
       maxEntries: config.maxNetworkEntries ?? 200,
-      ignoreUrlPrefixes: [this.endpoint],
+      ignoreUrlPrefixes: [
+        `${this.endpoint}/api/v1/ingest`,
+        '/api/v1/ingest',
+        `${this.endpoint}/api/v1/self-widget-config`,
+        '/api/v1/self-widget-config',
+      ],
     });
     this.wasmCapture = new WasmCapture();
     this.objectPicker = new ObjectPicker();

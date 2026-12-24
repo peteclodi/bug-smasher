@@ -69,7 +69,7 @@ interface KeyValuePair {
           </div>
         </div>
 
-        <div class="bs-row">
+        <div class="bs-triage-controls">
           <div class="bs-field">
             <label class="bs-label" for="detail-severity">Severity</label>
             <select
@@ -366,7 +366,7 @@ interface KeyValuePair {
                       </div>
                       <div>{{ entry.message }}</div>
                       @if (entry.stack) {
-                        <pre class="bs-code-block">{{ entry.stack }}</pre>
+                        <pre tabindex="0" class="bs-code-block">{{ entry.stack }}</pre>
                       }
                     </div>
                   } @empty {

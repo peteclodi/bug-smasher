@@ -829,4 +829,121 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     await assertZeroBrowserErrors(page, diag);
   });
+
+  test('7. Self-Dogfooding: embedded <bug-smasher-widget> mounts on Admin Web and submits a bug against itself', async ({
+    page,
+  }) => {
+    const diag = await attachDiagnosticsTracker(page);
+
+    await page.goto(`${cluster.adminUrl}/login`);
+    await page.getByTestId('dev-signin-btn').click();
+    await expect(page.getByTestId('bug-queue-table')).toBeVisible();
+
+    const trigger = page.locator('bug-smasher-widget .bs-trigger');
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+
+    const dialog = page.locator('bug-smasher-widget dialog.bs-dialog');
+    await expect(dialog).toBeVisible();
+
+    await page
+      .locator('bug-smasher-widget #bs-title-input')
+      .fill('Self-dogfooded admin filter spacing tweak');
+    await page
+      .locator('bug-smasher-widget #bs-description-input')
+      .fill('Submitted directly from Bug Smasher Admin using its own widget.');
+    await page.locator('bug-smasher-widget #bs-severity-select').selectOption(BugSeverity.Low);
+    await page.locator('bug-smasher-widget button[type="submit"]').click();
+
+    await expect(dialog).toBeHidden();
+    const toast = page.locator('bug-smasher-widget .bs-toast');
+    await expect(toast).toBeVisible();
+    await expect(toast).toHaveText(/^Submitted! Bug ID: /);
+    const toastText = (await toast.textContent()) ?? '';
+    const selfBugId = toastText.replace('Submitted! Bug ID:', '').trim();
+
+    await expect(page.getByTestId(`bug-row-${selfBugId}`)).toContainText(
+      'Self-dogfooded admin filter spacing tweak',
+    );
+    await assertZeroBrowserErrors(page, diag);
+  });
+
+  test('8. Responsive Mobile (Pixel 8a 412x915) & Tablet (768x1024): swipeable drawer, no horizontal overflow, non-overlapping pills', async ({
+    page,
+  }) => {
+    const diag = await attachDiagnosticsTracker(page);
+
+    const assertNoHorizontalOverflow = async (label: string): Promise<void> => {
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(overflow.scrollWidth, `${label} overflow`).toBeLessThanOrEqual(
+        overflow.innerWidth + 1,
+      );
+    };
+
+    // Pixel 8a viewport (412 x 915)
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.goto(`${cluster.adminUrl}/login`);
+    await expect(page.getByTestId('dev-signin-btn')).toBeVisible();
+    await assertNoHorizontalOverflow('mobile /login');
+
+    await page.getByTestId('dev-signin-btn').click();
+    await expect(page.getByTestId('bug-queue-table')).toBeVisible();
+    await expect(page.getByTestId('mobile-nav-open-btn')).toBeVisible();
+    await expect(page.locator('.bs-sidebar')).toHaveCount(0);
+    await assertNoHorizontalOverflow('mobile /bugs');
+
+    // Confirm bottom-left Local Logs pill and right-docked Report Bug trigger do not overlap
+    const diagPillBox = await page.getByTestId('local-diagnostics-toggle').boundingBox();
+    const widgetTriggerBox = await page.locator('bug-smasher-widget .bs-trigger').boundingBox();
+    expect(diagPillBox).not.toBeNull();
+    expect(widgetTriggerBox).not.toBeNull();
+    const overlaps = !(
+      diagPillBox!.x + diagPillBox!.width <= widgetTriggerBox!.x ||
+      widgetTriggerBox!.x + widgetTriggerBox!.width <= diagPillBox!.x ||
+      diagPillBox!.y + diagPillBox!.height <= widgetTriggerBox!.y ||
+      widgetTriggerBox!.y + widgetTriggerBox!.height <= diagPillBox!.y
+    );
+    expect(overlaps).toBe(false);
+
+    // Open mobile navigation drawer & navigate to Projects, MCP Console, and Users
+    const navSections: Array<{ testId: string; expectTestId: string; label: string }> = [
+      { testId: 'nav-projects', expectTestId: 'generated-snippet-code', label: 'mobile /projects' },
+      { testId: 'nav-mcp', expectTestId: 'mcp-endpoint-badge', label: 'mobile /mcp' },
+      { testId: 'nav-users', expectTestId: 'users-table', label: 'mobile /users' },
+    ];
+    for (const section of navSections) {
+      await page.getByTestId('mobile-nav-open-btn').click();
+      await expect(page.locator('#mobile-nav-drawer')).toHaveAttribute('open', '');
+      await page.getByTestId(section.testId).click();
+      await expect(page.locator('#mobile-nav-drawer')).not.toHaveAttribute('open', '');
+      await expect(page.getByTestId(section.expectTestId)).toBeVisible();
+      await assertNoHorizontalOverflow(section.label);
+    }
+
+    // Open <bug-smasher-widget> on Pixel 8a and verify sidepanel fits cleanly within 412x915
+    await page.locator('bug-smasher-widget .bs-trigger').click();
+    const widgetDialog = page.locator('bug-smasher-widget dialog.bs-dialog');
+    await expect(widgetDialog).toBeVisible();
+    await expect
+      .poll(async () => {
+        const box = await widgetDialog.boundingBox();
+        return box ? Math.max(box.width - 412, box.height - 915) : Number.POSITIVE_INFINITY;
+      })
+      .toBeLessThanOrEqual(2);
+    await page.locator('bug-smasher-widget .bs-close-btn').click();
+    await expect(widgetDialog).toBeHidden();
+
+    // Tablet viewport (768 x 1024)
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.getByTestId('mobile-nav-open-btn').click();
+    await expect(page.locator('#mobile-nav-drawer')).toHaveAttribute('open', '');
+    await page.getByTestId('nav-bugs').click();
+    await expect(page.getByTestId('bug-queue-table')).toBeVisible();
+    await assertNoHorizontalOverflow('tablet /bugs');
+
+    await assertZeroBrowserErrors(page, diag);
+  });
 });

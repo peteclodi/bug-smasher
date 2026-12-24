@@ -204,11 +204,12 @@ export async function startLiveE2eCluster(): Promise<LiveE2eCluster> {
   });
 
   // 2. Start Demo Host server bound strictly to 127.0.0.1
+  let adminUrlRef = '';
   const demoServer = http.createServer((req, res) => {
     void (async (): Promise<void> => {
       const parsedUrl = new URL(req.url ?? '/', `http://${LOOPBACK_HOST}`);
       const pathname = parsedUrl.pathname;
-      const demoCsp = `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' http://${LOOPBACK_HOST}:${apiPort}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`;
+      const demoCsp = `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' http://${LOOPBACK_HOST}:${apiPort} ${adminUrlRef}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`;
 
       if (pathname === '/demo-config.json') {
         applySecurityHeaders(res, demoCsp);
@@ -261,9 +262,11 @@ export async function startLiveE2eCluster(): Promise<LiveE2eCluster> {
   const demoPort = await listenLoopback(demoServer);
 
   const adminUrl = `http://${LOOPBACK_HOST}:${adminPort}`;
+  adminUrlRef = adminUrl;
   const demoUrl = `http://${LOOPBACK_HOST}:${demoPort}`;
 
-  // 3. Start Live Fastify API bound strictly to 127.0.0.1
+  // 3. Provision Self-Widget Project FIRST, then Demo Project with a newer timestamp
+  //    (listProjects orders by createdAt DESC, so demoProject stays default activeProject()).
   const repository = new InMemoryBugRepository();
   const storage = new LocalFsArtifactStorage({
     sandboxDir: storageTmpDir,
@@ -271,29 +274,26 @@ export async function startLiveE2eCluster(): Promise<LiveE2eCluster> {
   });
   const bugService = new BugService(repository, storage);
 
-  const apiApp = await createApp({
-    repository,
-    storage,
-    authVerifier: new LocalDevAuthVerifier(),
-    config: {
-      host: LOOPBACK_HOST,
-      port: 0,
-      publicBaseUrl: `http://${LOOPBACK_HOST}:0`,
-      cookieSecure: false,
-      sessionSecret,
-      uploadTokenSecret,
-      adminAllowedOrigins: [adminUrl],
-      rateLimitMax: 500,
-      rateLimitWindowMs: 60_000,
+  const selfProject = await bugService.createProject(
+    {
+      name: 'Bug Smasher Admin',
+      slug: 'bug-smasher-admin',
+      platform: BugPlatform.Web,
+      widgetConfig: {
+        allowedOrigins: [adminUrl, demoUrl],
+      },
     },
+    {
+      id: 'e2e-bootstrap',
+      name: 'E2E Bootstrap',
+      type: CommentAuthorType.System,
+    },
+  );
+
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 10);
   });
 
-  await apiApp.listen({ host: LOOPBACK_HOST, port: 0 });
-  const apiAddr = apiApp.server.address() as AddressInfo;
-  apiPort = apiAddr.port;
-  const apiUrl = `http://${LOOPBACK_HOST}:${apiPort}`;
-
-  // 4. Provision Demo Project with strict CORS allowlist for demoUrl + adminUrl
   const demoProject = await bugService.createProject(
     {
       name: 'Gravitation N-Body Simulation',
@@ -309,6 +309,33 @@ export async function startLiveE2eCluster(): Promise<LiveE2eCluster> {
       type: CommentAuthorType.System,
     },
   );
+
+  // 4. Start Live Fastify API bound strictly to 127.0.0.1 with self-widget config wired.
+  //    Set publicBaseUrl to adminUrl (matching production Hosting proxy) so same-origin
+  //    upload URLs satisfy strict connect-src 'self' CSP.
+  const apiApp = await createApp({
+    repository,
+    storage,
+    authVerifier: new LocalDevAuthVerifier(),
+    config: {
+      host: LOOPBACK_HOST,
+      port: 0,
+      publicBaseUrl: adminUrl,
+      cookieSecure: false,
+      sessionSecret,
+      uploadTokenSecret,
+      adminAllowedOrigins: [adminUrl],
+      rateLimitMax: 500,
+      rateLimitWindowMs: 60_000,
+      selfWidgetProjectId: selfProject.id,
+      selfWidgetIngestKey: selfProject.ingestKey,
+    },
+  });
+
+  await apiApp.listen({ host: LOOPBACK_HOST, port: 0 });
+  const apiAddr = apiApp.server.address() as AddressInfo;
+  apiPort = apiAddr.port;
+  const apiUrl = `http://${LOOPBACK_HOST}:${apiPort}`;
 
   demoRuntimeConfig = {
     apiUrl,
