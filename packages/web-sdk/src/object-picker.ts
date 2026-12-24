@@ -750,7 +750,12 @@ export class ObjectPicker {
         if (event.key === 'Escape') {
           event.preventDefault();
           finish(null);
-        } else if (event.key === 'Enter' && selectedMap.size > 0) {
+        } else if (
+          event.key === 'Enter' &&
+          !event.isComposing &&
+          event.keyCode !== 229 &&
+          selectedMap.size > 0
+        ) {
           event.preventDefault();
           finish(buildTargetFromSelected(Array.from(selectedMap.values())));
         }

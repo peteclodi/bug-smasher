@@ -373,7 +373,12 @@ import { SnippetPlatform } from '../../domain/view-models';
           </button>
         </div>
 
-        <div role="tablist" aria-label="SDK target platforms" class="bs-tablist">
+        <div
+          role="tablist"
+          aria-label="SDK target platforms"
+          class="bs-tablist"
+          (keydown)="onSnippetTabKeydown($event)"
+        >
           @for (tab of snippetTabs; track tab.id) {
             <button
               type="button"
@@ -381,8 +386,9 @@ import { SnippetPlatform } from '../../domain/view-models';
               class="bs-tab"
               [id]="'snippet-tab-' + tab.id"
               [attr.aria-selected]="store.activeSnippetPlatform() === tab.id"
+              [attr.tabindex]="store.activeSnippetPlatform() === tab.id ? 0 : -1"
               [attr.data-testid]="'snippet-tab-' + tab.id"
-              (click)="store.setSnippetPlatform(tab.id)"
+              (click)="onSelectSnippetTab(tab.id, $event)"
             >
               {{ tab.label }}
             </button>
@@ -439,6 +445,46 @@ export class ProjectsPageComponent {
     { id: SnippetPlatform.WindowsNative, label: 'Windows Native (Rust/egui)' },
     { id: SnippetPlatform.AndroidNative, label: 'Android Native (Rust/egui)' },
   ];
+
+  onSelectSnippetTab(tabId: SnippetPlatform, event: Event): void {
+    this.store.setSnippetPlatform(tabId);
+    (event.currentTarget as HTMLElement | null)?.scrollIntoView?.({
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  }
+
+  onSnippetTabKeydown(event: KeyboardEvent): void {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
+      return;
+    }
+    const currentIndex = this.snippetTabs.findIndex(
+      (t) => t.id === this.store.activeSnippetPlatform(),
+    );
+    if (currentIndex < 0) {
+      return;
+    }
+    event.preventDefault();
+    const len = this.snippetTabs.length;
+    const nextIndex =
+      event.key === 'ArrowRight'
+        ? (currentIndex + 1) % len
+        : event.key === 'ArrowLeft'
+          ? (currentIndex - 1 + len) % len
+          : event.key === 'Home'
+            ? 0
+            : len - 1;
+    const next = this.snippetTabs[nextIndex];
+    if (!next) {
+      return;
+    }
+    this.store.setSnippetPlatform(next.id);
+    const btn = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLButtonElement>(
+      `#snippet-tab-${next.id}`,
+    );
+    btn?.focus();
+    btn?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
 
   openCreateDialog(dlg: HTMLDialogElement): void {
     if (!dlg.open) {

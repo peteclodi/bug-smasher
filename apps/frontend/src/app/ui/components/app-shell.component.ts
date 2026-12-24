@@ -31,13 +31,15 @@ const COMPACT_MEDIA_QUERY = '(max-width: 959px)';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-template #navSidebarContent>
-      <div class="bs-brand">
-        <span class="bs-brand-mark" aria-hidden="true">BS</span>
-        <div>
-          <div class="bs-brand-title">Bug Smasher</div>
-          <div class="bs-brand-sub">Multi-Platform Triage &amp; MCP</div>
+      @if (!isCompactViewport()) {
+        <div class="bs-brand">
+          <span class="bs-brand-mark" aria-hidden="true">BS</span>
+          <div>
+            <div class="bs-brand-title">Bug Smasher</div>
+            <div class="bs-brand-sub">Multi-Platform Triage &amp; MCP</div>
+          </div>
         </div>
-      </div>
+      }
 
       @if (store.activeProject(); as project) {
         <div class="bs-user-card">
@@ -222,7 +224,7 @@ const COMPACT_MEDIA_QUERY = '(max-width: 959px)';
 
     <div class="bs-shell">
       @if (isCompactViewport()) {
-        <header class="bs-mobile-topbar">
+        <header class="bs-mobile-topbar" [class.bs-topbar-hidden]="topbarHidden()">
           <div class="inline-flex min-w-0 items-center gap-2.5">
             <button
               type="button"
@@ -270,7 +272,14 @@ const COMPACT_MEDIA_QUERY = '(max-width: 959px)';
         >
           <div #drawerScroller class="bs-nav-drawer-scroller">
             <aside #drawerSheet class="bs-nav-drawer-sheet">
-              <div class="flex items-center justify-end">
+              <div class="bs-drawer-header">
+                <div class="bs-brand bs-px-0">
+                  <span class="bs-brand-mark" aria-hidden="true">BS</span>
+                  <div>
+                    <div class="bs-brand-title">Bug Smasher</div>
+                    <div class="bs-brand-sub">Triage &amp; MCP</div>
+                  </div>
+                </div>
                 <button
                   type="button"
                   class="bs-mobile-menu-btn"
@@ -319,6 +328,7 @@ export class AppShellComponent {
 
   readonly isCompactViewport = signal<boolean>(this.readIsCompact());
   readonly drawerOpen = signal<boolean>(false);
+  readonly topbarHidden = signal<boolean>(false);
 
   private readonly drawerRef = viewChild<ElementRef<HTMLDialogElement>>('mobileNavDrawer');
   private readonly scrollerRef = viewChild<ElementRef<HTMLElement>>('drawerScroller');
@@ -335,12 +345,38 @@ export class AppShellComponent {
         this.isCompactViewport.set(event.matches);
         if (!event.matches) {
           this.drawerOpen.set(false);
+          this.topbarHidden.set(false);
         }
       };
       mql.addEventListener('change', onChange);
       this.destroyRef.onDestroy(() => {
         mql.removeEventListener('change', onChange);
       });
+
+      const supportsScrollState =
+        typeof CSS !== 'undefined' &&
+        typeof CSS.supports === 'function' &&
+        CSS.supports('container-type', 'scroll-state');
+      if (!supportsScrollState) {
+        let lastY = window.scrollY;
+        const onWindowScroll = (): void => {
+          if (!this.isCompactViewport()) {
+            this.topbarHidden.set(false);
+            return;
+          }
+          const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          const y = Math.max(0, Math.min(window.scrollY, maxY));
+          if (y === lastY) {
+            return;
+          }
+          this.topbarHidden.set(y > lastY && y > 56);
+          lastY = y;
+        };
+        window.addEventListener('scroll', onWindowScroll, { passive: true });
+        this.destroyRef.onDestroy(() => {
+          window.removeEventListener('scroll', onWindowScroll);
+        });
+      }
     }
 
     effect(() => {

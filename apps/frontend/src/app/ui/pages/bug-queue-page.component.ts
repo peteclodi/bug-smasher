@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { BugPlatform, BugSeverity, BugStatus } from '@bug-smasher/shared';
@@ -32,99 +32,127 @@ import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-m
       </div>
     </header>
 
-    <section class="bs-card" aria-label="Bug queue filters">
-      <div class="bs-filter-bar">
-        <div class="bs-field">
-          <label class="bs-label" for="filter-project">Project</label>
-          <select
-            id="filter-project"
-            class="bs-select"
-            data-testid="filter-project"
-            [ngModel]="store.filters().projectId"
-            (ngModelChange)="onProjectChange($event)"
-          >
-            <option value="">All Projects</option>
-            @for (proj of store.projects(); track proj.id) {
-              <option [value]="proj.id">{{ proj.name }}</option>
-            }
-          </select>
-        </div>
-
-        <div class="bs-field">
-          <label class="bs-label" for="filter-platform">Platform</label>
-          <select
-            id="filter-platform"
-            class="bs-select"
-            data-testid="filter-platform"
-            [ngModel]="store.filters().platform"
-            (ngModelChange)="onPlatformChange($event)"
-          >
-            <option [value]="allOption">All Platforms</option>
-            @for (plat of platforms; track plat) {
-              <option [value]="plat">{{ plat }}</option>
-            }
-          </select>
-        </div>
-
-        <div class="bs-field">
-          <label class="bs-label" for="filter-status">Status</label>
-          <select
-            id="filter-status"
-            class="bs-select"
-            data-testid="filter-status"
-            [ngModel]="store.filters().status"
-            (ngModelChange)="onStatusFilterChange($event)"
-          >
-            <option [value]="allOption">All Statuses</option>
-            @for (st of statuses; track st) {
-              <option [value]="st">{{ st }}</option>
-            }
-          </select>
-        </div>
-
-        <div class="bs-field">
-          <label class="bs-label" for="filter-severity">Severity</label>
-          <select
-            id="filter-severity"
-            class="bs-select"
-            data-testid="filter-severity"
-            [ngModel]="store.filters().severity"
-            (ngModelChange)="onSeverityFilterChange($event)"
-          >
-            <option [value]="allOption">All Severities</option>
-            @for (sev of severities; track sev) {
-              <option [value]="sev">{{ sev }}</option>
-            }
-          </select>
-        </div>
-
-        <div class="bs-field">
-          <label class="bs-label" for="filter-search">Search</label>
-          <input
-            id="filter-search"
-            type="search"
-            class="bs-input"
-            data-testid="filter-search"
-            placeholder="Title, ID, tag, URL..."
-            [ngModel]="store.filters().query"
-            (ngModelChange)="onQueryChange($event)"
-          />
-        </div>
-
-        <div class="bs-field">
-          <span class="bs-label">WASM Filter</span>
-          <label class="bs-checkbox-row" for="filter-wasm-only">
-            <input
-              id="filter-wasm-only"
-              type="checkbox"
-              data-testid="filter-wasm-checkbox"
-              [checked]="store.filters().wasmFilter === wasmModes.HasWasmError"
-              (change)="onWasmToggle($event)"
-            />
-            <span>Has WASM Error</span>
-          </label>
-        </div>
+    <section class="bs-card bs-stack" aria-label="Bug queue filters">
+      <div class="bs-field">
+        <label class="bs-label" for="filter-search">Search Bugs</label>
+        <input
+          id="filter-search"
+          type="search"
+          class="bs-input"
+          data-testid="filter-search"
+          placeholder="Title, ID, tag, URL..."
+          [ngModel]="store.filters().query"
+          (ngModelChange)="onQueryChange($event)"
+        />
       </div>
+
+      <details
+        class="bs-filter-disclosure"
+        [open]="filtersExpanded()"
+        data-testid="filters-disclosure"
+        (toggle)="onFiltersToggle($event)"
+      >
+        <summary class="bs-filter-summary" data-testid="toggle-filters-btn">
+          <svg
+            class="bs-filter-chevron"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+          <span>Filters</span>
+          @if (activeFilterCount() > 0) {
+            <span class="bs-badge bs-badge-accent" data-testid="active-filter-count">
+              {{ activeFilterCount() }} active
+            </span>
+          }
+        </summary>
+
+        <div class="bs-filter-bar">
+          <div class="bs-field">
+            <label class="bs-label" for="filter-project">Project</label>
+            <select
+              id="filter-project"
+              class="bs-select"
+              data-testid="filter-project"
+              [ngModel]="store.filters().projectId"
+              (ngModelChange)="onProjectChange($event)"
+            >
+              <option value="">All Projects</option>
+              @for (proj of store.projects(); track proj.id) {
+                <option [value]="proj.id">{{ proj.name }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="bs-field">
+            <label class="bs-label" for="filter-platform">Platform</label>
+            <select
+              id="filter-platform"
+              class="bs-select"
+              data-testid="filter-platform"
+              [ngModel]="store.filters().platform"
+              (ngModelChange)="onPlatformChange($event)"
+            >
+              <option [value]="allOption">All Platforms</option>
+              @for (plat of platforms; track plat) {
+                <option [value]="plat">{{ plat }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="bs-field">
+            <label class="bs-label" for="filter-status">Status</label>
+            <select
+              id="filter-status"
+              class="bs-select"
+              data-testid="filter-status"
+              [ngModel]="store.filters().status"
+              (ngModelChange)="onStatusFilterChange($event)"
+            >
+              <option [value]="allOption">All Statuses</option>
+              @for (st of statuses; track st) {
+                <option [value]="st">{{ st }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="bs-field">
+            <label class="bs-label" for="filter-severity">Severity</label>
+            <select
+              id="filter-severity"
+              class="bs-select"
+              data-testid="filter-severity"
+              [ngModel]="store.filters().severity"
+              (ngModelChange)="onSeverityFilterChange($event)"
+            >
+              <option [value]="allOption">All Severities</option>
+              @for (sev of severities; track sev) {
+                <option [value]="sev">{{ sev }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="bs-field">
+            <span class="bs-label">WASM Filter</span>
+            <label class="bs-checkbox-row" for="filter-wasm-only">
+              <input
+                id="filter-wasm-only"
+                type="checkbox"
+                data-testid="filter-wasm-checkbox"
+                [checked]="store.filters().wasmFilter === wasmModes.HasWasmError"
+                (change)="onWasmToggle($event)"
+              />
+              <span>Has WASM Error</span>
+            </label>
+          </div>
+        </div>
+      </details>
     </section>
 
     <div tabindex="0" role="region" aria-labelledby="bug-queue-caption" class="bs-table-wrapper">
@@ -237,6 +265,42 @@ export class BugQueuePageComponent {
   readonly routes = AdminRoute;
   readonly allOption = FilterAllOption.All;
   readonly wasmModes = WasmFilterMode;
+  readonly filtersExpanded = signal<boolean>(this.readDefaultFiltersExpanded());
+
+  readonly activeFilterCount = computed<number>(() => {
+    const f = this.store.filters();
+    let count = 0;
+    if (f.projectId) {
+      count += 1;
+    }
+    if (f.platform !== FilterAllOption.All) {
+      count += 1;
+    }
+    if (f.status !== FilterAllOption.All) {
+      count += 1;
+    }
+    if (f.severity !== FilterAllOption.All) {
+      count += 1;
+    }
+    if (f.wasmFilter === WasmFilterMode.HasWasmError) {
+      count += 1;
+    }
+    return count;
+  });
+
+  private readDefaultFiltersExpanded(): boolean {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return true;
+    }
+    return !window.matchMedia('(max-width: 767px)').matches;
+  }
+
+  onFiltersToggle(event: Event): void {
+    const details = event.currentTarget as HTMLDetailsElement | null;
+    if (details) {
+      this.filtersExpanded.set(details.open);
+    }
+  }
 
   readonly platforms: readonly BugPlatform[] = [
     BugPlatform.Web,

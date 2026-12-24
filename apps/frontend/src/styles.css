@@ -164,15 +164,28 @@ body {
   background-color: var(--bs-bg-canvas);
   color: var(--bs-text-primary);
   font-family: var(--bs-font-sans);
-  font-size: 14px;
   line-height: 1.5;
   overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
 }
 
+body {
+  font-size: 0.9375rem;
+}
+
 html {
   scroll-padding-top: calc(4rem + env(safe-area-inset-top, 0px));
   scroll-padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+:target {
+  scroll-margin-top: calc(4.25rem + env(safe-area-inset-top, 0px));
+}
+
+@supports (container-type: scroll-state) {
+  html {
+    container-type: scroll-state;
+  }
 }
 
 h1,
@@ -235,7 +248,7 @@ pre,
   min-block-size: 100dvh;
 }
 
-@media (width < 960px) {
+@media (width < 60em) {
   .bs-shell {
     grid-template-columns: 1fr;
     grid-template-rows: auto minmax(0, 1fr);
@@ -250,10 +263,40 @@ pre,
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: max(0.6rem, env(safe-area-inset-top, 0px)) max(0.9rem, env(safe-area-inset-right, 0px))
-    0.6rem max(0.75rem, env(safe-area-inset-left, 0px));
+  min-block-size: 3.5rem;
+  padding: max(0.5rem, env(safe-area-inset-top, 0px)) max(0.9rem, env(safe-area-inset-right, 0px))
+    0.5rem max(0.75rem, env(safe-area-inset-left, 0px));
   background-color: var(--bs-bg-sidebar);
   border-block-end: 1px solid var(--bs-border-subtle);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bs-mobile-topbar {
+    transition: transform 200ms ease;
+  }
+}
+
+@supports (container-type: scroll-state) {
+  @container scroll-state((scrolled: bottom) and (scrollable: top)) {
+    .bs-mobile-topbar {
+      transform: translateY(-100%);
+    }
+  }
+}
+
+.bs-mobile-topbar.bs-topbar-hidden:not(:focus-within) {
+  transform: translateY(-100%);
+}
+
+.bs-mobile-topbar:focus-within {
+  transform: none;
+}
+
+.bs-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
 }
 
 .bs-mobile-menu-btn {
@@ -360,6 +403,11 @@ dialog.bs-nav-drawer::backdrop {
 }
 
 .bs-sidebar {
+  position: sticky;
+  inset-block-start: 0;
+  block-size: 100dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
   background-color: var(--bs-bg-sidebar);
   border-inline-end: 1px solid var(--bs-border-subtle);
   display: flex;
@@ -434,6 +482,18 @@ dialog.bs-nav-drawer::backdrop {
   background-color: var(--bs-accent-bg);
   color: var(--bs-accent);
   border-color: var(--bs-accent-border);
+  border-inline-start: 3px solid currentColor;
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .bs-nav-link[aria-current='page'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .bs-tab[aria-selected='true']::after {
+    border-block-end-color: currentColor;
+  }
 }
 
 .bs-sidebar-footer {
@@ -474,7 +534,7 @@ dialog.bs-nav-drawer::backdrop {
   gap: 1.25rem;
 }
 
-@media (width < 768px) {
+@media (width < 48em) {
   .bs-main {
     padding: 1rem max(0.9rem, env(safe-area-inset-right, 0px))
       calc(5.25rem + env(safe-area-inset-bottom, 0px)) max(0.9rem, env(safe-area-inset-left, 0px));
@@ -855,13 +915,13 @@ dialog.bs-nav-drawer::backdrop {
   --label-5: 'Actions';
 }
 
-@media (width < 640px) {
+@media (width < 40em) {
   .bs-table-wrapper {
     max-block-size: none;
   }
 }
 
-@container (width < 640px) {
+@container (width < 40em) {
   .bs-table,
   .bs-table thead,
   .bs-table tbody,
@@ -939,19 +999,74 @@ dialog.bs-nav-drawer::backdrop {
   }
 }
 
-/* Modern Web Guidance: Accessible Single-Row Tabs */
+/* Modern Web Guidance: Accessible Single-Row Tabs with Scroll-Driven Edge Fades */
+@property --tab-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --tab-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 .bs-tablist {
   display: flex;
   overflow-x: auto;
   max-inline-size: 100%;
   gap: 0.25rem;
   border-block-end: 1px solid var(--bs-border-subtle);
-  scrollbar-width: thin;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+  scroll-padding-inline: 2.5rem;
+}
+
+@supports (animation-timeline: scroll()) {
+  .bs-tablist {
+    --tab-fade-size: 2.5rem;
+    --tab-fade-dir: right;
+    --tab-fade-start-pos: 0;
+    --tab-fade-end-pos: 100%;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to var(--tab-fade-dir), black, transparent) var(--tab-fade-start-pos) 0 /
+        var(--tab-fade-start) 100% no-repeat no-clip,
+      linear-gradient(to var(--tab-fade-dir), transparent, black) var(--tab-fade-end-pos) 0 /
+        var(--tab-fade-end) 100% no-repeat no-clip;
+    animation:
+      bs-reveal-tab-fade-start linear both,
+      bs-hide-tab-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range:
+      0 var(--tab-fade-size),
+      calc(100% - var(--tab-fade-size)) 100%;
+  }
+
+  .bs-tablist:dir(rtl) {
+    --tab-fade-dir: left;
+    --tab-fade-start-pos: 100%;
+    --tab-fade-end-pos: 0;
+  }
+
+  @keyframes bs-reveal-tab-fade-start {
+    to {
+      --tab-fade-start: var(--tab-fade-size);
+    }
+  }
+
+  @keyframes bs-hide-tab-fade-end {
+    from {
+      --tab-fade-end: var(--tab-fade-size);
+    }
+  }
 }
 
 .bs-tab {
   position: relative;
   flex: none;
+  scroll-snap-align: start;
   background: transparent;
   border: none;
   color: var(--bs-text-secondary);
@@ -1427,7 +1542,7 @@ dialog.bs-dialog::backdrop {
   background-color: var(--bs-bg-hover);
 }
 
-@media (width < 640px) {
+@media (width < 40em) {
   .bs-diag-pill {
     padding: 0.4rem 0.65rem;
     gap: 0.35rem;
@@ -1435,6 +1550,62 @@ dialog.bs-dialog::backdrop {
   .bs-diag-pill .bs-pill-hotkey {
     display: none;
   }
+}
+
+@media (width < 30em) {
+  .bs-diag-label-full {
+    display: none;
+  }
+}
+
+/* Content-first collapsible filter disclosure */
+.bs-filter-disclosure {
+  border-block-start: 1px solid var(--bs-border-subtle);
+  padding-block-start: 0.75rem;
+}
+
+.bs-filter-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: var(--bs-target-size);
+  padding: 0.35rem 0.65rem;
+  border-radius: var(--bs-radius-sm);
+  color: var(--bs-text-secondary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.bs-filter-summary::-webkit-details-marker {
+  display: none;
+}
+
+.bs-filter-summary:hover {
+  background-color: var(--bs-bg-elevated);
+  color: var(--bs-text-primary);
+}
+
+.bs-filter-chevron {
+  inline-size: 16px;
+  block-size: 16px;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bs-filter-chevron {
+    transition: transform 160ms ease;
+  }
+}
+
+.bs-filter-disclosure[open] .bs-filter-chevron {
+  transform: rotate(180deg);
+}
+
+.bs-filter-disclosure[open] .bs-filter-summary {
+  margin-block-end: 0.75rem;
 }
 
 .bs-diag-drawer {
@@ -1494,6 +1665,15 @@ dialog.bs-dialog::backdrop {
   background-color: var(--bs-bg-surface);
   color: var(--bs-text-primary);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+}
+
+/* Render theme settings in-flow inside desktop sidebar & mobile drawer so it never clips or floats over content */
+.bs-sidebar .bs-theme-panel,
+.bs-nav-drawer-sheet .bs-theme-panel {
+  position: static;
+  inline-size: 100%;
+  margin-block-start: 0.5rem;
+  box-shadow: none;
 }
 
 .bs-login-theme-corner {

@@ -895,7 +895,24 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await expect(page.locator('.bs-sidebar')).toHaveCount(0);
     await assertNoHorizontalOverflow('mobile /bugs');
 
-    // Confirm bottom-left Local Logs pill and right-docked Report Bug trigger do not overlap
+    // Verify OS text-scale opt-in meta tag & no hardcoded 14px root font-size
+    const textScaleInfo = await page.evaluate(() => ({
+      metaContent:
+        document.querySelector('meta[name="text-scale"]')?.getAttribute('content') ?? null,
+      rootFontSize: getComputedStyle(document.documentElement).fontSize,
+    }));
+    expect(textScaleInfo.metaContent).toBe('scale');
+    expect(textScaleInfo.rootFontSize).not.toBe('14px');
+
+    // Secondary filters start collapsed on Pixel 8a so Bug Queue stays above the fold
+    const filtersDisclosure = page.getByTestId('filters-disclosure');
+    await expect(filtersDisclosure).not.toHaveAttribute('open', '');
+    await page.getByTestId('toggle-filters-btn').click();
+    await expect(page.getByTestId('filter-platform')).toBeVisible();
+    await page.getByTestId('toggle-filters-btn').click();
+    await expect(filtersDisclosure).not.toHaveAttribute('open', '');
+
+    // Confirm bottom-left Logs pill and right-docked Report Bug trigger do not overlap
     const diagPillBox = await page.getByTestId('local-diagnostics-toggle').boundingBox();
     const widgetTriggerBox = await page.locator('bug-smasher-widget .bs-trigger').boundingBox();
     expect(diagPillBox).not.toBeNull();
@@ -907,6 +924,20 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       widgetTriggerBox!.y + widgetTriggerBox!.height <= diagPillBox!.y
     );
     expect(overlaps).toBe(false);
+
+    // Open hamburger drawer & verify in-flow Theme panel stays inside the 412px viewport
+    await page.getByTestId('mobile-nav-open-btn').click();
+    await expect(page.locator('#mobile-nav-drawer')).toHaveAttribute('open', '');
+    await page.getByTestId('theme-switcher-toggle').click();
+    const themePanel = page.getByTestId('theme-switcher-panel');
+    await expect(themePanel).toBeVisible();
+    const themePanelBox = await themePanel.boundingBox();
+    expect(themePanelBox).not.toBeNull();
+    expect(themePanelBox!.x).toBeGreaterThanOrEqual(0);
+    expect(themePanelBox!.x + themePanelBox!.width).toBeLessThanOrEqual(412 + 1);
+    await page.getByTestId('theme-switcher-close').click();
+    await page.getByTestId('mobile-nav-close-btn').click();
+    await expect(page.locator('#mobile-nav-drawer')).not.toHaveAttribute('open', '');
 
     // Open mobile navigation drawer & navigate to Projects, MCP Console, and Users
     const navSections: Array<{ testId: string; expectTestId: string; label: string }> = [
@@ -921,6 +952,16 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       await expect(page.locator('#mobile-nav-drawer')).not.toHaveAttribute('open', '');
       await expect(page.getByTestId(section.expectTestId)).toBeVisible();
       await assertNoHorizontalOverflow(section.label);
+    }
+
+    // Navigate to Bug Detail on Pixel 8a and verify zero horizontal overflow across tabs
+    await page.getByTestId('mobile-nav-open-btn').click();
+    await page.getByTestId('nav-bugs').click();
+    await page.getByTestId(`bug-link-${singlePickBugId}`).click();
+    await expect(page.getByTestId('bug-detail-title')).toBeVisible();
+    for (const tabId of ['overview', 'app_logs', 'network', 'wasm', 'comments']) {
+      await page.getByTestId(`tab-${tabId}`).click();
+      await assertNoHorizontalOverflow(`mobile /bugs/:id tab=${tabId}`);
     }
 
     // Open <bug-smasher-widget> on Pixel 8a and verify sidepanel fits cleanly within 412x915

@@ -246,7 +246,12 @@ interface KeyValuePair {
 
       <!-- Accessible Tabbed Diagnostics Panel -->
       <section class="bs-card" aria-label="Telemetry and diagnostics">
-        <div role="tablist" aria-label="Bug diagnostics tabs" class="bs-tablist">
+        <div
+          role="tablist"
+          aria-label="Bug diagnostics tabs"
+          class="bs-tablist"
+          (keydown)="onTablistKeydown($event)"
+        >
           @for (tab of tabDefinitions; track tab.id) {
             <button
               type="button"
@@ -254,8 +259,9 @@ interface KeyValuePair {
               class="bs-tab"
               [id]="'tab-' + tab.id"
               [attr.aria-selected]="store.activeInspectorTab() === tab.id"
+              [attr.tabindex]="store.activeInspectorTab() === tab.id ? 0 : -1"
               [attr.data-testid]="'tab-' + tab.id"
-              (click)="store.setInspectorTab(tab.id)"
+              (click)="onSelectTab(tab.id, $event)"
             >
               {{ tab.label }}
             </button>
@@ -468,7 +474,7 @@ interface KeyValuePair {
                           }
                         </dl>
                         @if (mod.lastPanicMessage) {
-                          <pre class="bs-code-block">{{ mod.lastPanicMessage }}</pre>
+                          <pre tabindex="0" class="bs-code-block">{{ mod.lastPanicMessage }}</pre>
                         }
                       </div>
                     }
@@ -583,7 +589,7 @@ interface KeyValuePair {
                     <div>
                       <button
                         type="submit"
-                        class="bs-btn bs-btn-primary"
+                        class="bs-btn bs-btn-primary w-full sm:w-auto"
                         data-testid="comment-submit-btn"
                         [disabled]="store.commentSubmitting() || !draftComment().trim()"
                       >
@@ -710,6 +716,45 @@ export class BugDetailPageComponent implements OnInit {
       width: clamp((box.width / stageWidth) * 100),
       height: clamp((box.height / stageHeight) * 100),
     };
+  }
+
+  onSelectTab(tabId: InspectorTab, event: Event): void {
+    this.store.setInspectorTab(tabId);
+    const el = event.currentTarget as HTMLElement | null;
+    el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
+
+  onTablistKeydown(event: KeyboardEvent): void {
+    const keys = ['ArrowRight', 'ArrowLeft', 'Home', 'End'];
+    if (!keys.includes(event.key)) {
+      return;
+    }
+    const currentIndex = this.tabDefinitions.findIndex(
+      (tab) => tab.id === this.store.activeInspectorTab(),
+    );
+    if (currentIndex < 0) {
+      return;
+    }
+    event.preventDefault();
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % this.tabDefinitions.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + this.tabDefinitions.length) % this.tabDefinitions.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = this.tabDefinitions.length - 1;
+    }
+    const nextTab = this.tabDefinitions[nextIndex];
+    if (!nextTab) {
+      return;
+    }
+    this.store.setInspectorTab(nextTab.id);
+    const tablist = event.currentTarget as HTMLElement | null;
+    const targetBtn = tablist?.querySelector<HTMLButtonElement>(`#tab-${nextTab.id}`);
+    targetBtn?.focus();
+    targetBtn?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
   async onSeverityChange(bugId: string, severity: BugSeverity): Promise<void> {

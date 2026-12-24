@@ -183,7 +183,12 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
           </button>
         </div>
 
-        <div role="tablist" aria-label="MCP client targets" class="bs-tablist">
+        <div
+          role="tablist"
+          aria-label="MCP client targets"
+          class="bs-tablist"
+          (keydown)="onClientTabKeydown($event)"
+        >
           @for (client of clientTabs; track client.id) {
             <button
               type="button"
@@ -191,8 +196,9 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
               class="bs-tab"
               [id]="'mcp-client-tab-' + client.id"
               [attr.aria-selected]="store.activeMcpClientTab() === client.id"
+              [attr.tabindex]="store.activeMcpClientTab() === client.id ? 0 : -1"
               [attr.data-testid]="'mcp-client-tab-' + client.id"
-              (click)="store.setMcpClientTab(client.id)"
+              (click)="onSelectClientTab(client.id, $event)"
             >
               {{ client.label }}
             </button>
@@ -331,6 +337,44 @@ export class McpConsolePageComponent {
     McpToolName.AddBugComment,
     McpToolName.GenerateWidgetSnippet,
   ];
+
+  onSelectClientTab(clientId: McpClientKind, event: Event): void {
+    this.store.setMcpClientTab(clientId);
+    (event.currentTarget as HTMLElement | null)?.scrollIntoView?.({
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  }
+
+  onClientTabKeydown(event: KeyboardEvent): void {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
+      return;
+    }
+    const currentIndex = this.clientTabs.findIndex((c) => c.id === this.store.activeMcpClientTab());
+    if (currentIndex < 0) {
+      return;
+    }
+    event.preventDefault();
+    const len = this.clientTabs.length;
+    const nextIndex =
+      event.key === 'ArrowRight'
+        ? (currentIndex + 1) % len
+        : event.key === 'ArrowLeft'
+          ? (currentIndex - 1 + len) % len
+          : event.key === 'Home'
+            ? 0
+            : len - 1;
+    const next = this.clientTabs[nextIndex];
+    if (!next) {
+      return;
+    }
+    this.store.setMcpClientTab(next.id);
+    const btn = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLButtonElement>(
+      `#mcp-client-tab-${next.id}`,
+    );
+    btn?.focus();
+    btn?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
 
   hasScope(scope: McpScope): boolean {
     return this.selectedScopes().includes(scope);
