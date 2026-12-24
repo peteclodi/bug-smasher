@@ -44,7 +44,9 @@ export {
 export { GcsArtifactStorage } from './infrastructure/gcs-storage.js';
 export {
   FirebaseAuthVerifier,
+  HybridLocalDevAuthVerifier,
   LocalDevAuthVerifier,
+  type HybridLocalDevAuthOptions,
   type LocalDevAuthOptions,
 } from './infrastructure/auth-verifier.js';
 export {

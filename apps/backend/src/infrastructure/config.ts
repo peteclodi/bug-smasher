@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 
 export enum StorageMode {
@@ -34,6 +35,8 @@ export interface ApiConfig {
   gcsBucket?: string;
   repositoryMode: RepositoryMode;
   firestoreProjectId?: string;
+  firebaseProjectId?: string;
+  firebaseCheckRevoked: boolean;
   authMode: AuthMode;
   rateLimitMax: number;
   rateLimitWindowMs: number;
@@ -95,6 +98,29 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
   return parsed;
 }
 
+function readDevFirebaseProjectIdFallback(): string | undefined {
+  try {
+    const raw = fs.readFileSync(path.join(process.cwd(), '.firebaserc'), 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'projects' in parsed &&
+      typeof (parsed as Record<string, unknown>)['projects'] === 'object' &&
+      (parsed as Record<string, unknown>)['projects'] !== null
+    ) {
+      const projects = (parsed as { projects: Record<string, unknown> }).projects;
+      const defaultProject = projects['default'];
+      if (typeof defaultProject === 'string' && defaultProject.trim().length > 0) {
+        return defaultProject.trim();
+      }
+    }
+  } catch {
+    // Missing or unreadable .firebaserc in local dev simply skips Firebase hybrid verification.
+  }
+  return undefined;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const nodeEnv = env.NODE_ENV ?? 'development';
   const isProduction = nodeEnv === 'production';
@@ -108,6 +134,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     env.GCP_PROJECT_ID?.trim() ||
     env.GOOGLE_CLOUD_PROJECT?.trim() ||
     undefined;
+
+  const firebaseProjectId =
+    env.FIREBASE_PROJECT_ID?.trim() ||
+    firestoreProjectId ||
+    (nodeEnv === 'development' ? readDevFirebaseProjectIdFallback() : undefined);
+
+  // Never allow disabling revocation checks in production.
+  const firebaseCheckRevoked = isProduction ? true : env.FIREBASE_CHECK_REVOKED === 'true';
 
   const gcsBucket = env.GCS_BUCKET?.trim() || env.GCS_ARTIFACTS_BUCKET?.trim() || undefined;
 
@@ -185,6 +219,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     gcsBucket,
     repositoryMode,
     firestoreProjectId,
+    firebaseProjectId,
+    firebaseCheckRevoked,
     authMode,
     rateLimitMax: parsePositiveInt(env.RATE_LIMIT_MAX, 300),
     rateLimitWindowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 60_000),

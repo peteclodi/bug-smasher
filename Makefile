@@ -60,11 +60,11 @@ ssl: ## Generate local mkcert TLS certificates (.certs/localhost.pem)
 ##@ Development
 
 dev-backend: ## Start Fastify backend in watch mode
-	npx tsx watch apps/backend/src/index.ts
+	FIREBASE_PROJECT_ID=$${FIREBASE_PROJECT_ID:-bug-smasher-ce9fb} npx tsx watch apps/backend/src/index.ts
 
 dev-backend-https: ## Start Fastify backend over HTTPS using local mkcert certs
 	@test -f .certs/localhost.pem && test -f .certs/localhost-key.pem || ./scripts/setup-ssl.sh
-	TLS_CERT_PATH=.certs/localhost.pem TLS_KEY_PATH=.certs/localhost-key.pem npx tsx watch apps/backend/src/index.ts
+	FIREBASE_PROJECT_ID=$${FIREBASE_PROJECT_ID:-bug-smasher-ce9fb} TLS_CERT_PATH=.certs/localhost.pem TLS_KEY_PATH=.certs/localhost-key.pem npx tsx watch apps/backend/src/index.ts
 
 dev-frontend: ## Start Angular frontend dev server over HTTPS (https://127.0.0.1:4300)
 	@test -f .certs/localhost.pem && test -f .certs/localhost-key.pem || ./scripts/setup-ssl.sh

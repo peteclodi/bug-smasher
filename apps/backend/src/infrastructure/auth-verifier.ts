@@ -10,6 +10,8 @@ import {
 export interface FirebaseAuthVerifierOptions {
   adminEmails?: string[];
   projectId?: string;
+  checkRevoked?: boolean;
+  allowUnlistedLocalDevAdmin?: boolean;
   verifyTokenFn?: (token: string, checkRevoked: boolean) => Promise<DecodedIdToken>;
   logWarn?: (message: string) => void;
 }
@@ -36,6 +38,8 @@ function extractFirebaseErrorInfo(err: unknown): { code: string; message: string
 export class FirebaseAuthVerifier implements AuthVerifierPort {
   private readonly adminEmails: Set<string>;
   private readonly projectId?: string;
+  private readonly checkRevoked: boolean;
+  private readonly allowUnlistedLocalDevAdmin: boolean;
   private readonly verifyTokenFn?: (
     token: string,
     checkRevoked: boolean,
@@ -45,6 +49,8 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
   public constructor(options?: FirebaseAuthVerifierOptions) {
     this.adminEmails = new Set((options?.adminEmails ?? []).map((e) => e.toLowerCase()));
     this.projectId = options?.projectId;
+    this.checkRevoked = options?.checkRevoked ?? true;
+    this.allowUnlistedLocalDevAdmin = options?.allowUnlistedLocalDevAdmin ?? false;
     this.verifyTokenFn = options?.verifyTokenFn;
     this.logWarn = options?.logWarn ?? ((msg: string) => console.warn(msg));
   }
@@ -56,8 +62,8 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
 
     try {
       const decoded = this.verifyTokenFn
-        ? await this.verifyTokenFn(token, true)
-        : await getAuth(this.getOrInitApp()).verifyIdToken(token, true);
+        ? await this.verifyTokenFn(token, this.checkRevoked)
+        : await getAuth(this.getOrInitApp()).verifyIdToken(token, this.checkRevoked);
       const email = typeof decoded.email === 'string' ? decoded.email : '';
       const displayName =
         typeof decoded.name === 'string' && decoded.name.length > 0
@@ -65,7 +71,12 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
           : email || decoded.uid;
       const isAdminClaim = decoded.admin === true;
       const isAdminEmail = email.length > 0 && this.adminEmails.has(email.toLowerCase());
-      const isAdmin = isAdminClaim || isAdminEmail;
+      const allowLocalDev =
+        this.allowUnlistedLocalDevAdmin &&
+        process.env.NODE_ENV !== 'production' &&
+        this.adminEmails.size === 0 &&
+        email.length > 0;
+      const isAdmin = isAdminClaim || isAdminEmail || allowLocalDev;
 
       if (!isAdmin) {
         this.logWarn(
@@ -130,6 +141,11 @@ export class LocalDevAuthVerifier implements AuthVerifierPort {
     this.allowDevPrefix = options?.allowDevPrefix ?? true;
   }
 
+  public canHandleToken(token: string): boolean {
+    const trimmed = token.trim();
+    return this.tokens.has(trimmed) || (this.allowDevPrefix && trimmed.startsWith('dev-admin:'));
+  }
+
   public async verifyIdToken(token: string): Promise<AuthenticatedUser> {
     if (process.env.NODE_ENV === 'production') {
       throw new AppError(500, AppErrorCode.InternalError, 'Local dev auth verifier disabled');
@@ -161,5 +177,35 @@ export class LocalDevAuthVerifier implements AuthVerifierPort {
     }
 
     throw new AppError(401, AppErrorCode.Unauthorized, 'Invalid identity token');
+  }
+}
+
+export interface HybridLocalDevAuthOptions {
+  localDev: LocalDevAuthVerifier;
+  firebase: FirebaseAuthVerifier;
+}
+
+export class HybridLocalDevAuthVerifier implements AuthVerifierPort {
+  private readonly localDev: LocalDevAuthVerifier;
+  private readonly firebase: FirebaseAuthVerifier;
+
+  public constructor(options: HybridLocalDevAuthOptions) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        'HybridLocalDevAuthVerifier is strictly disabled when NODE_ENV === "production"',
+      );
+    }
+    this.localDev = options.localDev;
+    this.firebase = options.firebase;
+  }
+
+  public async verifyIdToken(token: string): Promise<AuthenticatedUser> {
+    if (process.env.NODE_ENV === 'production') {
+      throw new AppError(500, AppErrorCode.InternalError, 'Hybrid local dev auth disabled');
+    }
+    if (this.localDev.canHandleToken(token)) {
+      return this.localDev.verifyIdToken(token);
+    }
+    return this.firebase.verifyIdToken(token);
   }
 }

@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import type { DecodedIdToken } from 'firebase-admin/auth';
 import {
   ArtifactKind,
   ArtifactMimeType,
@@ -24,6 +25,7 @@ import {
   AppError,
   createApp,
   FirebaseAuthVerifier,
+  HybridLocalDevAuthVerifier,
   InMemoryBugRepository,
   loadConfig,
   LocalDevAuthVerifier,
@@ -781,6 +783,110 @@ describe('FirebaseAuthVerifier error diagnostics & RBAC', () => {
 
     expect(warnings.some((w) => w.includes('auth/insufficient-permission'))).toBe(true);
     expect(warnings.every((w) => !w.includes('iam-fail'))).toBe(true);
+  });
+
+  it('forces firebaseCheckRevoked=true in production and defaults false in non-production', () => {
+    const prodConfig = loadConfig({
+      NODE_ENV: 'production',
+      SESSION_SECRET: 'a'.repeat(32),
+      UPLOAD_TOKEN_SECRET: 'b'.repeat(32),
+      FIREBASE_CHECK_REVOKED: 'false',
+    });
+    expect(prodConfig.firebaseCheckRevoked).toBe(true);
+
+    const devConfigDefault = loadConfig({
+      NODE_ENV: 'test',
+    });
+    expect(devConfigDefault.firebaseCheckRevoked).toBe(false);
+
+    const devConfigExplicit = loadConfig({
+      NODE_ENV: 'test',
+      FIREBASE_CHECK_REVOKED: 'true',
+    });
+    expect(devConfigExplicit.firebaseCheckRevoked).toBe(true);
+  });
+
+  it('passes checkRevoked=false in local dev and enforces adminEmails when configured', async () => {
+    const makeDecodedToken = (uid: string, email: string, name?: string): DecodedIdToken => ({
+      aud: 'bug-smasher-ce9fb',
+      auth_time: 1_700_000_000,
+      exp: 1_900_000_000,
+      firebase: {
+        identities: {},
+        sign_in_provider: 'google.com',
+      },
+      iat: 1_700_000_000,
+      iss: 'https://securetoken.google.com/bug-smasher-ce9fb',
+      sub: uid,
+      uid,
+      email,
+      ...(name ? { name } : {}),
+    });
+
+    const observedCheckRevoked: boolean[] = [];
+    const allowLocal = new FirebaseAuthVerifier({
+      adminEmails: [],
+      checkRevoked: false,
+      allowUnlistedLocalDevAdmin: true,
+      verifyTokenFn: async (_token, checkRevoked) => {
+        observedCheckRevoked.push(checkRevoked);
+        return makeDecodedToken('local-sso-uid', 'developer@example.com', 'Local Developer');
+      },
+    });
+
+    const devUser = await allowLocal.verifyIdToken('jwt-token');
+    expect(observedCheckRevoked).toEqual([false]);
+    expect(devUser.email).toBe('developer@example.com');
+    expect(devUser.isAdmin).toBe(true);
+
+    const strictList = new FirebaseAuthVerifier({
+      adminEmails: ['pete.clodi@gmail.com'],
+      checkRevoked: false,
+      allowUnlistedLocalDevAdmin: true,
+      logWarn: () => undefined,
+      verifyTokenFn: async () => makeDecodedToken('other-uid', 'not-admin@example.com'),
+    });
+
+    await expect(strictList.verifyIdToken('jwt-token')).rejects.toMatchObject({
+      statusCode: 403,
+    } satisfies Partial<AppError>);
+  });
+
+  it('routes dev-admin tokens to LocalDevAuthVerifier and JWT tokens to FirebaseAuthVerifier', async () => {
+    const calls: string[] = [];
+    const hybrid = new HybridLocalDevAuthVerifier({
+      localDev: new LocalDevAuthVerifier(),
+      firebase: new FirebaseAuthVerifier({
+        adminEmails: ['pete.clodi@gmail.com'],
+        checkRevoked: false,
+        verifyTokenFn: async (token) => {
+          calls.push(`firebase:${token}`);
+          return {
+            aud: 'bug-smasher-ce9fb',
+            auth_time: 1_700_000_000,
+            exp: 1_900_000_000,
+            firebase: {
+              identities: {},
+              sign_in_provider: 'google.com',
+            },
+            iat: 1_700_000_000,
+            iss: 'https://securetoken.google.com/bug-smasher-ce9fb',
+            sub: 'fb-uid',
+            uid: 'fb-uid',
+            email: 'pete.clodi@gmail.com',
+            name: 'Pete',
+          };
+        },
+      }),
+    });
+
+    const devUser = await hybrid.verifyIdToken('dev-admin:local@bugsmasher.dev');
+    expect(devUser.email).toBe('local@bugsmasher.dev');
+    expect(calls).toEqual([]);
+
+    const fbUser = await hybrid.verifyIdToken('eyJhbGciOiJSUzI1NiJ9.payload.sig');
+    expect(fbUser.email).toBe('pete.clodi@gmail.com');
+    expect(calls).toEqual(['firebase:eyJhbGciOiJSUzI1NiJ9.payload.sig']);
   });
 });
 

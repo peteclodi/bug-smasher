@@ -36,7 +36,11 @@ import { InMemoryBugRepository } from './infrastructure/in-memory-repository.js'
 import { FirestoreBugRepository } from './infrastructure/firestore-repository.js';
 import { LocalFsArtifactStorage } from './infrastructure/local-fs-storage.js';
 import { GcsArtifactStorage } from './infrastructure/gcs-storage.js';
-import { FirebaseAuthVerifier, LocalDevAuthVerifier } from './infrastructure/auth-verifier.js';
+import {
+  FirebaseAuthVerifier,
+  HybridLocalDevAuthVerifier,
+  LocalDevAuthVerifier,
+} from './infrastructure/auth-verifier.js';
 import {
   buildCsrfCookieOptions,
   buildSessionCookieOptions,
@@ -192,10 +196,23 @@ function buildDefaultAuthVerifier(config: ApiConfig): AuthVerifierPort {
   if (config.authMode === AuthMode.Firebase) {
     return new FirebaseAuthVerifier({
       adminEmails: config.adminEmails,
-      projectId: config.firestoreProjectId,
+      projectId: config.firebaseProjectId,
+      checkRevoked: config.firebaseCheckRevoked,
     });
   }
-  return new LocalDevAuthVerifier();
+  const localDev = new LocalDevAuthVerifier();
+  if (!config.isProduction && config.firebaseProjectId) {
+    return new HybridLocalDevAuthVerifier({
+      localDev,
+      firebase: new FirebaseAuthVerifier({
+        adminEmails: config.adminEmails,
+        projectId: config.firebaseProjectId,
+        checkRevoked: config.firebaseCheckRevoked,
+        allowUnlistedLocalDevAdmin: config.adminEmails.length === 0,
+      }),
+    });
+  }
+  return localDev;
 }
 
 function resolveRuntimeBaseUrl(app: FastifyInstance, config: ApiConfig): string {
