@@ -246,6 +246,19 @@ describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () =
     });
     expect(meRes.status).toBe(200);
     expect(meRes.headers.get('cache-control')).toBe('no-store');
+
+    const projectsRes = await fetch(`${baseUrl}/api/v1/projects`, {
+      headers: { Cookie: session.cookieHeader },
+    });
+    expect(projectsRes.status).toBe(200);
+    expect(projectsRes.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+
+    const ingestCorpRes = await fetch(`${baseUrl}/api/v1/ingest/bugs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(ingestCorpRes.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
   });
 
   it('rejects unauthenticated requests with 401 and invalid/missing CSRF with 403', async () => {

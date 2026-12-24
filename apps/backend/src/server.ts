@@ -367,6 +367,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
 
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('Permissions-Policy', PERMISSIONS_POLICY_VALUE);
+    if (isIngestPath(request.url)) {
+      reply.header('Cross-Origin-Resource-Policy', 'cross-origin');
+    }
     if (isProtectedNoStorePath(request.url)) {
       reply.header('Cache-Control', 'no-store');
     }

@@ -3,7 +3,10 @@
     "origin": [
       "https://bug-smasher-ce9fb.web.app",
       "https://bug-smasher-ce9fb.firebaseapp.com",
-      "https://gravitation-8f550.web.app"
+      "https://gravitation-8f550.web.app",
+      "https://gravitation-8f550.firebaseapp.com",
+      "http://127.0.0.1:4200",
+      "http://localhost:4200"
     ],
     "method": ["PUT", "HEAD", "OPTIONS"],
     "responseHeader": ["Content-Type", "Content-Length", "ETag"],
