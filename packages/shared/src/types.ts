@@ -8,6 +8,8 @@ import type {
   CommentAuthorType,
   LogLevel,
   McpScope,
+  UserRole,
+  UserStatus,
   WidgetCorner,
   WidgetTheme,
 } from './enums.js';
@@ -230,4 +232,23 @@ export interface IngestBugResponse {
 export interface FinalizeBugRequest {
   bugId: string;
   uploadedArtifactIds: string[];
+}
+
+export interface UserRecord {
+  id: string;
+  uid: string | null;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  status: UserStatus;
+  projectIds: string[] | null;
+  createdAt: string;
+  updatedAt: string;
+  requestedAt?: string;
+  lastAttemptAt?: string;
+  attemptCount?: number;
+  lastLoginAt?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  invitedBy?: string;
 }

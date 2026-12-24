@@ -6,6 +6,8 @@ import {
   type AuditLogEntry,
   type BugComment,
   type BugReport,
+  type UserRecord,
+  type UserStatus,
   type WidgetConfig,
 } from '@bug-smasher/shared';
 import type {
@@ -48,6 +50,7 @@ export class InMemoryBugRepository implements BugRepositoryPort {
   private readonly mcpKeys = new Map<string, StoredMcpKey>();
   private readonly auditLogs: AuditLogEntry[] = [];
   private readonly sessions = new Map<string, SessionRecord>();
+  private readonly users = new Map<string, UserRecord>();
 
   public constructor(seed?: DemoSeedOptions) {
     if (seed) {
@@ -355,5 +358,45 @@ export class InMemoryBugRepository implements BugRepositoryPort {
         session.revokedAt = revokedAt;
       }
     }
+  }
+
+  public async upsertUser(user: UserRecord): Promise<UserRecord> {
+    this.users.set(user.id, cloneValue(user));
+    return cloneValue(user);
+  }
+
+  public async getUserById(id: string): Promise<UserRecord | null> {
+    const found = this.users.get(id);
+    return found ? cloneValue(found) : null;
+  }
+
+  public async getUserByUid(uid: string): Promise<UserRecord | null> {
+    for (const user of this.users.values()) {
+      if (user.uid === uid) {
+        return cloneValue(user);
+      }
+    }
+    return null;
+  }
+
+  public async getUserByEmail(email: string): Promise<UserRecord | null> {
+    const normalized = email.trim().toLowerCase();
+    for (const user of this.users.values()) {
+      if (user.email.toLowerCase() === normalized) {
+        return cloneValue(user);
+      }
+    }
+    return null;
+  }
+
+  public async listUsers(status?: UserStatus): Promise<UserRecord[]> {
+    return Array.from(this.users.values())
+      .filter((user) => (status ? user.status === status : true))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((user) => cloneValue(user));
+  }
+
+  public async deleteUserById(id: string): Promise<void> {
+    this.users.delete(id);
   }
 }

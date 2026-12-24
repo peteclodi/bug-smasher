@@ -10,6 +10,7 @@ import {
   BugStatus,
   CommentAuthorType,
   McpScope,
+  UserRole,
   type BugReport,
   type McpToolInvocationResult,
 } from '@bug-smasher/shared';
@@ -788,13 +789,28 @@ export async function invokeMcpToolForAdmin(
   }
 
   const typedName = toolName as McpToolName;
+  const scopes: McpScope[] =
+    user.role === UserRole.Admin ? [McpScope.Admin] : [McpScope.Read, McpScope.Triage];
+  const projectScope =
+    user.projectIds && user.projectIds.length === 1 ? (user.projectIds[0] ?? '*') : '*';
   const principal: McpPrincipal = {
     keyId: `admin:${user.uid}`,
     keyName: user.displayName || user.email,
-    projectId: '*',
-    scopes: [McpScope.Admin],
+    projectId: projectScope,
+    scopes,
     actorType: CommentAuthorType.User,
   };
+
+  if (
+    user.projectIds !== null &&
+    args &&
+    typeof args === 'object' &&
+    'projectId' in args &&
+    typeof (args as Record<string, unknown>)['projectId'] === 'string' &&
+    !user.projectIds.includes((args as Record<string, string>)['projectId'] ?? '')
+  ) {
+    throw new AppError(403, AppErrorCode.Forbidden, 'Access denied for this project.');
+  }
 
   const startedAt = Date.now();
   const result = await executeTool(bugService, apiBaseUrl, principal, typedName, args);

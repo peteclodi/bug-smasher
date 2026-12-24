@@ -1,5 +1,6 @@
 import { inject } from '@angular/core';
 import { type CanActivateFn, Router, type Routes } from '@angular/router';
+import { Permission } from '@bug-smasher/shared';
 import { AdminStore } from './application/admin.store';
 import { AdminRoute } from './domain/view-models';
 import { AppShellComponent } from './ui/components/app-shell.component';
@@ -17,6 +18,24 @@ export const requireAdminAuthGuard: CanActivateFn = async () => {
   }
   return router.createUrlTree(['/', AdminRoute.Login]);
 };
+
+export function requirePermissionGuard(permission: Permission): CanActivateFn {
+  return async () => {
+    const store = inject(AdminStore);
+    const router = inject(Router);
+
+    if (!store.sessionChecked()) {
+      await store.initializeSession();
+    }
+    if (!store.isAuthenticated()) {
+      return router.createUrlTree(['/', AdminRoute.Login]);
+    }
+    if (store.hasPermission(permission)) {
+      return true;
+    }
+    return router.createUrlTree(['/', AdminRoute.Bugs]);
+  };
+}
 
 export const loginPageGuard: CanActivateFn = async () => {
   const store = inject(AdminStore);
@@ -68,6 +87,12 @@ export const APP_ROUTES: Routes = [
         path: AdminRoute.McpConsole,
         loadComponent: () =>
           import('./ui/pages/mcp-console-page.component').then((m) => m.McpConsolePageComponent),
+      },
+      {
+        path: AdminRoute.Users,
+        canActivate: [requirePermissionGuard(Permission.UsersRead)],
+        loadComponent: () =>
+          import('./ui/pages/users-page.component').then((m) => m.UsersPageComponent),
       },
     ],
   },

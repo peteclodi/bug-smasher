@@ -4,9 +4,12 @@ import type {
   McpKeySummary,
   Project,
   ProjectWithKey,
+  UserRecord,
+  UserStatus,
   WidgetConfig,
 } from '@bug-smasher/shared';
 import type {
+  ApproveUserInput,
   AuthSessionResponse,
   BugFilterCriteria,
   BugTelemetryBundle,
@@ -15,7 +18,9 @@ import type {
   CreateProjectInput,
   McpPlaygroundExecution,
   McpPlaygroundRequest,
+  PreAddUserInput,
   UpdateBugTriageInput,
+  UpdateUserAccessInput,
 } from './view-models';
 
 export abstract class AdminAuthPort {
@@ -49,4 +54,14 @@ export abstract class AdminMcpPort {
   abstract createKey(input: CreateMcpKeyInput): Promise<CreatedMcpKeySecret>;
   abstract revokeKey(keyId: string): Promise<McpKeySummary>;
   abstract invokeTool(request: McpPlaygroundRequest): Promise<McpPlaygroundExecution>;
+}
+
+export abstract class AdminUsersPort {
+  abstract listUsers(status?: UserStatus): Promise<UserRecord[]>;
+  abstract preAddUser(input: PreAddUserInput): Promise<UserRecord>;
+  abstract approveUser(input: ApproveUserInput): Promise<UserRecord>;
+  abstract rejectUser(userId: string): Promise<UserRecord>;
+  abstract updateUser(input: UpdateUserAccessInput): Promise<UserRecord>;
+  abstract suspendUser(userId: string): Promise<UserRecord>;
+  abstract reactivateUser(userId: string): Promise<UserRecord>;
 }

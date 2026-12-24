@@ -5,17 +5,22 @@ import {
   BugPlatform,
   BugSeverity,
   BugStatus,
+  canAccessProject,
   CaptureTargetKind,
   FinalizeBugRequestSchema,
+  getPermissionsForRole,
+  hasPermission,
   IngestBugRequestSchema,
   IngestBugResponseSchema,
   MAX_ARTIFACT_BYTES,
   MAX_BUG_TOTAL_BYTES,
   McpScope,
+  Permission,
   redactHeaders,
   redactPii,
   redactUrl,
   sanitizeAttributes,
+  UserRole,
   validateMagicBytes,
 } from './index.js';
 
@@ -255,5 +260,31 @@ describe('@bug-smasher/shared magic bytes', () => {
     expect(validateMagicBytes(new Uint8Array([0xff, 0xfe, 0x00]), ArtifactMimeType.TextPlain)).toBe(
       false,
     );
+  });
+});
+
+describe('@bug-smasher/shared RBAC matrix & project scoping', () => {
+  it('maps exact permissions for Admin, Triager, and Viewer roles', () => {
+    expect(getPermissionsForRole(UserRole.Admin)).toContain(Permission.UsersManage);
+    expect(getPermissionsForRole(UserRole.Admin)).toContain(Permission.McpKeysWrite);
+
+    expect(hasPermission(UserRole.Triager, Permission.BugsTriage)).toBe(true);
+    expect(hasPermission(UserRole.Triager, Permission.BugsComment)).toBe(true);
+    expect(hasPermission(UserRole.Triager, Permission.McpPlaygroundInvoke)).toBe(true);
+    expect(hasPermission(UserRole.Triager, Permission.ProjectsWrite)).toBe(false);
+    expect(hasPermission(UserRole.Triager, Permission.UsersManage)).toBe(false);
+
+    expect(hasPermission(UserRole.Viewer, Permission.BugsRead)).toBe(true);
+    expect(hasPermission(UserRole.Viewer, Permission.ProjectsRead)).toBe(true);
+    expect(hasPermission(UserRole.Viewer, Permission.BugsTriage)).toBe(false);
+    expect(hasPermission(UserRole.Viewer, Permission.BugsComment)).toBe(false);
+    expect(hasPermission(UserRole.Viewer, Permission.UsersRead)).toBe(false);
+  });
+
+  it('evaluates project scope access cleanly', () => {
+    expect(canAccessProject(null, 'proj_any')).toBe(true);
+    expect(canAccessProject(['proj_a', 'proj_b'], 'proj_a')).toBe(true);
+    expect(canAccessProject(['proj_a', 'proj_b'], 'proj_c')).toBe(false);
+    expect(canAccessProject([], 'proj_a')).toBe(false);
   });
 });

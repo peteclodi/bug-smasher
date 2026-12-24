@@ -11,7 +11,11 @@ import {
   LogLevel,
   type McpKeySummary,
   type McpScope,
+  Permission,
   type Project,
+  type UserRecord,
+  UserRole,
+  UserStatus,
   type WidgetConfig,
   WidgetCorner,
   WidgetTheme,
@@ -21,6 +25,7 @@ import {
   AdminBugsPort,
   AdminMcpPort,
   AdminProjectsPort,
+  AdminUsersPort,
 } from '../domain/admin-ports';
 import {
   AdminRoute,
@@ -40,6 +45,7 @@ import {
   SnippetPlatform,
   WasmFilterMode,
 } from '../domain/view-models';
+import { AdminApiError } from '../infrastructure/http-admin.adapters';
 import { LocalDiagnosticsService } from './local-diagnostics.service';
 import { SecuritySessionState } from './security-session.state';
 
@@ -61,6 +67,7 @@ export class AdminStore {
   private readonly bugsPort = inject(AdminBugsPort);
   private readonly projectsPort = inject(AdminProjectsPort);
   private readonly mcpPort = inject(AdminMcpPort);
+  private readonly usersPort = inject(AdminUsersPort);
   private readonly securitySession = inject(SecuritySessionState);
   private readonly localDiagnostics = inject(LocalDiagnosticsService);
   private readonly router = inject(Router);
@@ -72,7 +79,34 @@ export class AdminStore {
   readonly firebaseReady = signal<boolean>(false);
   readonly authBusy = signal<boolean>(false);
   readonly authError = signal<string | null>(null);
+  readonly authPendingNotice = signal<string | null>(null);
   readonly isAuthenticated = computed<boolean>(() => this.sessionUser() !== null);
+
+  // RBAC Computed Permission Flags
+  readonly canReadUsers = computed<boolean>(() => this.hasPermission(Permission.UsersRead));
+  readonly canManageUsers = computed<boolean>(() => this.hasPermission(Permission.UsersManage));
+  readonly canWriteProjects = computed<boolean>(() => this.hasPermission(Permission.ProjectsWrite));
+  readonly canManageMcp = computed<boolean>(() => this.hasPermission(Permission.McpKeysWrite));
+  readonly canReadMcp = computed<boolean>(
+    () =>
+      this.hasPermission(Permission.McpKeysRead) ||
+      this.hasPermission(Permission.McpPlaygroundInvoke),
+  );
+  readonly canTriageBugs = computed<boolean>(() => this.hasPermission(Permission.BugsTriage));
+  readonly canCommentBugs = computed<boolean>(() => this.hasPermission(Permission.BugsComment));
+
+  // Users & Access Requests Signals
+  readonly users = signal<UserRecord[]>([]);
+  readonly usersNotice = signal<string | null>(null);
+  readonly usersError = signal<string | null>(null);
+  readonly usersBusy = signal<boolean>(false);
+  readonly pendingUsers = computed<UserRecord[]>(() =>
+    this.users().filter((u) => u.status === UserStatus.Pending),
+  );
+  readonly managedUsers = computed<UserRecord[]>(() =>
+    this.users().filter((u) => u.status !== UserStatus.Pending),
+  );
+  readonly pendingRequestCount = computed<number>(() => this.pendingUsers().length);
 
   // Projects & Widget Generator Signals
   readonly projects = signal<Project[]>([]);
@@ -309,6 +343,27 @@ export class AdminStore {
     return this.securitySession.getCsrfToken();
   }
 
+  hasPermission(permission: Permission): boolean {
+    const user = this.sessionUser();
+    if (!user) {
+      return false;
+    }
+    return user.permissions.includes(permission);
+  }
+
+  private handleAuthError(err: unknown, fallback: string, label: string): void {
+    if (err instanceof AdminApiError && err.code === 'ACCESS_REQUEST_PENDING') {
+      this.authError.set(null);
+      this.authPendingNotice.set(err.message);
+      this.localDiagnostics.log(LogLevel.Info, 'auth', `${label}: access request pending.`);
+      return;
+    }
+    const message = this.formatAuthFailure(err, fallback);
+    this.authPendingNotice.set(null);
+    this.localDiagnostics.log(LogLevel.Error, 'auth', `${label} failed: ${message}`);
+    this.authError.set(message);
+  }
+
   async initializeSession(): Promise<void> {
     this.authBusy.set(true);
     this.authError.set(null);
@@ -349,15 +404,14 @@ export class AdminStore {
   async signInWithGoogle(): Promise<boolean> {
     this.authBusy.set(true);
     this.authError.set(null);
+    this.authPendingNotice.set(null);
     this.localDiagnostics.log(LogLevel.Info, 'auth', 'Starting Google SSO sign-in.');
     try {
       const session = await this.authPort.signInWithGoogle();
       this.localDiagnostics.log(LogLevel.Info, 'auth', 'Google SSO session established.');
       return await this.applyAuthenticatedSession(session.user, session.csrfToken);
     } catch (err) {
-      const message = this.formatAuthFailure(err, 'Google sign-in failed.');
-      this.localDiagnostics.log(LogLevel.Error, 'auth', `Google SSO failed: ${message}`);
-      this.authError.set(message);
+      this.handleAuthError(err, 'Google sign-in failed.', 'Google SSO');
       return false;
     } finally {
       this.authBusy.set(false);
@@ -367,19 +421,14 @@ export class AdminStore {
   async signInWithEmailPassword(email: string, password: string): Promise<boolean> {
     this.authBusy.set(true);
     this.authError.set(null);
+    this.authPendingNotice.set(null);
     this.localDiagnostics.log(LogLevel.Info, 'auth', 'Starting email/password sign-in.');
     try {
       const session = await this.authPort.signInWithEmailPassword(email, password);
       this.localDiagnostics.log(LogLevel.Info, 'auth', 'Email/password session established.');
       return await this.applyAuthenticatedSession(session.user, session.csrfToken);
     } catch (err) {
-      const message = this.formatAuthFailure(err, 'Email/password sign-in failed.');
-      this.localDiagnostics.log(
-        LogLevel.Error,
-        'auth',
-        `Email/password sign-in failed: ${message}`,
-      );
-      this.authError.set(message);
+      this.handleAuthError(err, 'Email/password sign-in failed.', 'Email/password sign-in');
       return false;
     } finally {
       this.authBusy.set(false);
@@ -389,15 +438,14 @@ export class AdminStore {
   async signInDevLocal(email: string): Promise<boolean> {
     this.authBusy.set(true);
     this.authError.set(null);
+    this.authPendingNotice.set(null);
     this.localDiagnostics.log(LogLevel.Info, 'auth', 'Starting local dev sandbox sign-in.');
     try {
       const session = await this.authPort.signInDevLocal(email);
       this.localDiagnostics.log(LogLevel.Info, 'auth', 'Local dev sandbox session established.');
       return await this.applyAuthenticatedSession(session.user, session.csrfToken);
     } catch (err) {
-      const message = this.formatAuthFailure(err, 'Local dev sign-in failed.');
-      this.localDiagnostics.log(LogLevel.Error, 'auth', `Local dev sign-in failed: ${message}`);
-      this.authError.set(message);
+      this.handleAuthError(err, 'Local dev sign-in failed.', 'Local dev sign-in');
       return false;
     } finally {
       this.authBusy.set(false);
@@ -447,6 +495,10 @@ export class AdminStore {
     this.oneTimeMcpSecret.set(null);
     this.lastPlaygroundExecution.set(null);
     this.mcpPlaygroundError.set(null);
+    this.authPendingNotice.set(null);
+    this.users.set([]);
+    this.usersNotice.set(null);
+    this.usersError.set(null);
   }
 
   async loadWorkspaceData(): Promise<void> {
@@ -458,9 +510,12 @@ export class AdminStore {
     }
     this.bugsResource.reload();
     const currentProj = this.activeProject();
-    if (currentProj) {
+    if (currentProj && this.hasPermission(Permission.McpKeysRead)) {
       const keys = await this.mcpPort.listKeys(currentProj.id);
       this.mcpKeys.set(keys);
+    }
+    if (this.hasPermission(Permission.UsersRead)) {
+      await this.refreshUsers();
     }
   }
 
@@ -468,8 +523,10 @@ export class AdminStore {
     this.activeProjectId.set(projectId);
     this.oneTimeIngestSecret.set(null);
     this.projectSaveNotice.set(null);
-    const keys = await this.mcpPort.listKeys(projectId);
-    this.mcpKeys.set(keys);
+    if (this.hasPermission(Permission.McpKeysRead)) {
+      const keys = await this.mcpPort.listKeys(projectId);
+      this.mcpKeys.set(keys);
+    }
   }
 
   updateFilters(patch: Partial<BugFilterCriteria>): void {
@@ -687,6 +744,117 @@ export class AdminStore {
       this.mcpPlaygroundError.set(err instanceof Error ? err.message : 'Tool invocation failed.');
     } finally {
       this.mcpPlaygroundBusy.set(false);
+    }
+  }
+
+  // Users & Roles (RBAC Management Actions)
+  async refreshUsers(): Promise<void> {
+    this.usersError.set(null);
+    try {
+      const list = await this.usersPort.listUsers();
+      this.users.set(list);
+    } catch (err) {
+      this.usersError.set(err instanceof Error ? err.message : 'Unable to load users.');
+    }
+  }
+
+  async preAddUser(input: {
+    email: string;
+    displayName?: string;
+    role: UserRole;
+    projectIds: string[] | null;
+  }): Promise<boolean> {
+    this.usersBusy.set(true);
+    this.usersError.set(null);
+    this.usersNotice.set(null);
+    try {
+      const created = await this.usersPort.preAddUser(input);
+      this.users.update((list) => [created, ...list]);
+      this.usersNotice.set(`Pre-approved ${created.email} as ${created.role}.`);
+      return true;
+    } catch (err) {
+      this.usersError.set(err instanceof Error ? err.message : 'Unable to add user.');
+      return false;
+    } finally {
+      this.usersBusy.set(false);
+    }
+  }
+
+  async approveUser(userId: string, role: UserRole, projectIds: string[] | null): Promise<void> {
+    this.usersBusy.set(true);
+    this.usersError.set(null);
+    this.usersNotice.set(null);
+    try {
+      const updated = await this.usersPort.approveUser({ userId, role, projectIds });
+      this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
+      this.usersNotice.set(`Approved ${updated.email} as ${updated.role}.`);
+    } catch (err) {
+      this.usersError.set(err instanceof Error ? err.message : 'Unable to approve user.');
+    } finally {
+      this.usersBusy.set(false);
+    }
+  }
+
+  async rejectUser(userId: string): Promise<void> {
+    this.usersBusy.set(true);
+    this.usersError.set(null);
+    this.usersNotice.set(null);
+    try {
+      const updated = await this.usersPort.rejectUser(userId);
+      this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
+      this.usersNotice.set(`Rejected access request for ${updated.email}.`);
+    } catch (err) {
+      this.usersError.set(err instanceof Error ? err.message : 'Unable to reject user.');
+    } finally {
+      this.usersBusy.set(false);
+    }
+  }
+
+  async updateUserAccess(
+    userId: string,
+    patch: { role?: UserRole; projectIds?: string[] | null },
+  ): Promise<void> {
+    this.usersBusy.set(true);
+    this.usersError.set(null);
+    this.usersNotice.set(null);
+    try {
+      const updated = await this.usersPort.updateUser({ userId, ...patch });
+      this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
+      this.usersNotice.set(`Updated permissions for ${updated.email}.`);
+    } catch (err) {
+      this.usersError.set(err instanceof Error ? err.message : 'Unable to update user.');
+    } finally {
+      this.usersBusy.set(false);
+    }
+  }
+
+  async suspendUser(userId: string): Promise<void> {
+    this.usersBusy.set(true);
+    this.usersError.set(null);
+    this.usersNotice.set(null);
+    try {
+      const updated = await this.usersPort.suspendUser(userId);
+      this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
+      this.usersNotice.set(`Suspended ${updated.email} and revoked active sessions.`);
+    } catch (err) {
+      this.usersError.set(err instanceof Error ? err.message : 'Unable to suspend user.');
+    } finally {
+      this.usersBusy.set(false);
+    }
+  }
+
+  async reactivateUser(userId: string): Promise<void> {
+    this.usersBusy.set(true);
+    this.usersError.set(null);
+    this.usersNotice.set(null);
+    try {
+      const updated = await this.usersPort.reactivateUser(userId);
+      this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
+      this.usersNotice.set(`Reactivated ${updated.email}.`);
+    } catch (err) {
+      this.usersError.set(err instanceof Error ? err.message : 'Unable to reactivate user.');
+    } finally {
+      this.usersBusy.set(false);
     }
   }
 }

@@ -9,6 +9,7 @@ import {
   BugStatus,
   CaptureTargetKind,
   CommentAuthorType,
+  getPermissionsForRole,
   LogLevel,
   type McpKeySummary,
   McpScope,
@@ -16,6 +17,9 @@ import {
   type ProjectWithKey,
   redactHeaders,
   redactUrl,
+  type UserRecord,
+  UserRole,
+  UserStatus,
   type WidgetConfig,
   WidgetCorner,
   WidgetTheme,
@@ -25,8 +29,10 @@ import {
   AdminBugsPort,
   AdminMcpPort,
   AdminProjectsPort,
+  AdminUsersPort,
 } from '../domain/admin-ports';
 import {
+  type ApproveUserInput,
   type AuthSessionResponse,
   type BugFilterCriteria,
   type BugTelemetryBundle,
@@ -38,7 +44,9 @@ import {
   type McpPlaygroundExecution,
   type McpPlaygroundRequest,
   McpToolName,
+  type PreAddUserInput,
   type UpdateBugTriageInput,
+  type UpdateUserAccessInput,
   WasmFilterMode,
 } from '../domain/view-models';
 
@@ -564,6 +572,9 @@ export class MockAdminAuthAdapter extends AdminAuthPort {
         email: this.currentEmail,
         maskedEmail: maskEmailAddress(this.currentEmail),
         displayName: 'Pete (Lead Admin)',
+        role: UserRole.Admin,
+        permissions: getPermissionsForRole(UserRole.Admin),
+        projectIds: null,
         isAdmin: true,
       },
     };
@@ -882,11 +893,174 @@ export class MockAdminMcpAdapter extends AdminMcpPort {
   }
 }
 
+@Injectable()
+export class MockAdminUsersAdapter extends AdminUsersPort {
+  private users: UserRecord[] = [
+    {
+      id: 'usr-pending-harry',
+      uid: 'uid-harry-01',
+      email: 'harry.clodi@gmail.com',
+      displayName: 'Harry Clodi',
+      role: UserRole.Viewer,
+      status: UserStatus.Pending,
+      projectIds: null,
+      createdAt: '2026-12-23T22:10:00.000Z',
+      updatedAt: '2026-12-23T22:15:00.000Z',
+      requestedAt: '2026-12-23T22:10:00.000Z',
+      lastAttemptAt: '2026-12-23T22:15:00.000Z',
+      attemptCount: 2,
+    },
+    {
+      id: 'admin-pete-01',
+      uid: 'admin-pete-01',
+      email: 'pete@bugsmasher.dev',
+      displayName: 'Pete (Lead Admin)',
+      role: UserRole.Admin,
+      status: UserStatus.Active,
+      projectIds: null,
+      createdAt: '2026-12-01T09:00:00.000Z',
+      updatedAt: '2026-12-23T21:00:00.000Z',
+      lastLoginAt: '2026-12-23T21:00:00.000Z',
+    },
+    {
+      id: 'usr-triager-sam',
+      uid: 'uid-sam-02',
+      email: 'sam@voxelforge.dev',
+      displayName: 'Sam Rivera',
+      role: UserRole.Triager,
+      status: UserStatus.Active,
+      projectIds: ['proj-voxel-engine'],
+      createdAt: '2026-12-10T12:00:00.000Z',
+      updatedAt: '2026-12-22T18:00:00.000Z',
+      lastLoginAt: '2026-12-22T18:00:00.000Z',
+    },
+  ];
+
+  override async listUsers(status?: UserStatus): Promise<UserRecord[]> {
+    return this.users
+      .filter((u) => (status ? u.status === status : true))
+      .map((u) => ({ ...u, projectIds: u.projectIds ? [...u.projectIds] : null }));
+  }
+
+  override async preAddUser(input: PreAddUserInput): Promise<UserRecord> {
+    const email = input.email.trim().toLowerCase();
+    const now = new Date().toISOString();
+    const created: UserRecord = {
+      id: `invite_${this.users.length + 1}`,
+      uid: null,
+      email,
+      displayName: input.displayName?.trim() || email.split('@')[0] || email,
+      role: input.role,
+      status: UserStatus.Active,
+      projectIds: input.projectIds ? [...input.projectIds] : null,
+      createdAt: now,
+      updatedAt: now,
+      invitedBy: 'admin-pete-01',
+    };
+    this.users = [created, ...this.users];
+    return { ...created };
+  }
+
+  override async approveUser(input: ApproveUserInput): Promise<UserRecord> {
+    const now = new Date().toISOString();
+    let updated: UserRecord | undefined;
+    this.users = this.users.map((u) => {
+      if (u.id !== input.userId) {
+        return u;
+      }
+      updated = {
+        ...u,
+        role: input.role,
+        projectIds: input.projectIds ? [...input.projectIds] : null,
+        status: UserStatus.Active,
+        reviewedBy: 'admin-pete-01',
+        reviewedAt: now,
+        updatedAt: now,
+      };
+      return updated;
+    });
+    if (!updated) {
+      throw new Error(`User ${input.userId} not found`);
+    }
+    return { ...updated };
+  }
+
+  override async rejectUser(userId: string): Promise<UserRecord> {
+    const now = new Date().toISOString();
+    let updated: UserRecord | undefined;
+    this.users = this.users.map((u) => {
+      if (u.id !== userId) {
+        return u;
+      }
+      updated = { ...u, status: UserStatus.Rejected, reviewedAt: now, updatedAt: now };
+      return updated;
+    });
+    if (!updated) {
+      throw new Error(`User ${userId} not found`);
+    }
+    return { ...updated };
+  }
+
+  override async updateUser(input: UpdateUserAccessInput): Promise<UserRecord> {
+    const now = new Date().toISOString();
+    let updated: UserRecord | undefined;
+    this.users = this.users.map((u) => {
+      if (u.id !== input.userId) {
+        return u;
+      }
+      updated = {
+        ...u,
+        role: input.role ?? u.role,
+        projectIds: input.projectIds !== undefined ? input.projectIds : u.projectIds,
+        updatedAt: now,
+      };
+      return updated;
+    });
+    if (!updated) {
+      throw new Error(`User ${input.userId} not found`);
+    }
+    return { ...updated };
+  }
+
+  override async suspendUser(userId: string): Promise<UserRecord> {
+    const now = new Date().toISOString();
+    let updated: UserRecord | undefined;
+    this.users = this.users.map((u) => {
+      if (u.id !== userId) {
+        return u;
+      }
+      updated = { ...u, status: UserStatus.Suspended, updatedAt: now };
+      return updated;
+    });
+    if (!updated) {
+      throw new Error(`User ${userId} not found`);
+    }
+    return { ...updated };
+  }
+
+  override async reactivateUser(userId: string): Promise<UserRecord> {
+    const now = new Date().toISOString();
+    let updated: UserRecord | undefined;
+    this.users = this.users.map((u) => {
+      if (u.id !== userId) {
+        return u;
+      }
+      updated = { ...u, status: UserStatus.Active, updatedAt: now };
+      return updated;
+    });
+    if (!updated) {
+      throw new Error(`User ${userId} not found`);
+    }
+    return { ...updated };
+  }
+}
+
 export function provideMockAdminAdapters(): Provider[] {
   return [
     { provide: AdminAuthPort, useClass: MockAdminAuthAdapter },
     { provide: AdminBugsPort, useClass: MockAdminBugsAdapter },
     { provide: AdminProjectsPort, useClass: MockAdminProjectsAdapter },
     { provide: AdminMcpPort, useClass: MockAdminMcpAdapter },
+    { provide: AdminUsersPort, useClass: MockAdminUsersAdapter },
   ];
 }

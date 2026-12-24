@@ -65,70 +65,72 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
           <span class="bs-badge">{{ store.mcpKeys().length }} keys</span>
         </div>
 
-        <form class="bs-log-item bs-stack" (ngSubmit)="onCreateKeySubmit()">
-          <div class="bs-field">
-            <label class="bs-label" for="mcp-key-name">Key Name / Agent Label</label>
-            <input
-              id="mcp-key-name"
-              name="keyName"
-              type="text"
-              class="bs-input"
-              placeholder="e.g. Antigravity Triage Bot"
-              data-testid="mcp-key-name-input"
-              [ngModel]="newKeyName()"
-              (ngModelChange)="newKeyName.set($event)"
-            />
-          </div>
-
-          <div class="bs-field">
-            <span class="bs-label">Granted Scopes (Principle of Least Privilege)</span>
-            <div class="bs-row bs-gap-lg">
-              <label class="bs-checkbox-row" for="scope-read">
-                <input
-                  id="scope-read"
-                  type="checkbox"
-                  data-testid="scope-checkbox-read"
-                  [checked]="hasScope(scopes.Read)"
-                  (change)="toggleScope(scopes.Read, $event)"
-                />
-                <span>Read</span>
-              </label>
-
-              <label class="bs-checkbox-row" for="scope-triage">
-                <input
-                  id="scope-triage"
-                  type="checkbox"
-                  data-testid="scope-checkbox-triage"
-                  [checked]="hasScope(scopes.Triage)"
-                  (change)="toggleScope(scopes.Triage, $event)"
-                />
-                <span>Triage</span>
-              </label>
-
-              <label class="bs-checkbox-row" for="scope-admin">
-                <input
-                  id="scope-admin"
-                  type="checkbox"
-                  data-testid="scope-checkbox-admin"
-                  [checked]="hasScope(scopes.Admin)"
-                  (change)="toggleScope(scopes.Admin, $event)"
-                />
-                <span>Admin</span>
-              </label>
+        @if (store.canManageMcp()) {
+          <form class="bs-log-item bs-stack" (ngSubmit)="onCreateKeySubmit()">
+            <div class="bs-field">
+              <label class="bs-label" for="mcp-key-name">Key Name / Agent Label</label>
+              <input
+                id="mcp-key-name"
+                name="keyName"
+                type="text"
+                class="bs-input"
+                placeholder="e.g. Antigravity Triage Bot"
+                data-testid="mcp-key-name-input"
+                [ngModel]="newKeyName()"
+                (ngModelChange)="newKeyName.set($event)"
+              />
             </div>
-          </div>
 
-          <div>
-            <button
-              type="submit"
-              class="bs-btn bs-btn-primary bs-btn-sm"
-              data-testid="create-mcp-key-btn"
-              [disabled]="!newKeyName().trim() || selectedScopes().length === 0"
-            >
-              Create Scoped MCP Key
-            </button>
-          </div>
-        </form>
+            <div class="bs-field">
+              <span class="bs-label">Granted Scopes (Principle of Least Privilege)</span>
+              <div class="bs-row bs-gap-lg">
+                <label class="bs-checkbox-row" for="scope-read">
+                  <input
+                    id="scope-read"
+                    type="checkbox"
+                    data-testid="scope-checkbox-read"
+                    [checked]="hasScope(scopes.Read)"
+                    (change)="toggleScope(scopes.Read, $event)"
+                  />
+                  <span>Read</span>
+                </label>
+
+                <label class="bs-checkbox-row" for="scope-triage">
+                  <input
+                    id="scope-triage"
+                    type="checkbox"
+                    data-testid="scope-checkbox-triage"
+                    [checked]="hasScope(scopes.Triage)"
+                    (change)="toggleScope(scopes.Triage, $event)"
+                  />
+                  <span>Triage</span>
+                </label>
+
+                <label class="bs-checkbox-row" for="scope-admin">
+                  <input
+                    id="scope-admin"
+                    type="checkbox"
+                    data-testid="scope-checkbox-admin"
+                    [checked]="hasScope(scopes.Admin)"
+                    (change)="toggleScope(scopes.Admin, $event)"
+                  />
+                  <span>Admin</span>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <button
+                type="submit"
+                class="bs-btn bs-btn-primary bs-btn-sm"
+                data-testid="create-mcp-key-btn"
+                [disabled]="!newKeyName().trim() || selectedScopes().length === 0"
+              >
+                Create Scoped MCP Key
+              </button>
+            </div>
+          </form>
+        }
 
         <div class="bs-stack">
           @for (key of store.mcpKeys(); track key.id) {
@@ -151,7 +153,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
                 </div>
               </div>
 
-              @if (!key.revokedAt) {
+              @if (!key.revokedAt && store.canManageMcp()) {
                 <button
                   type="button"
                   class="bs-btn bs-btn-danger bs-btn-sm"

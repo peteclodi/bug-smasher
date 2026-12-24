@@ -40,6 +40,34 @@ import {
           </div>
         </div>
 
+        @if (store.authPendingNotice(); as pendingMsg) {
+          <div
+            hlmAlert
+            [variant]="alertVariants.Default"
+            class="mb-4 border-amber-500/45 bg-amber-500/10"
+            role="status"
+            data-testid="access-request-pending-banner"
+          >
+            <svg
+              class="mt-0.5 size-4 shrink-0 text-amber-500"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+            <div class="space-y-1">
+              <strong class="block text-sm font-semibold">Access Request Pending</strong>
+              <span class="block text-xs text-muted-foreground">{{ pendingMsg }}</span>
+            </div>
+          </div>
+        }
+
         @if (store.authError(); as err) {
           <div hlmAlert [variant]="alertVariants.Destructive" class="mb-4" role="alert">
             <svg

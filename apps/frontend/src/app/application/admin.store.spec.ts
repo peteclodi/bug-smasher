@@ -15,10 +15,13 @@ import {
   BugSeverity,
   BugStatus,
   McpScope,
+  UserRole,
+  UserStatus,
   WidgetCorner,
   WidgetTheme,
 } from '@bug-smasher/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AdminAuthPort } from '../domain/admin-ports';
 import {
   AdminRoute,
   formatMcpClientConfig,
@@ -258,6 +261,71 @@ describe('AdminStore & Hexagonal Application Layer', () => {
     expect(harness.store.lastPlaygroundExecution()?.formattedPayload).toContain(
       'bug-wasm-panic-001',
     );
+  });
+
+  it('surfaces ACCESS_REQUEST_PENDING notice on sign-in without setting error or session', async () => {
+    const harness = createTestHarness();
+    injector = harness.injector;
+    const authPort = harness.injector.get(AdminAuthPort);
+    vi.spyOn(authPort, 'signInWithGoogle').mockRejectedValue(
+      new AdminApiError(
+        403,
+        'Your access request is pending administrator approval.',
+        'ACCESS_REQUEST_PENDING',
+      ),
+    );
+
+    const ok = await harness.store.signInWithGoogle();
+    expect(ok).toBe(false);
+    expect(harness.store.isAuthenticated()).toBe(false);
+    expect(harness.store.authError()).toBeNull();
+    expect(harness.store.authPendingNotice()).toContain('pending administrator approval');
+  });
+
+  it('approves, rejects, pre-adds, suspends, and reactivates users reactively', async () => {
+    const harness = createTestHarness();
+    injector = harness.injector;
+
+    await harness.store.initializeSession();
+    await flushMicrotasks();
+
+    expect(harness.store.canManageUsers()).toBe(true);
+    expect(harness.store.pendingRequestCount()).toBe(1);
+    expect(harness.store.pendingUsers()[0]?.email).toBe('harry.clodi@gmail.com');
+
+    // Approve Harry as Triager
+    await harness.store.approveUser('usr-pending-harry', UserRole.Triager, ['proj-voxel-engine']);
+    expect(harness.store.pendingRequestCount()).toBe(0);
+    const harry = harness.store.users().find((u) => u.id === 'usr-pending-harry');
+    expect(harry?.status).toBe(UserStatus.Active);
+    expect(harry?.role).toBe(UserRole.Triager);
+    expect(harry?.projectIds).toEqual(['proj-voxel-engine']);
+
+    // Pre-add a Viewer
+    const added = await harness.store.preAddUser({
+      email: 'qa@voxelforge.dev',
+      displayName: 'QA Analyst',
+      role: UserRole.Viewer,
+      projectIds: null,
+    });
+    expect(added).toBe(true);
+    const qa = harness.store.users().find((u) => u.email === 'qa@voxelforge.dev');
+    expect(qa?.status).toBe(UserStatus.Active);
+    expect(qa?.role).toBe(UserRole.Viewer);
+
+    // Suspend and reactivate Sam
+    await harness.store.suspendUser('usr-triager-sam');
+    expect(harness.store.users().find((u) => u.id === 'usr-triager-sam')?.status).toBe(
+      UserStatus.Suspended,
+    );
+    await harness.store.reactivateUser('usr-triager-sam');
+    expect(harness.store.users().find((u) => u.id === 'usr-triager-sam')?.status).toBe(
+      UserStatus.Active,
+    );
+
+    // Reject QA user
+    await harness.store.rejectUser(qa!.id);
+    expect(harness.store.users().find((u) => u.id === qa!.id)?.status).toBe(UserStatus.Rejected);
   });
 });
 

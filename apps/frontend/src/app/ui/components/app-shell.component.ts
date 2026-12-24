@@ -95,32 +95,70 @@ import { ThemeSwitcherComponent } from './theme-switcher.component';
             <span hlmBadge [variant]="badgeVariants.Secondary">{{ store.projects().length }}</span>
           </a>
 
-          <a
-            class="bs-nav-link"
-            [routerLink]="['/', routes.McpConsole]"
-            routerLinkActive="bs-active"
-            ariaCurrentWhenActive="page"
-            data-testid="nav-mcp"
-          >
-            <span class="inline-flex items-center gap-2">
-              <svg
-                class="size-4 shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path
-                  d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"
-                />
-              </svg>
-              <span>MCP Console</span>
-            </span>
-            <span hlmBadge [variant]="badgeVariants.Info">AI</span>
-          </a>
+          @if (store.canReadMcp()) {
+            <a
+              class="bs-nav-link"
+              [routerLink]="['/', routes.McpConsole]"
+              routerLinkActive="bs-active"
+              ariaCurrentWhenActive="page"
+              data-testid="nav-mcp"
+            >
+              <span class="inline-flex items-center gap-2">
+                <svg
+                  class="size-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"
+                  />
+                </svg>
+                <span>MCP Console</span>
+              </span>
+              <span hlmBadge [variant]="badgeVariants.Info">AI</span>
+            </a>
+          }
+
+          @if (store.canReadUsers()) {
+            <a
+              class="bs-nav-link"
+              [routerLink]="['/', routes.Users]"
+              routerLinkActive="bs-active"
+              ariaCurrentWhenActive="page"
+              data-testid="nav-users"
+            >
+              <span class="inline-flex items-center gap-2">
+                <svg
+                  class="size-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+                <span>Users &amp; Roles</span>
+              </span>
+              @if (store.pendingRequestCount() > 0) {
+                <span hlmBadge [variant]="badgeVariants.Warn" data-testid="pending-users-badge">
+                  {{ store.pendingRequestCount() }}
+                </span>
+              } @else {
+                <span hlmBadge [variant]="badgeVariants.Secondary">{{ store.users().length }}</span>
+              }
+            </a>
+          }
         </nav>
 
         <div class="bs-sidebar-footer">
@@ -131,7 +169,10 @@ import { ThemeSwitcherComponent } from './theme-switcher.component';
               <div class="bs-user-name">{{ user.displayName }}</div>
               <div class="bs-user-email" title="Masked for PII safety">{{ user.maskedEmail }}</div>
               <div class="bs-row bs-mt-xs">
-                <span hlmBadge [variant]="badgeVariants.Success">HttpOnly + Memory CSRF</span>
+                <span hlmBadge [variant]="badgeVariants.Info" data-testid="session-role-badge">
+                  {{ user.role }}
+                </span>
+                <span hlmBadge [variant]="badgeVariants.Success">HttpOnly + CSRF</span>
               </div>
             </div>
           }

@@ -17,14 +17,16 @@ import { SnippetPlatform } from '../../domain/view-models';
           snippets.
         </p>
       </div>
-      <button
-        type="button"
-        class="bs-btn bs-btn-primary"
-        data-testid="open-create-project-btn"
-        (click)="openCreateDialog(createDialog)"
-      >
-        + Create Project
-      </button>
+      @if (store.canWriteProjects()) {
+        <button
+          type="button"
+          class="bs-btn bs-btn-primary"
+          data-testid="open-create-project-btn"
+          (click)="openCreateDialog(createDialog)"
+        >
+          + Create Project
+        </button>
+      }
     </header>
 
     <!-- Native Modal Dialog (Modern Web Guidance) -->
@@ -172,14 +174,16 @@ import { SnippetPlatform } from '../../domain/view-models';
               <span class="bs-label">Active Ingest Key Prefix</span>
               <code data-testid="active-ingest-prefix">{{ activeProj.ingestKeyPrefix }}******</code>
             </div>
-            <button
-              type="button"
-              class="bs-btn bs-btn-danger bs-btn-sm"
-              data-testid="rotate-ingest-key-btn"
-              (click)="store.rotateActiveProjectIngestKey()"
-            >
-              Rotate Ingest Key
-            </button>
+            @if (store.canWriteProjects()) {
+              <button
+                type="button"
+                class="bs-btn bs-btn-danger bs-btn-sm"
+                data-testid="rotate-ingest-key-btn"
+                (click)="store.rotateActiveProjectIngestKey()"
+              >
+                Rotate Ingest Key
+              </button>
+            }
           </div>
 
           <div class="bs-stack bs-gap-sm">
@@ -200,25 +204,27 @@ import { SnippetPlatform } from '../../domain/view-models';
               }
             </div>
 
-            <div class="bs-row">
-              <input
-                type="url"
-                class="bs-input bs-mono bs-flex-1"
-                aria-label="New allowed origin URL"
-                placeholder="https://app.example.com"
-                data-testid="new-origin-input"
-                [ngModel]="draftOrigin()"
-                (ngModelChange)="draftOrigin.set($event)"
-              />
-              <button
-                type="button"
-                class="bs-btn"
-                data-testid="add-origin-btn"
-                (click)="onAddOrigin()"
-              >
-                Add Origin
-              </button>
-            </div>
+            @if (store.canWriteProjects()) {
+              <div class="bs-row">
+                <input
+                  type="url"
+                  class="bs-input bs-mono bs-flex-1"
+                  aria-label="New allowed origin URL"
+                  placeholder="https://app.example.com"
+                  data-testid="new-origin-input"
+                  [ngModel]="draftOrigin()"
+                  (ngModelChange)="draftOrigin.set($event)"
+                />
+                <button
+                  type="button"
+                  class="bs-btn"
+                  data-testid="add-origin-btn"
+                  (click)="onAddOrigin()"
+                >
+                  Add Origin
+                </button>
+              </div>
+            }
           </div>
         </section>
 
@@ -228,14 +234,16 @@ import { SnippetPlatform } from '../../domain/view-models';
             <h2 id="widget-config-heading" class="bs-card-title">
               Live Capture Widget Configurator
             </h2>
-            <button
-              type="button"
-              class="bs-btn bs-btn-primary bs-btn-sm"
-              data-testid="save-widget-config-btn"
-              (click)="store.saveDraftWidgetConfig()"
-            >
-              Save Config
-            </button>
+            @if (store.canWriteProjects()) {
+              <button
+                type="button"
+                class="bs-btn bs-btn-primary bs-btn-sm"
+                data-testid="save-widget-config-btn"
+                (click)="store.saveDraftWidgetConfig()"
+              >
+                Save Config
+              </button>
+            }
           </div>
 
           <div class="bs-grid-3">

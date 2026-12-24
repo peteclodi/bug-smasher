@@ -9,6 +9,7 @@ import {
   BugPlatform,
   BugSeverity,
   BugStatus,
+  UserRole,
   type IngestBugResponse,
 } from '@bug-smasher/shared';
 import { sha256Hex } from '../apps/backend/src/index.js';
@@ -734,5 +735,98 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       );
       expect(finalizeElfRes.status).toBe(400);
     }
+  });
+
+  test('6. RBAC & Access Request Flow: pending request -> Admin UI approval as Triager -> scoped access -> suspend revokes live session', async ({
+    page,
+  }) => {
+    const diag = await attachDiagnosticsTracker(page);
+
+    const attemptLogin = async (
+      idToken: string,
+    ): Promise<{ status: number; body: Record<string, unknown>; cookieHeader: string }> => {
+      const csrfRes = await fetch(`${cluster.apiUrl}/api/auth/csrf`);
+      const { csrfToken } = (await csrfRes.json()) as { csrfToken: string };
+      const preCookies = csrfRes.headers
+        .getSetCookie()
+        .map((c) => c.split(';')[0])
+        .join('; ');
+      const res = await fetch(`${cluster.apiUrl}/api/auth/session`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: preCookies,
+          'X-CSRF-Token': csrfToken,
+        },
+        body: JSON.stringify({ idToken }),
+      });
+      const body = (await res.json()) as Record<string, unknown>;
+      const cookieHeader = res.headers
+        .getSetCookie()
+        .map((c) => c.split(';')[0])
+        .join('; ');
+      return { status: res.status, body, cookieHeader };
+    };
+
+    // Step 1: Harry attempts sign-in -> 403 ACCESS_REQUEST_PENDING with no session cookie
+    const pendingAttempt = await attemptLogin('dev-user:harry.clodi@gmail.com');
+    expect(pendingAttempt.status).toBe(403);
+    expect((pendingAttempt.body['error'] as { code: string }).code).toBe('ACCESS_REQUEST_PENDING');
+    expect(pendingAttempt.cookieHeader).not.toContain('bs_session=');
+
+    // Step 2: Admin signs in, sees pending badge on nav-users, opens /users, and approves Harry as Triager
+    const harryUid = `devu_${Buffer.from('harry.clodi@gmail.com', 'utf8').toString('hex').slice(0, 16)}`;
+    await page.goto(`${cluster.adminUrl}/login`);
+    await page.getByTestId('dev-signin-btn').click();
+    await expect(page.getByTestId('pending-users-badge')).toHaveText('1');
+
+    await page.getByTestId('nav-users').click();
+    await expect(page.getByTestId('pending-requests-section')).toContainText(
+      'harry.clodi@gmail.com',
+    );
+    await page.getByTestId(`approve-role-${harryUid}`).selectOption(UserRole.Triager);
+    await page.getByTestId(`approve-user-${harryUid}`).click();
+    await expect(page.getByTestId('users-notice')).toContainText(
+      'Approved harry.clodi@gmail.com as triager.',
+    );
+
+    // Step 3: Harry signs in successfully (201), reads bugs (200), denied /users & project creation (403)
+    const harrySession = await attemptLogin('dev-user:harry.clodi@gmail.com');
+    expect(harrySession.status).toBe(201);
+
+    const harryBugsRes = await fetch(`${cluster.apiUrl}/api/v1/bugs`, {
+      headers: { Cookie: harrySession.cookieHeader },
+    });
+    expect(harryBugsRes.status).toBe(200);
+
+    const harryUsersRes = await fetch(`${cluster.apiUrl}/api/v1/users`, {
+      headers: { Cookie: harrySession.cookieHeader },
+    });
+    expect(harryUsersRes.status).toBe(403);
+
+    const harryCsrf = String(harrySession.body['csrfToken'] ?? '');
+    const harryCreateProjRes = await fetch(`${cluster.apiUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: harrySession.cookieHeader,
+        'X-CSRF-Token': harryCsrf,
+      },
+      body: JSON.stringify({ name: 'Triager Blocked Project', platform: BugPlatform.Web }),
+    });
+    expect(harryCreateProjRes.status).toBe(403);
+
+    // Step 4: Admin suspends Harry via UI -> live session immediately gets 401 on /api/auth/me
+    await page.getByTestId(`suspend-user-${harryUid}`).click();
+    await expect(page.getByTestId('users-notice')).toContainText(
+      'Suspended harry.clodi@gmail.com and revoked active sessions.',
+    );
+
+    const meAfterSuspend = await fetch(`${cluster.apiUrl}/api/auth/me`, {
+      headers: { Cookie: harrySession.cookieHeader },
+    });
+    expect(meAfterSuspend.status).toBe(401);
+
+    await assertZeroBrowserErrors(page, diag);
   });
 });

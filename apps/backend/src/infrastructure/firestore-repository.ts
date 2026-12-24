@@ -5,7 +5,14 @@ import {
   type Query,
   type Settings,
 } from '@google-cloud/firestore';
-import type { ArtifactRef, AuditLogEntry, BugComment, BugReport } from '@bug-smasher/shared';
+import type {
+  ArtifactRef,
+  AuditLogEntry,
+  BugComment,
+  BugReport,
+  UserRecord,
+  UserStatus,
+} from '@bug-smasher/shared';
 import type {
   BugRepositoryPort,
   BugSearchFilter,
@@ -23,6 +30,7 @@ const TELEMETRY_DOC_ID = 'latest';
 const COLLECTION_MCP_KEYS = 'mcpKeys';
 const COLLECTION_AUDIT_LOGS = 'auditLogs';
 const COLLECTION_SESSIONS = 'sessions';
+const COLLECTION_USERS = 'users';
 
 function bugHasWasmError(bug: BugReport): boolean {
   if (!bug.wasmDiagnostics) {
@@ -349,5 +357,47 @@ export class FirestoreBugRepository implements BugRepositoryPort {
       }
     }
     await batch.commit();
+  }
+
+  public async upsertUser(user: UserRecord): Promise<UserRecord> {
+    await this.db.collection(COLLECTION_USERS).doc(user.id).set(stripUndefined(user));
+    return user;
+  }
+
+  public async getUserById(id: string): Promise<UserRecord | null> {
+    const snap = await this.db.collection(COLLECTION_USERS).doc(id).get();
+    return snap.exists ? (snap.data() as UserRecord) : null;
+  }
+
+  public async getUserByUid(uid: string): Promise<UserRecord | null> {
+    const snap = await this.db.collection(COLLECTION_USERS).where('uid', '==', uid).limit(1).get();
+    const doc = snap.docs[0];
+    return doc ? (doc.data() as UserRecord) : null;
+  }
+
+  public async getUserByEmail(email: string): Promise<UserRecord | null> {
+    const normalized = email.trim().toLowerCase();
+    const snap = await this.db
+      .collection(COLLECTION_USERS)
+      .where('email', '==', normalized)
+      .limit(1)
+      .get();
+    const doc = snap.docs[0];
+    return doc ? (doc.data() as UserRecord) : null;
+  }
+
+  public async listUsers(status?: UserStatus): Promise<UserRecord[]> {
+    let query: Query<DocumentData> = this.db.collection(COLLECTION_USERS);
+    if (status) {
+      query = query.where('status', '==', status);
+    }
+    const snap = await query.get();
+    return snap.docs
+      .map((doc) => doc.data() as UserRecord)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  public async deleteUserById(id: string): Promise<void> {
+    await this.db.collection(COLLECTION_USERS).doc(id).delete();
   }
 }

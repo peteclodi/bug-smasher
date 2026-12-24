@@ -84,3 +84,29 @@ export enum WidgetTheme {
   Light = 'light',
   Auto = 'auto',
 }
+
+export enum UserRole {
+  Admin = 'admin',
+  Triager = 'triager',
+  Viewer = 'viewer',
+}
+
+export enum UserStatus {
+  Active = 'active',
+  Pending = 'pending',
+  Suspended = 'suspended',
+  Rejected = 'rejected',
+}
+
+export enum Permission {
+  BugsRead = 'bugs:read',
+  BugsTriage = 'bugs:triage',
+  BugsComment = 'bugs:comment',
+  ProjectsRead = 'projects:read',
+  ProjectsWrite = 'projects:write',
+  McpKeysRead = 'mcp_keys:read',
+  McpKeysWrite = 'mcp_keys:write',
+  McpPlaygroundInvoke = 'mcp_playground:invoke',
+  UsersRead = 'users:read',
+  UsersManage = 'users:manage',
+}

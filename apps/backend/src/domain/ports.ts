@@ -12,7 +12,11 @@ import type {
   McpKeySummary,
   McpScope,
   NetworkLogEntry,
+  Permission,
   Project,
+  UserRecord,
+  UserRole,
+  UserStatus,
   WidgetConfig,
 } from '@bug-smasher/shared';
 
@@ -25,6 +29,7 @@ export enum SnippetTarget {
 
 export enum AppErrorCode {
   Unauthorized = 'UNAUTHORIZED',
+  AccessRequestPending = 'ACCESS_REQUEST_PENDING',
   Forbidden = 'FORBIDDEN',
   NotFound = 'NOT_FOUND',
   BadRequest = 'BAD_REQUEST',
@@ -46,10 +51,22 @@ export class AppError extends Error {
   }
 }
 
-export interface AuthenticatedUser {
+export interface VerifiedIdentity {
   uid: string;
   email: string;
   displayName: string;
+  isBootstrapAdmin: boolean;
+}
+
+export interface AuthenticatedUser {
+  uid: string;
+  userId: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  status: UserStatus;
+  projectIds: string[] | null;
+  permissions: Permission[];
   isAdmin: boolean;
 }
 
@@ -209,6 +226,13 @@ export interface BugRepositoryPort {
   getSession(sessionId: string): Promise<SessionRecord | null>;
   revokeSession(sessionId: string, revokedAt: string): Promise<void>;
   revokeAllUserSessions(uid: string, revokedAt: string): Promise<void>;
+
+  upsertUser(user: UserRecord): Promise<UserRecord>;
+  getUserById(id: string): Promise<UserRecord | null>;
+  getUserByUid(uid: string): Promise<UserRecord | null>;
+  getUserByEmail(email: string): Promise<UserRecord | null>;
+  listUsers(status?: UserStatus): Promise<UserRecord[]>;
+  deleteUserById(id: string): Promise<void>;
 }
 
 export interface ArtifactStoragePort {
@@ -221,5 +245,5 @@ export interface ArtifactStoragePort {
 }
 
 export interface AuthVerifierPort {
-  verifyIdToken(token: string): Promise<AuthenticatedUser>;
+  verifyIdToken(token: string): Promise<VerifiedIdentity>;
 }

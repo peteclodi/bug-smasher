@@ -3,8 +3,8 @@ import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import {
   AppError,
   AppErrorCode,
-  type AuthenticatedUser,
   type AuthVerifierPort,
+  type VerifiedIdentity,
 } from '../domain/ports.js';
 
 export interface FirebaseAuthVerifierOptions {
@@ -55,7 +55,7 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
     this.logWarn = options?.logWarn ?? ((msg: string) => console.warn(msg));
   }
 
-  public async verifyIdToken(token: string): Promise<AuthenticatedUser> {
+  public async verifyIdToken(token: string): Promise<VerifiedIdentity> {
     if (!token || token.trim().length === 0) {
       throw new AppError(401, AppErrorCode.Unauthorized, 'Missing identity token');
     }
@@ -64,32 +64,25 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
       const decoded = this.verifyTokenFn
         ? await this.verifyTokenFn(token, this.checkRevoked)
         : await getAuth(this.getOrInitApp()).verifyIdToken(token, this.checkRevoked);
-      const email = typeof decoded.email === 'string' ? decoded.email : '';
+      const email = typeof decoded.email === 'string' ? decoded.email.trim().toLowerCase() : '';
       const displayName =
-        typeof decoded.name === 'string' && decoded.name.length > 0
-          ? decoded.name
+        typeof decoded.name === 'string' && decoded.name.trim().length > 0
+          ? decoded.name.trim()
           : email || decoded.uid;
       const isAdminClaim = decoded.admin === true;
-      const isAdminEmail = email.length > 0 && this.adminEmails.has(email.toLowerCase());
+      const isAdminEmail = email.length > 0 && this.adminEmails.has(email);
       const allowLocalDev =
         this.allowUnlistedLocalDevAdmin &&
         process.env.NODE_ENV !== 'production' &&
         this.adminEmails.size === 0 &&
         email.length > 0;
-      const isAdmin = isAdminClaim || isAdminEmail || allowLocalDev;
-
-      if (!isAdmin) {
-        this.logWarn(
-          `[bug-smasher-api] Firebase auth rejected non-admin account (uid=${decoded.uid})`,
-        );
-        throw new AppError(403, AppErrorCode.Forbidden, 'User does not have admin privileges');
-      }
+      const isBootstrapAdmin = isAdminClaim || isAdminEmail || allowLocalDev;
 
       return {
         uid: decoded.uid,
         email,
         displayName,
-        isAdmin,
+        isBootstrapAdmin,
       };
     } catch (err) {
       if (err instanceof AppError) {
@@ -125,28 +118,37 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
 }
 
 export interface LocalDevAuthOptions {
-  tokens?: Record<string, AuthenticatedUser>;
+  tokens?: Record<string, VerifiedIdentity>;
   allowDevPrefix?: boolean;
 }
 
+const DEV_ADMIN_PREFIX = 'dev-admin:';
+const DEV_USER_PREFIX = 'dev-user:';
+
 export class LocalDevAuthVerifier implements AuthVerifierPort {
-  private readonly tokens: Map<string, AuthenticatedUser>;
+  private readonly tokens: Map<string, VerifiedIdentity>;
   private readonly allowDevPrefix: boolean;
 
   public constructor(options?: LocalDevAuthOptions) {
     if (process.env.NODE_ENV === 'production') {
       throw new Error('LocalDevAuthVerifier is strictly disabled when NODE_ENV === "production"');
     }
-    this.tokens = new Map<string, AuthenticatedUser>(Object.entries(options?.tokens ?? {}));
+    this.tokens = new Map<string, VerifiedIdentity>(Object.entries(options?.tokens ?? {}));
     this.allowDevPrefix = options?.allowDevPrefix ?? true;
   }
 
   public canHandleToken(token: string): boolean {
     const trimmed = token.trim();
-    return this.tokens.has(trimmed) || (this.allowDevPrefix && trimmed.startsWith('dev-admin:'));
+    if (this.tokens.has(trimmed)) {
+      return true;
+    }
+    return (
+      this.allowDevPrefix &&
+      (trimmed.startsWith(DEV_ADMIN_PREFIX) || trimmed.startsWith(DEV_USER_PREFIX))
+    );
   }
 
-  public async verifyIdToken(token: string): Promise<AuthenticatedUser> {
+  public async verifyIdToken(token: string): Promise<VerifiedIdentity> {
     if (process.env.NODE_ENV === 'production') {
       throw new AppError(500, AppErrorCode.InternalError, 'Local dev auth verifier disabled');
     }
@@ -157,14 +159,11 @@ export class LocalDevAuthVerifier implements AuthVerifierPort {
 
     const configured = this.tokens.get(trimmed);
     if (configured) {
-      if (!configured.isAdmin) {
-        throw new AppError(403, AppErrorCode.Forbidden, 'User does not have admin privileges');
-      }
       return configured;
     }
 
-    if (this.allowDevPrefix && trimmed.startsWith('dev-admin:')) {
-      const email = trimmed.slice('dev-admin:'.length).trim();
+    if (this.allowDevPrefix && trimmed.startsWith(DEV_ADMIN_PREFIX)) {
+      const email = trimmed.slice(DEV_ADMIN_PREFIX.length).trim().toLowerCase();
       if (!email || !email.includes('@')) {
         throw new AppError(401, AppErrorCode.Unauthorized, 'Invalid local dev token format');
       }
@@ -172,7 +171,20 @@ export class LocalDevAuthVerifier implements AuthVerifierPort {
         uid: `dev_${Buffer.from(email, 'utf8').toString('hex').slice(0, 16)}`,
         email,
         displayName: email.split('@')[0] ?? 'Local Admin',
-        isAdmin: true,
+        isBootstrapAdmin: true,
+      };
+    }
+
+    if (this.allowDevPrefix && trimmed.startsWith(DEV_USER_PREFIX)) {
+      const email = trimmed.slice(DEV_USER_PREFIX.length).trim().toLowerCase();
+      if (!email || !email.includes('@')) {
+        throw new AppError(401, AppErrorCode.Unauthorized, 'Invalid local dev token format');
+      }
+      return {
+        uid: `devu_${Buffer.from(email, 'utf8').toString('hex').slice(0, 16)}`,
+        email,
+        displayName: email.split('@')[0] ?? 'Local User',
+        isBootstrapAdmin: false,
       };
     }
 
@@ -199,7 +211,7 @@ export class HybridLocalDevAuthVerifier implements AuthVerifierPort {
     this.firebase = options.firebase;
   }
 
-  public async verifyIdToken(token: string): Promise<AuthenticatedUser> {
+  public async verifyIdToken(token: string): Promise<VerifiedIdentity> {
     if (process.env.NODE_ENV === 'production') {
       throw new AppError(500, AppErrorCode.InternalError, 'Hybrid local dev auth disabled');
     }

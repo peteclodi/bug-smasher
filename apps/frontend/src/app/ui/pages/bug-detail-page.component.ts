@@ -76,6 +76,7 @@ interface KeyValuePair {
               id="detail-severity"
               class="bs-select"
               data-testid="detail-severity-select"
+              [disabled]="!store.canTriageBugs()"
               [ngModel]="bug.severity"
               (ngModelChange)="onSeverityChange(bug.id, $event)"
             >
@@ -91,6 +92,7 @@ interface KeyValuePair {
               id="detail-status"
               class="bs-select"
               data-testid="detail-status-select"
+              [disabled]="!store.canTriageBugs()"
               [ngModel]="bug.status"
               (ngModelChange)="onStatusChange(bug.id, $event)"
             >
@@ -562,32 +564,34 @@ interface KeyValuePair {
                   }
                 </div>
 
-                <form class="bs-stack" (ngSubmit)="onCommentSubmit()">
-                  <div class="bs-field">
-                    <label class="bs-label" for="new-comment-body">
-                      Add Triage Comment / Engineering Note
-                    </label>
-                    <textarea
-                      id="new-comment-body"
-                      name="commentBody"
-                      class="bs-textarea"
-                      data-testid="comment-input"
-                      placeholder="Document reproduction findings or fix PR..."
-                      [ngModel]="draftComment()"
-                      (ngModelChange)="draftComment.set($event)"
-                    ></textarea>
-                  </div>
-                  <div>
-                    <button
-                      type="submit"
-                      class="bs-btn bs-btn-primary"
-                      data-testid="comment-submit-btn"
-                      [disabled]="store.commentSubmitting() || !draftComment().trim()"
-                    >
-                      Post Triage Comment
-                    </button>
-                  </div>
-                </form>
+                @if (store.canCommentBugs()) {
+                  <form class="bs-stack" (ngSubmit)="onCommentSubmit()">
+                    <div class="bs-field">
+                      <label class="bs-label" for="new-comment-body">
+                        Add Triage Comment / Engineering Note
+                      </label>
+                      <textarea
+                        id="new-comment-body"
+                        name="commentBody"
+                        class="bs-textarea"
+                        data-testid="comment-input"
+                        placeholder="Document reproduction findings or fix PR..."
+                        [ngModel]="draftComment()"
+                        (ngModelChange)="draftComment.set($event)"
+                      ></textarea>
+                    </div>
+                    <div>
+                      <button
+                        type="submit"
+                        class="bs-btn bs-btn-primary"
+                        data-testid="comment-submit-btn"
+                        [disabled]="store.commentSubmitting() || !draftComment().trim()"
+                      >
+                        Post Triage Comment
+                      </button>
+                    </div>
+                  </form>
+                }
               </div>
             }
           }

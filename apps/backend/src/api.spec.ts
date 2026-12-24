@@ -16,10 +16,13 @@ import {
   BugStatus,
   CaptureTargetKind,
   LogLevel,
+  UserRole,
+  UserStatus,
   type BugComment,
   type BugReport,
   type IngestBugResponse,
   type ProjectWithKey,
+  type UserRecord,
 } from '@bug-smasher/shared';
 import {
   AppError,
@@ -57,8 +60,13 @@ function extractCookiePairs(setCookies: string[]): string {
     .join('; ');
 }
 
-async function loginAsAdmin(baseUrl: string): Promise<{
-  session: AdminSession;
+async function loginWithToken(
+  baseUrl: string,
+  idToken: string,
+): Promise<{
+  status: number;
+  body: Record<string, unknown>;
+  session: AdminSession | null;
   rawSetCookies: string[];
 }> {
   const csrfRes = await fetch(`${baseUrl}/api/auth/csrf`);
@@ -73,17 +81,33 @@ async function loginAsAdmin(baseUrl: string): Promise<{
       Cookie: preCookies,
       'X-CSRF-Token': csrfData.csrfToken,
     },
-    body: JSON.stringify({ idToken: 'dev-admin:admin@bugsmasher.local' }),
+    body: JSON.stringify({ idToken }),
   });
-  expect(loginRes.status).toBe(201);
-  const loginData = (await loginRes.json()) as { csrfToken: string };
+  const body = (await loginRes.json()) as Record<string, unknown>;
   const rawSetCookies = loginRes.headers.getSetCookie();
+  if (loginRes.status !== 201) {
+    return { status: loginRes.status, body, session: null, rawSetCookies };
+  }
   return {
+    status: loginRes.status,
+    body,
     session: {
       cookieHeader: extractCookiePairs(rawSetCookies),
-      csrfToken: loginData.csrfToken,
+      csrfToken: String(body['csrfToken'] ?? ''),
     },
     rawSetCookies,
+  };
+}
+
+async function loginAsAdmin(baseUrl: string): Promise<{
+  session: AdminSession;
+  rawSetCookies: string[];
+}> {
+  const res = await loginWithToken(baseUrl, 'dev-admin:admin@bugsmasher.local');
+  expect(res.status).toBe(201);
+  return {
+    session: res.session!,
+    rawSetCookies: res.rawSetCookies,
   };
 }
 
@@ -728,12 +752,302 @@ describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () =
   });
 });
 
+describe('RBAC, Access Requests & Session Revocation', () => {
+  let tmpDir: string;
+  let storage: LocalFsArtifactStorage;
+  let repository: InMemoryBugRepository;
+  let app: FastifyInstance;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bug-smasher-rbac-test-'));
+    const uploadSecret = crypto.randomBytes(32).toString('hex');
+    const sessionSecret = crypto.randomBytes(32).toString('hex');
+
+    repository = new InMemoryBugRepository();
+    storage = new LocalFsArtifactStorage({
+      sandboxDir: tmpDir,
+      uploadTokenSecret: uploadSecret,
+    });
+
+    app = await createApp({
+      repository,
+      storage,
+      authVerifier: new LocalDevAuthVerifier(),
+      config: {
+        sessionSecret,
+        uploadTokenSecret: uploadSecret,
+        publicBaseUrl: 'http://127.0.0.1:0',
+        cookieSecure: false,
+        adminAllowedOrigins: ['http://127.0.0.1:4200'],
+        rateLimitMax: 200,
+        rateLimitWindowMs: 60_000,
+      },
+    });
+
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const addr = app.server.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  afterEach(async () => {
+    await app.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('queues unknown user login as idempotent pending access request without setting session cookies', async () => {
+    const first = await loginWithToken(baseUrl, 'dev-user:harry.clodi@gmail.com');
+    expect(first.status).toBe(403);
+    expect((first.body['error'] as { code: string }).code).toBe('ACCESS_REQUEST_PENDING');
+    expect(first.rawSetCookies.some((c) => c.startsWith('bs_session='))).toBe(false);
+    expect(first.rawSetCookies.some((c) => c.startsWith('__Host-bs_session='))).toBe(false);
+
+    const second = await loginWithToken(baseUrl, 'dev-user:harry.clodi@gmail.com');
+    expect(second.status).toBe(403);
+    expect((second.body['error'] as { code: string }).code).toBe('ACCESS_REQUEST_PENDING');
+
+    const { session: admin } = await loginAsAdmin(baseUrl);
+    const listRes = await fetch(`${baseUrl}/api/v1/users?status=pending`, {
+      headers: { Cookie: admin.cookieHeader },
+    });
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { users: UserRecord[] };
+    expect(listBody.users).toHaveLength(1);
+    expect(listBody.users[0]?.email).toBe('harry.clodi@gmail.com');
+    expect(listBody.users[0]?.status).toBe(UserStatus.Pending);
+    expect(listBody.users[0]?.attemptCount).toBe(2);
+  });
+
+  it('approves pending user as project-scoped Triager and enforces role & project boundaries', async () => {
+    const { session: admin } = await loginAsAdmin(baseUrl);
+
+    const projARes = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+      body: JSON.stringify({ name: 'Scoped App A', platform: BugPlatform.Wasm }),
+    });
+    const projA = (await projARes.json()) as ProjectWithKey;
+
+    const projBRes = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+      body: JSON.stringify({ name: 'Restricted App B', platform: BugPlatform.Web }),
+    });
+    const projB = (await projBRes.json()) as ProjectWithKey;
+
+    // Seed one bug in each project
+    const ingestBug = async (key: string, title: string): Promise<string> => {
+      const res = await fetch(`${baseUrl}/api/v1/ingest/bugs`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Bug-Smasher-Key': key,
+        },
+        body: JSON.stringify({
+          title,
+          description: 'desc',
+          severity: BugSeverity.Medium,
+          platform: BugPlatform.Web,
+          environment: { platform: BugPlatform.Web },
+          artifacts: [],
+        }),
+      });
+      expect(res.status).toBe(201);
+      return ((await res.json()) as IngestBugResponse).bugId;
+    };
+    const bugA = await ingestBug(projA.ingestKey, 'Bug in A');
+    const bugB = await ingestBug(projB.ingestKey, 'Bug in B');
+
+    // Harry triggers access request
+    const reqLogin = await loginWithToken(baseUrl, 'dev-user:harry.clodi@gmail.com');
+    expect(reqLogin.status).toBe(403);
+
+    const usersRes = await fetch(`${baseUrl}/api/v1/users?status=pending`, {
+      headers: { Cookie: admin.cookieHeader },
+    });
+    const pending = ((await usersRes.json()) as { users: UserRecord[] }).users[0]!;
+
+    // Approve Harry as Triager scoped only to projA
+    const approveRes = await fetch(`${baseUrl}/api/v1/users/${pending.id}/approve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+      body: JSON.stringify({
+        role: UserRole.Triager,
+        projectIds: [projA.id],
+      }),
+    });
+    expect(approveRes.status).toBe(200);
+    const approved = (await approveRes.json()) as UserRecord;
+    expect(approved.status).toBe(UserStatus.Active);
+    expect(approved.role).toBe(UserRole.Triager);
+    expect(approved.projectIds).toEqual([projA.id]);
+
+    // Harry logs in successfully
+    const harryLogin = await loginWithToken(baseUrl, 'dev-user:harry.clodi@gmail.com');
+    expect(harryLogin.status).toBe(201);
+    const harry = harryLogin.session!;
+
+    // Scoped list only returns projA bug
+    const bugsRes = await fetch(`${baseUrl}/api/v1/bugs`, {
+      headers: { Cookie: harry.cookieHeader },
+    });
+    expect(bugsRes.status).toBe(200);
+    const bugsList = (await bugsRes.json()) as { bugs: BugReport[] };
+    expect(bugsList.bugs.map((b) => b.id)).toEqual([bugA]);
+
+    // Can triage bug in projA
+    const triageA = await fetch(`${baseUrl}/api/v1/bugs/${bugA}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: harry.cookieHeader,
+        'X-CSRF-Token': harry.csrfToken,
+      },
+      body: JSON.stringify({ status: BugStatus.InProgress }),
+    });
+    expect(triageA.status).toBe(200);
+
+    // Blocked (403) from bug in projB
+    const getBugB = await fetch(`${baseUrl}/api/v1/bugs/${bugB}`, {
+      headers: { Cookie: harry.cookieHeader },
+    });
+    expect(getBugB.status).toBe(403);
+
+    // Blocked (403) from admin-only user management and project creation
+    const usersDenied = await fetch(`${baseUrl}/api/v1/users`, {
+      headers: { Cookie: harry.cookieHeader },
+    });
+    expect(usersDenied.status).toBe(403);
+
+    const createProjDenied = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: harry.cookieHeader,
+        'X-CSRF-Token': harry.csrfToken,
+      },
+      body: JSON.stringify({ name: 'Unauthorized App', platform: BugPlatform.Web }),
+    });
+    expect(createProjDenied.status).toBe(403);
+  });
+
+  it('pre-adds an invited user, binds uid on first login, and revokes live sessions on suspend', async () => {
+    const { session: admin } = await loginAsAdmin(baseUrl);
+
+    const preAddRes = await fetch(`${baseUrl}/api/v1/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+      body: JSON.stringify({
+        email: 'invited@example.com',
+        displayName: 'Invited Viewer',
+        role: UserRole.Viewer,
+        projectIds: null,
+      }),
+    });
+    expect(preAddRes.status).toBe(201);
+    const invite = (await preAddRes.json()) as UserRecord;
+    expect(invite.id.startsWith('invite_')).toBe(true);
+    expect(invite.uid).toBeNull();
+
+    // First login binds uid and replaces invite_* doc
+    const invitedLogin = await loginWithToken(baseUrl, 'dev-user:invited@example.com');
+    expect(invitedLogin.status).toBe(201);
+    const invited = invitedLogin.session!;
+
+    const allUsersRes = await fetch(`${baseUrl}/api/v1/users`, {
+      headers: { Cookie: admin.cookieHeader },
+    });
+    const allUsers = ((await allUsersRes.json()) as { users: UserRecord[] }).users;
+    const bound = allUsers.find((u) => u.email === 'invited@example.com');
+    expect(bound).toBeDefined();
+    expect(bound!.id.startsWith('invite_')).toBe(false);
+    expect(bound!.uid).toBe(bound!.id);
+
+    // Confirm live session works before suspend
+    const meBefore = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: invited.cookieHeader },
+    });
+    expect(meBefore.status).toBe(200);
+
+    // Suspend user -> live session immediately gets 401 and re-login gets 403
+    const suspendRes = await fetch(`${baseUrl}/api/v1/users/${bound!.id}/suspend`, {
+      method: 'POST',
+      headers: {
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+    });
+    expect(suspendRes.status).toBe(200);
+
+    const meAfter = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: invited.cookieHeader },
+    });
+    expect(meAfter.status).toBe(401);
+
+    const relogin = await loginWithToken(baseUrl, 'dev-user:invited@example.com');
+    expect(relogin.status).toBe(403);
+  });
+
+  it('prevents demoting, suspending, or rejecting the last remaining active Admin (409 Conflict)', async () => {
+    const { session: admin } = await loginAsAdmin(baseUrl);
+    const listRes = await fetch(`${baseUrl}/api/v1/users`, {
+      headers: { Cookie: admin.cookieHeader },
+    });
+    const users = ((await listRes.json()) as { users: UserRecord[] }).users;
+    expect(users).toHaveLength(1);
+    const soleAdmin = users[0]!;
+
+    const demoteRes = await fetch(`${baseUrl}/api/v1/users/${soleAdmin.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+      body: JSON.stringify({ role: UserRole.Triager }),
+    });
+    expect(demoteRes.status).toBe(409);
+
+    const suspendRes = await fetch(`${baseUrl}/api/v1/users/${soleAdmin.id}/suspend`, {
+      method: 'POST',
+      headers: {
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+    });
+    expect(suspendRes.status).toBe(409);
+
+    const rejectRes = await fetch(`${baseUrl}/api/v1/users/${soleAdmin.id}/reject`, {
+      method: 'POST',
+      headers: {
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+    });
+    expect(rejectRes.status).toBe(409);
+  });
+});
+
 describe('FirebaseAuthVerifier error diagnostics & RBAC', () => {
-  it('accepts allow-listed admin email and rejects non-admin with 403', async () => {
-    const warnings: string[] = [];
+  it('flags allow-listed admin email with isBootstrapAdmin=true and non-listed email with isBootstrapAdmin=false', async () => {
     const verifier = new FirebaseAuthVerifier({
       adminEmails: ['pete.clodi@gmail.com'],
-      logWarn: (msg) => warnings.push(msg),
       verifyTokenFn: async (token) =>
         ({
           uid: token === 'admin-tok' ? 'uid_admin' : 'uid_user',
@@ -743,13 +1057,12 @@ describe('FirebaseAuthVerifier error diagnostics & RBAC', () => {
     });
 
     const admin = await verifier.verifyIdToken('admin-tok');
-    expect(admin.isAdmin).toBe(true);
+    expect(admin.isBootstrapAdmin).toBe(true);
     expect(admin.email).toBe('pete.clodi@gmail.com');
 
-    await expect(verifier.verifyIdToken('guest-tok')).rejects.toMatchObject({
-      statusCode: 403,
-    } satisfies Partial<AppError>);
-    expect(warnings.some((w) => w.includes('non-admin'))).toBe(true);
+    const guest = await verifier.verifyIdToken('guest-tok');
+    expect(guest.isBootstrapAdmin).toBe(false);
+    expect(guest.email).toBe('guest@example.com');
   });
 
   it('maps backend IAM permission failure to 503 and revoked/expired tokens to 401 with safe logs', async () => {
@@ -850,7 +1163,7 @@ describe('FirebaseAuthVerifier error diagnostics & RBAC', () => {
     const devUser = await allowLocal.verifyIdToken('jwt-token');
     expect(observedCheckRevoked).toEqual([false]);
     expect(devUser.email).toBe('developer@example.com');
-    expect(devUser.isAdmin).toBe(true);
+    expect(devUser.isBootstrapAdmin).toBe(true);
 
     const strictList = new FirebaseAuthVerifier({
       adminEmails: ['pete.clodi@gmail.com'],
@@ -860,9 +1173,9 @@ describe('FirebaseAuthVerifier error diagnostics & RBAC', () => {
       verifyTokenFn: async () => makeDecodedToken('other-uid', 'not-admin@example.com'),
     });
 
-    await expect(strictList.verifyIdToken('jwt-token')).rejects.toMatchObject({
-      statusCode: 403,
-    } satisfies Partial<AppError>);
+    const nonBootstrap = await strictList.verifyIdToken('jwt-token');
+    expect(nonBootstrap.email).toBe('not-admin@example.com');
+    expect(nonBootstrap.isBootstrapAdmin).toBe(false);
   });
 
   it('routes dev-admin tokens to LocalDevAuthVerifier and JWT tokens to FirebaseAuthVerifier', async () => {

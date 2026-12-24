@@ -11,9 +11,14 @@ import {
   BugPlatform,
   BugSeverity,
   BugStatus,
+  canAccessProject,
   CommentAuthorType,
+  hasPermission,
   MAX_ARTIFACT_BYTES,
   McpScope,
+  Permission,
+  UserRole,
+  UserStatus,
   WidgetConfigSchema,
 } from '@bug-smasher/shared';
 import {
@@ -62,6 +67,7 @@ import {
   sanitizeDownloadFilename,
   type AuditActor,
 } from './application/bug-service.js';
+import { UserService } from './application/user-service.js';
 import {
   handleMcpHttpRequest,
   invokeMcpToolForAdmin,
@@ -137,6 +143,27 @@ const McpKeyQuerySchema = z.object({
 const McpPlaygroundInvokeSchema = z.object({
   toolName: z.string().min(1).max(128),
   arguments: z.unknown().optional(),
+});
+
+const ListUsersQuerySchema = z.object({
+  status: z.enum(UserStatus).optional(),
+});
+
+const PreAddUserBodySchema = z.object({
+  email: z.string().email().max(256),
+  displayName: z.string().min(1).max(128).optional(),
+  role: z.enum(UserRole),
+  projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
+});
+
+const ApproveUserBodySchema = z.object({
+  role: z.enum(UserRole),
+  projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
+});
+
+const UpdateUserBodySchema = z.object({
+  role: z.enum(UserRole).optional(),
+  projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
 });
 
 export interface CreateAppOptions {
@@ -240,6 +267,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const storage = options.storage ?? buildDefaultStorage(config);
   const authVerifier = options.authVerifier ?? buildDefaultAuthVerifier(config);
   const bugService = new BugService(repository, storage);
+  const userService = new UserService(repository);
 
   const sessionCookieName = getSessionCookieName(config.cookieSecure);
   const csrfCookieName = getCsrfCookieName(config.cookieSecure);
@@ -365,6 +393,49 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     },
   });
 
+  // Centralized error handler (registered before routes so every route/scope inherits it)
+  app.setErrorHandler((err, _request, reply) => {
+    if (err instanceof AppError) {
+      return reply.code(err.statusCode).send({
+        error: {
+          code: err.code,
+          message: err.message,
+        },
+      });
+    }
+    if (err instanceof z.ZodError) {
+      return reply.code(400).send({
+        error: {
+          code: AppErrorCode.BadRequest,
+          message: 'Request validation failed',
+          issues: err.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            message: issue.message,
+          })),
+        },
+      });
+    }
+    const statusCode =
+      typeof (err as { statusCode?: unknown }).statusCode === 'number'
+        ? (err as { statusCode: number }).statusCode
+        : 500;
+    if (statusCode >= 400 && statusCode < 500) {
+      const message = err instanceof Error && err.message.length > 0 ? err.message : 'Bad request';
+      return reply.code(statusCode).send({
+        error: {
+          code: statusCode === 413 ? AppErrorCode.PayloadTooLarge : AppErrorCode.BadRequest,
+          message,
+        },
+      });
+    }
+    return reply.code(500).send({
+      error: {
+        code: AppErrorCode.InternalError,
+        message: 'Internal server error',
+      },
+    });
+  });
+
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('Permissions-Policy', PERMISSIONS_POLICY_VALUE);
     if (isIngestPath(request.url)) {
@@ -396,13 +467,14 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     return session;
   }
 
-  async function requireAdminSession(request: FastifyRequest): Promise<void> {
+  async function requireAuthenticatedSession(request: FastifyRequest): Promise<void> {
     const session = await loadValidSession(request);
     if (!session) {
       throw new AppError(401, AppErrorCode.Unauthorized, 'Authentication required');
     }
-    if (!session.user.isAdmin) {
-      throw new AppError(403, AppErrorCode.Forbidden, 'Admin privileges required');
+    const liveUser = await userService.getActiveAuthenticatedUser(session.user.uid);
+    if (!liveUser) {
+      throw new AppError(401, AppErrorCode.Unauthorized, 'Authentication required');
     }
 
     if (STATE_CHANGING_METHODS.has(request.method.toUpperCase())) {
@@ -412,7 +484,30 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       }
     }
 
-    request.authSession = session;
+    request.authSession = {
+      ...session,
+      user: liveUser,
+    };
+  }
+
+  function requirePermission(permission: Permission) {
+    return async (request: FastifyRequest): Promise<void> => {
+      await requireAuthenticatedSession(request);
+      const user = request.authSession!.user;
+      if (!hasPermission(user.role, permission)) {
+        throw new AppError(403, AppErrorCode.Forbidden, 'Insufficient permissions for this action');
+      }
+    };
+  }
+
+  function assertProjectAccess(request: FastifyRequest, projectId: string): void {
+    const user = request.authSession?.user;
+    if (!user) {
+      throw new AppError(401, AppErrorCode.Unauthorized, 'Authentication required');
+    }
+    if (!canAccessProject(user.projectIds, projectId)) {
+      throw new AppError(403, AppErrorCode.Forbidden, 'Access denied for this project');
+    }
   }
 
   function actorFromRequest(request: FastifyRequest): AuditActor {
@@ -451,69 +546,85 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     };
   });
 
-  app.post('/api/auth/session', async (request, reply) => {
-    const rawHostingCookie = request.cookies[FIREBASE_HOSTING_SESSION_COOKIE_NAME];
-    const fallbackPreAuthCsrf = rawHostingCookie
-      ? (verifySignedPreAuthCsrfToken(rawHostingCookie, config.sessionSecret) ?? undefined)
-      : undefined;
-    const cookieCsrf = request.cookies[csrfCookieName] ?? fallbackPreAuthCsrf;
-    const headerCsrf = getHeaderString(request.headers[CSRF_HEADER_NAME]);
-    if (!validateCsrfToken(cookieCsrf, headerCsrf)) {
-      throw new AppError(403, AppErrorCode.Forbidden, 'Invalid or missing CSRF token');
-    }
+  app.post(
+    '/api/auth/session',
+    {
+      config: {
+        rateLimit: {
+          max: Math.min(config.rateLimitMax, 60),
+          timeWindow: config.rateLimitWindowMs,
+        },
+      },
+    },
+    async (request, reply) => {
+      const rawHostingCookie = request.cookies[FIREBASE_HOSTING_SESSION_COOKIE_NAME];
+      const fallbackPreAuthCsrf = rawHostingCookie
+        ? (verifySignedPreAuthCsrfToken(rawHostingCookie, config.sessionSecret) ?? undefined)
+        : undefined;
+      const cookieCsrf = request.cookies[csrfCookieName] ?? fallbackPreAuthCsrf;
+      const headerCsrf = getHeaderString(request.headers[CSRF_HEADER_NAME]);
+      if (!validateCsrfToken(cookieCsrf, headerCsrf)) {
+        throw new AppError(403, AppErrorCode.Forbidden, 'Invalid or missing CSRF token');
+      }
 
-    const { idToken } = CreateSessionBodySchema.parse(request.body);
-    const user = await authVerifier.verifyIdToken(idToken);
+      const { idToken } = CreateSessionBodySchema.parse(request.body);
+      const identity = await authVerifier.verifyIdToken(idToken);
+      const user = await userService.resolveLogin(identity);
 
-    const sessionId = generateSecureToken(32);
-    const csrfToken = generateSecureToken(32);
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
+      const sessionId = generateSecureToken(32);
+      const csrfToken = generateSecureToken(32);
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
 
-    const session: SessionRecord = {
-      id: sessionId,
-      user,
-      csrfToken,
-      createdAt: now.toISOString(),
-      expiresAt,
-    };
-    await repository.createSession(session);
+      const session: SessionRecord = {
+        id: sessionId,
+        user,
+        csrfToken,
+        createdAt: now.toISOString(),
+        expiresAt,
+      };
+      await repository.createSession(session);
 
-    const signedCookieValue = signSessionId(sessionId, config.sessionSecret);
-    reply.setCookie(
-      sessionCookieName,
-      signedCookieValue,
-      buildSessionCookieOptions(config.cookieSecure),
-    );
-    reply.setCookie(
-      FIREBASE_HOSTING_SESSION_COOKIE_NAME,
-      signedCookieValue,
-      buildSessionCookieOptions(config.cookieSecure),
-    );
-    reply.setCookie(csrfCookieName, csrfToken, buildCsrfCookieOptions(config.cookieSecure));
+      const signedCookieValue = signSessionId(sessionId, config.sessionSecret);
+      reply.setCookie(
+        sessionCookieName,
+        signedCookieValue,
+        buildSessionCookieOptions(config.cookieSecure),
+      );
+      reply.setCookie(
+        FIREBASE_HOSTING_SESSION_COOKIE_NAME,
+        signedCookieValue,
+        buildSessionCookieOptions(config.cookieSecure),
+      );
+      reply.setCookie(csrfCookieName, csrfToken, buildCsrfCookieOptions(config.cookieSecure));
 
-    return reply.code(201).send({
-      user: session.user,
-      csrfToken: session.csrfToken,
-      expiresAt: session.expiresAt,
-    });
-  });
+      return reply.code(201).send({
+        user: session.user,
+        csrfToken: session.csrfToken,
+        expiresAt: session.expiresAt,
+      });
+    },
+  );
 
-  app.delete('/api/auth/session', { preHandler: requireAdminSession }, async (request, reply) => {
-    const session = request.authSession!;
-    const now = new Date().toISOString();
-    // Invalidate all active sessions for the user on logout.
-    await repository.revokeAllUserSessions(session.user.uid, now);
-    reply.clearCookie(sessionCookieName, buildSessionCookieOptions(config.cookieSecure, 0));
-    reply.clearCookie(
-      FIREBASE_HOSTING_SESSION_COOKIE_NAME,
-      buildSessionCookieOptions(config.cookieSecure, 0),
-    );
-    reply.clearCookie(csrfCookieName, buildCsrfCookieOptions(config.cookieSecure, 0));
-    return { ok: true };
-  });
+  app.delete(
+    '/api/auth/session',
+    { preHandler: requireAuthenticatedSession },
+    async (request, reply) => {
+      const session = request.authSession!;
+      const now = new Date().toISOString();
+      // Invalidate all active sessions for the user on logout.
+      await repository.revokeAllUserSessions(session.user.uid, now);
+      reply.clearCookie(sessionCookieName, buildSessionCookieOptions(config.cookieSecure, 0));
+      reply.clearCookie(
+        FIREBASE_HOSTING_SESSION_COOKIE_NAME,
+        buildSessionCookieOptions(config.cookieSecure, 0),
+      );
+      reply.clearCookie(csrfCookieName, buildCsrfCookieOptions(config.cookieSecure, 0));
+      return { ok: true };
+    },
+  );
 
-  app.get('/api/auth/me', { preHandler: requireAdminSession }, async (request) => {
+  app.get('/api/auth/me', { preHandler: requireAuthenticatedSession }, async (request) => {
     const session = request.authSession!;
     return {
       user: session.user,
@@ -522,43 +633,69 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     };
   });
 
-  // Admin: Projects
-  app.get('/api/v1/projects', { preHandler: requireAdminSession }, async () => {
-    const projects = await bugService.listProjects();
-    return { projects };
-  });
+  // Projects (RBAC + project scoping)
+  app.get(
+    '/api/v1/projects',
+    { preHandler: requirePermission(Permission.ProjectsRead) },
+    async (request) => {
+      const user = request.authSession!.user;
+      const projects = await bugService.listProjects();
+      const filtered = projects.filter((proj) => canAccessProject(user.projectIds, proj.id));
+      return { projects: filtered };
+    },
+  );
 
-  app.post('/api/v1/projects', { preHandler: requireAdminSession }, async (request, reply) => {
-    const input = CreateProjectBodySchema.parse(request.body);
-    const created = await bugService.createProject(input, actorFromRequest(request));
-    return reply.code(201).send(created);
-  });
+  app.post(
+    '/api/v1/projects',
+    { preHandler: requirePermission(Permission.ProjectsWrite) },
+    async (request, reply) => {
+      const input = CreateProjectBodySchema.parse(request.body);
+      const created = await bugService.createProject(input, actorFromRequest(request));
+      return reply.code(201).send(created);
+    },
+  );
 
-  app.get('/api/v1/projects/:id', { preHandler: requireAdminSession }, async (request) => {
-    const { id } = request.params as { id: string };
-    return bugService.getProject(id);
-  });
+  app.get(
+    '/api/v1/projects/:id',
+    { preHandler: requirePermission(Permission.ProjectsRead) },
+    async (request) => {
+      const { id } = request.params as { id: string };
+      assertProjectAccess(request, id);
+      return bugService.getProject(id);
+    },
+  );
 
-  app.patch('/api/v1/projects/:id', { preHandler: requireAdminSession }, async (request) => {
-    const { id } = request.params as { id: string };
-    const input = UpdateProjectBodySchema.parse(request.body);
-    return bugService.updateProject(id, input, actorFromRequest(request));
-  });
+  app.patch(
+    '/api/v1/projects/:id',
+    { preHandler: requirePermission(Permission.ProjectsWrite) },
+    async (request) => {
+      const { id } = request.params as { id: string };
+      assertProjectAccess(request, id);
+      const input = UpdateProjectBodySchema.parse(request.body);
+      return bugService.updateProject(id, input, actorFromRequest(request));
+    },
+  );
 
   app.post(
     '/api/v1/projects/:id/rotate-key',
-    { preHandler: requireAdminSession },
+    { preHandler: requirePermission(Permission.ProjectsWrite) },
     async (request) => {
       const { id } = request.params as { id: string };
+      assertProjectAccess(request, id);
       return bugService.rotateProjectIngestKey(id, actorFromRequest(request));
     },
   );
 
-  app.get('/api/v1/projects/:id/snippet', { preHandler: requireAdminSession }, async (request) => {
-    const { id } = request.params as { id: string };
-    const { target } = SnippetQuerySchema.parse(request.query);
-    return bugService.getProjectSnippet(id, target, resolveRuntimeBaseUrl(app, config));
-  });
+  app.get(
+    '/api/v1/projects/:id/snippet',
+    { preHandler: requirePermission(Permission.ProjectsRead) },
+    async (request) => {
+      const { id } = request.params as { id: string };
+      assertProjectAccess(request, id);
+      const { target } = SnippetQuerySchema.parse(request.query);
+      return bugService.getProjectSnippet(id, target, resolveRuntimeBaseUrl(app, config));
+    },
+  );
 
   // Public Ingest (authenticated via X-Bug-Smasher-Key header, never query string)
   app.post('/api/v1/ingest/bugs', async (request, reply) => {
@@ -619,40 +756,75 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     return bugService.finalizeBug(project, bugId, request.body);
   });
 
-  // Admin: Bugs, Telemetry, Comments, Artifacts
-  app.get('/api/v1/bugs', { preHandler: requireAdminSession }, async (request) => {
-    const filter = BugSearchQuerySchema.parse(request.query);
-    const bugs = await bugService.searchBugs(filter);
-    return { bugs };
-  });
+  // Bugs, Telemetry, Comments, Artifacts (RBAC + project scoping)
+  app.get(
+    '/api/v1/bugs',
+    { preHandler: requirePermission(Permission.BugsRead) },
+    async (request) => {
+      const filter = BugSearchQuerySchema.parse(request.query);
+      const user = request.authSession!.user;
+      if (filter.projectId) {
+        assertProjectAccess(request, filter.projectId);
+      }
+      const bugs = await bugService.searchBugs(filter);
+      const scoped = bugs.filter((bug) => canAccessProject(user.projectIds, bug.projectId));
+      return { bugs: scoped };
+    },
+  );
 
-  app.get('/api/v1/bugs/:bugId', { preHandler: requireAdminSession }, async (request) => {
-    const { bugId } = request.params as { bugId: string };
-    return bugService.getBug(bugId);
-  });
+  app.get(
+    '/api/v1/bugs/:bugId',
+    { preHandler: requirePermission(Permission.BugsRead) },
+    async (request) => {
+      const { bugId } = request.params as { bugId: string };
+      const bug = await bugService.getBug(bugId);
+      assertProjectAccess(request, bug.projectId);
+      return bug;
+    },
+  );
 
-  app.patch('/api/v1/bugs/:bugId', { preHandler: requireAdminSession }, async (request) => {
-    const { bugId } = request.params as { bugId: string };
-    const update = UpdateBugBodySchema.parse(request.body);
-    return bugService.updateBug(bugId, update, actorFromRequest(request));
-  });
+  app.patch(
+    '/api/v1/bugs/:bugId',
+    { preHandler: requirePermission(Permission.BugsTriage) },
+    async (request) => {
+      const { bugId } = request.params as { bugId: string };
+      const existing = await bugService.getBug(bugId);
+      assertProjectAccess(request, existing.projectId);
+      const update = UpdateBugBodySchema.parse(request.body);
+      return bugService.updateBug(bugId, update, actorFromRequest(request));
+    },
+  );
 
-  app.get('/api/v1/bugs/:bugId/telemetry', { preHandler: requireAdminSession }, async (request) => {
-    const { bugId } = request.params as { bugId: string };
-    return bugService.getBugTelemetry(bugId);
-  });
+  app.get(
+    '/api/v1/bugs/:bugId/telemetry',
+    { preHandler: requirePermission(Permission.BugsRead) },
+    async (request) => {
+      const { bugId } = request.params as { bugId: string };
+      const existing = await bugService.getBug(bugId);
+      assertProjectAccess(request, existing.projectId);
+      return bugService.getBugTelemetry(bugId);
+    },
+  );
 
-  app.get('/api/v1/bugs/:bugId/comments', { preHandler: requireAdminSession }, async (request) => {
-    const { bugId } = request.params as { bugId: string };
-    const comments = await bugService.listComments(bugId);
-    return { comments };
-  });
+  app.get(
+    '/api/v1/bugs/:bugId/comments',
+    { preHandler: requirePermission(Permission.BugsRead) },
+    async (request) => {
+      const { bugId } = request.params as { bugId: string };
+      const existing = await bugService.getBug(bugId);
+      assertProjectAccess(request, existing.projectId);
+      const comments = await bugService.listComments(bugId);
+      return { comments };
+    },
+  );
 
   app.post(
     '/api/v1/bugs/:bugId/comments',
-    { preHandler: requireAdminSession },
+    { preHandler: requirePermission(Permission.BugsComment) },
     async (request, reply) => {
       const { bugId } = request.params as { bugId: string };
+      const existing = await bugService.getBug(bugId);
+      assertProjectAccess(request, existing.projectId);
       const { body } = CreateCommentBodySchema.parse(request.body);
       const comment = await bugService.addComment(bugId, body, actorFromRequest(request));
       return reply.code(201).send(comment);
@@ -661,9 +833,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
 
   app.get(
     '/api/v1/bugs/:bugId/artifacts/:artifactId',
-    { preHandler: requireAdminSession },
+    { preHandler: requirePermission(Permission.BugsRead) },
     async (request, reply) => {
       const { bugId, artifactId } = request.params as { bugId: string; artifactId: string };
+      const existing = await bugService.getBug(bugId);
+      assertProjectAccess(request, existing.projectId);
       const { artifact, bytes } = await bugService.getVerifiedArtifact(bugId, artifactId);
       const safeName = sanitizeDownloadFilename(artifact.filename);
 
@@ -675,41 +849,63 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     },
   );
 
-  // Admin: MCP API Keys
-  app.get('/api/v1/mcp-keys', { preHandler: requireAdminSession }, async (request) => {
-    const { projectId } = McpKeyQuerySchema.parse(request.query);
-    const keys = await bugService.listMcpKeys(projectId);
-    return { keys };
-  });
+  // MCP API Keys (Admin only)
+  app.get(
+    '/api/v1/mcp-keys',
+    { preHandler: requirePermission(Permission.McpKeysRead) },
+    async (request) => {
+      const { projectId } = McpKeyQuerySchema.parse(request.query);
+      if (projectId) {
+        assertProjectAccess(request, projectId);
+      }
+      const user = request.authSession!.user;
+      const keys = await bugService.listMcpKeys(projectId);
+      const scoped = keys.filter((key) => canAccessProject(user.projectIds, key.projectId));
+      return { keys: scoped };
+    },
+  );
 
-  app.post('/api/v1/mcp-keys', { preHandler: requireAdminSession }, async (request, reply) => {
-    const body = CreateMcpKeyBodySchema.parse(request.body);
-    const actor = actorFromRequest(request);
-    const created = await bugService.createMcpKey(
-      {
-        projectId: body.projectId,
-        name: body.name,
-        scopes: body.scopes,
-        createdBy: actor.id,
-      },
-      actor,
-    );
-    return reply.code(201).send(created);
-  });
+  app.post(
+    '/api/v1/mcp-keys',
+    { preHandler: requirePermission(Permission.McpKeysWrite) },
+    async (request, reply) => {
+      const body = CreateMcpKeyBodySchema.parse(request.body);
+      assertProjectAccess(request, body.projectId);
+      const actor = actorFromRequest(request);
+      const created = await bugService.createMcpKey(
+        {
+          projectId: body.projectId,
+          name: body.name,
+          scopes: body.scopes,
+          createdBy: actor.id,
+        },
+        actor,
+      );
+      return reply.code(201).send(created);
+    },
+  );
 
-  app.delete('/api/v1/mcp-keys/:keyId', { preHandler: requireAdminSession }, async (request) => {
-    const { keyId } = request.params as { keyId: string };
-    return bugService.revokeMcpKey(keyId, actorFromRequest(request));
-  });
+  app.delete(
+    '/api/v1/mcp-keys/:keyId',
+    { preHandler: requirePermission(Permission.McpKeysWrite) },
+    async (request) => {
+      const { keyId } = request.params as { keyId: string };
+      return bugService.revokeMcpKey(keyId, actorFromRequest(request));
+    },
+  );
 
-  // Admin: MCP Playground
-  app.get('/api/v1/mcp-playground/tools', { preHandler: requireAdminSession }, async () => ({
-    tools: MCP_TOOL_CATALOG,
-  }));
+  // MCP Playground
+  app.get(
+    '/api/v1/mcp-playground/tools',
+    { preHandler: requirePermission(Permission.McpPlaygroundInvoke) },
+    async () => ({
+      tools: MCP_TOOL_CATALOG,
+    }),
+  );
 
   app.post(
     '/api/v1/mcp-playground/invoke',
-    { preHandler: requireAdminSession },
+    { preHandler: requirePermission(Permission.McpPlaygroundInvoke) },
     async (request) => {
       const body = McpPlaygroundInvokeSchema.parse(request.body);
       return invokeMcpToolForAdmin(
@@ -719,6 +915,86 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         body.toolName,
         body.arguments,
       );
+    },
+  );
+
+  // Users & Roles (RBAC Management)
+  app.get(
+    '/api/v1/users',
+    { preHandler: requirePermission(Permission.UsersRead) },
+    async (request) => {
+      const { status } = ListUsersQuerySchema.parse(request.query);
+      const users = await userService.listUsers(status);
+      return { users };
+    },
+  );
+
+  app.post(
+    '/api/v1/users',
+    { preHandler: requirePermission(Permission.UsersManage) },
+    async (request, reply) => {
+      const body = PreAddUserBodySchema.parse(request.body);
+      const created = await userService.preAddUser(
+        {
+          email: body.email,
+          displayName: body.displayName,
+          role: body.role,
+          projectIds: body.projectIds ?? null,
+        },
+        actorFromRequest(request),
+      );
+      return reply.code(201).send(created);
+    },
+  );
+
+  app.patch(
+    '/api/v1/users/:userId',
+    { preHandler: requirePermission(Permission.UsersManage) },
+    async (request) => {
+      const { userId } = request.params as { userId: string };
+      const body = UpdateUserBodySchema.parse(request.body);
+      return userService.updateUser(userId, body, actorFromRequest(request));
+    },
+  );
+
+  app.post(
+    '/api/v1/users/:userId/approve',
+    { preHandler: requirePermission(Permission.UsersManage) },
+    async (request) => {
+      const { userId } = request.params as { userId: string };
+      const body = ApproveUserBodySchema.parse(request.body);
+      return userService.approveUser(
+        userId,
+        { role: body.role, projectIds: body.projectIds ?? null },
+        actorFromRequest(request),
+      );
+    },
+  );
+
+  app.post(
+    '/api/v1/users/:userId/reject',
+    { preHandler: requirePermission(Permission.UsersManage) },
+    async (request) => {
+      const { userId } = request.params as { userId: string };
+      return userService.rejectUser(userId, actorFromRequest(request));
+    },
+  );
+
+  app.post(
+    '/api/v1/users/:userId/suspend',
+    { preHandler: requirePermission(Permission.UsersManage) },
+    async (request) => {
+      const { userId } = request.params as { userId: string };
+      return userService.suspendUser(userId, actorFromRequest(request));
+    },
+  );
+
+  app.post(
+    '/api/v1/users/:userId/reactivate',
+    { preHandler: requirePermission(Permission.UsersManage) },
+    async (request) => {
+      const { userId } = request.params as { userId: string };
+      return userService.reactivateUser(userId, actorFromRequest(request));
     },
   );
 
@@ -755,49 +1031,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
 
   app.post('/api/v1/mcp', handleMcpEndpoint);
   app.all('/mcp', handleMcpEndpoint);
-
-  // Centralized error handler (never leaks stack traces or internal details)
-  app.setErrorHandler((err, _request, reply) => {
-    if (err instanceof AppError) {
-      return reply.code(err.statusCode).send({
-        error: {
-          code: err.code,
-          message: err.message,
-        },
-      });
-    }
-    if (err instanceof z.ZodError) {
-      return reply.code(400).send({
-        error: {
-          code: AppErrorCode.BadRequest,
-          message: 'Request validation failed',
-          issues: err.issues.map((issue) => ({
-            path: issue.path.join('.'),
-            message: issue.message,
-          })),
-        },
-      });
-    }
-    const statusCode =
-      typeof (err as { statusCode?: unknown }).statusCode === 'number'
-        ? (err as { statusCode: number }).statusCode
-        : 500;
-    if (statusCode >= 400 && statusCode < 500) {
-      const message = err instanceof Error && err.message.length > 0 ? err.message : 'Bad request';
-      return reply.code(statusCode).send({
-        error: {
-          code: statusCode === 413 ? AppErrorCode.PayloadTooLarge : AppErrorCode.BadRequest,
-          message,
-        },
-      });
-    }
-    return reply.code(500).send({
-      error: {
-        code: AppErrorCode.InternalError,
-        message: 'Internal server error',
-      },
-    });
-  });
 
   return app;
 }

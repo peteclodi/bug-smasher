@@ -24,6 +24,7 @@ export {
   type UpdateProjectInput,
   type UploadGrantParams,
   type UploadTokenPayload,
+  type VerifiedIdentity,
 } from './domain/ports.js';
 export {
   AuthMode,
@@ -55,6 +56,13 @@ export {
   sanitizeDownloadFilename,
   type AuditActor,
 } from './application/bug-service.js';
+export {
+  toAuthenticatedUser,
+  UserService,
+  type ApproveUserInput,
+  type PreAddUserInput,
+  type UpdateUserInput,
+} from './application/user-service.js';
 export { generateWidgetSnippet, type GeneratedSnippet } from './application/snippet-generator.js';
 export {
   createBugSmasherMcpServer,

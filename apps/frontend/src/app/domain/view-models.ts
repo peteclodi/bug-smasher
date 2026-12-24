@@ -7,7 +7,9 @@ import {
   McpScope,
   type McpToolInvocationResult,
   type NetworkLogEntry,
+  type Permission,
   type Project,
+  type UserRole,
   type WidgetConfig,
 } from '@bug-smasher/shared';
 
@@ -16,6 +18,7 @@ export enum AdminRoute {
   Bugs = 'bugs',
   Projects = 'projects',
   McpConsole = 'mcp',
+  Users = 'users',
 }
 
 export enum InspectorTab {
@@ -82,7 +85,29 @@ export interface AdminSessionUser {
   email: string;
   maskedEmail: string;
   displayName: string;
+  role: UserRole;
+  permissions: Permission[];
+  projectIds: string[] | null;
   isAdmin: boolean;
+}
+
+export interface PreAddUserInput {
+  email: string;
+  displayName?: string;
+  role: UserRole;
+  projectIds: string[] | null;
+}
+
+export interface ApproveUserInput {
+  userId: string;
+  role: UserRole;
+  projectIds: string[] | null;
+}
+
+export interface UpdateUserAccessInput {
+  userId: string;
+  role?: UserRole;
+  projectIds?: string[] | null;
 }
 
 export interface AuthSessionResponse {

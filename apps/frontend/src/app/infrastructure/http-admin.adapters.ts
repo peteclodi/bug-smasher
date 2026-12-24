@@ -4,12 +4,17 @@ import {
   ArtifactKind,
   type BugComment,
   type BugReport,
+  getPermissionsForRole,
   LogLevel,
   type McpKeySummary,
   type McpToolInvocationResult,
   type NetworkLogEntry,
+  type Permission,
   type Project,
   type ProjectWithKey,
+  type UserRecord,
+  UserRole,
+  type UserStatus,
   type WidgetConfig,
 } from '@bug-smasher/shared';
 import { LocalDiagnosticsService } from '../application/local-diagnostics.service';
@@ -19,8 +24,10 @@ import {
   AdminBugsPort,
   AdminMcpPort,
   AdminProjectsPort,
+  AdminUsersPort,
 } from '../domain/admin-ports';
 import {
+  type ApproveUserInput,
   type AuthSessionResponse,
   type BugFilterCriteria,
   type BugTelemetryBundle,
@@ -31,7 +38,9 @@ import {
   maskEmailAddress,
   type McpPlaygroundExecution,
   type McpPlaygroundRequest,
+  type PreAddUserInput,
   type UpdateBugTriageInput,
+  type UpdateUserAccessInput,
   WasmFilterMode,
 } from '../domain/view-models';
 import {
@@ -59,11 +68,13 @@ const MUTATING_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
 
 export class AdminApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = 'AdminApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -76,26 +87,39 @@ export class AdminBffHttpClient {
   private readonly securitySession = inject(SecuritySessionState);
   private readonly localDiagnostics = inject(LocalDiagnosticsService);
 
-  private async extractErrorMessage(response: Response, fallback: string): Promise<string> {
+  private async extractErrorDetails(
+    response: Response,
+    fallback: string,
+  ): Promise<{ message: string; code?: string }> {
     try {
       const errPayload: unknown = await response.json();
-      if (typeof errPayload === 'object' && errPayload !== null && 'error' in errPayload) {
-        const innerErr = (errPayload as Record<string, unknown>)['error'];
-        if (typeof innerErr === 'string' && innerErr.trim().length > 0) {
-          return innerErr;
+      if (typeof errPayload === 'object' && errPayload !== null) {
+        const record = errPayload as Record<string, unknown>;
+        const topCode = typeof record['code'] === 'string' ? record['code'] : undefined;
+        const topMessage =
+          typeof record['message'] === 'string' && record['message'].trim().length > 0
+            ? record['message']
+            : undefined;
+        if ('error' in record) {
+          const innerErr = record['error'];
+          if (typeof innerErr === 'string' && innerErr.trim().length > 0) {
+            return { message: topMessage ?? innerErr, code: topCode };
+          }
+          if (typeof innerErr === 'object' && innerErr !== null) {
+            const innerRecord = innerErr as Record<string, unknown>;
+            const innerCode =
+              typeof innerRecord['code'] === 'string' ? innerRecord['code'] : topCode;
+            const innerMessage =
+              typeof innerRecord['message'] === 'string' ? innerRecord['message'] : undefined;
+            return { message: innerMessage ?? topMessage ?? fallback, code: innerCode };
+          }
         }
-        if (
-          typeof innerErr === 'object' &&
-          innerErr !== null &&
-          typeof (innerErr as Record<string, unknown>)['message'] === 'string'
-        ) {
-          return (innerErr as Record<string, string>)['message'] ?? fallback;
-        }
+        return { message: topMessage ?? fallback, code: topCode };
       }
     } catch {
       // Ignore non-JSON error body
     }
-    return fallback;
+    return { message: fallback };
   }
 
   async requestJson<T>(
@@ -133,28 +157,32 @@ export class AdminBffHttpClient {
     }
 
     if (response.status === 401) {
-      const errorDetail = await this.extractErrorMessage(
+      const errorDetail = await this.extractErrorDetails(
         response,
         'Session expired or unauthorized.',
       );
-      this.localDiagnostics.log(LogLevel.Warn, 'http', `${method} ${path} -> 401: ${errorDetail}`);
+      this.localDiagnostics.log(
+        LogLevel.Warn,
+        'http',
+        `${method} ${path} -> 401: ${errorDetail.message}`,
+      );
       if (!options?.suppressUnauthorizedRedirect) {
         this.securitySession.notifyUnauthorized();
       }
-      throw new AdminApiError(401, errorDetail);
+      throw new AdminApiError(401, errorDetail.message, errorDetail.code);
     }
 
     if (!response.ok) {
-      const errorDetail = await this.extractErrorMessage(
+      const errorDetail = await this.extractErrorDetails(
         response,
         `Request failed (${response.status})`,
       );
       this.localDiagnostics.log(
         LogLevel.Error,
         'http',
-        `${method} ${path} -> ${response.status}: ${errorDetail}`,
+        `${method} ${path} -> ${response.status}: ${errorDetail.message}`,
       );
-      throw new AdminApiError(response.status, errorDetail);
+      throw new AdminApiError(response.status, errorDetail.message, errorDetail.code);
     }
 
     if (response.status === 204) {
@@ -181,6 +209,9 @@ interface RawSessionPayload {
     uid: string;
     email: string;
     displayName?: string;
+    role?: UserRole;
+    permissions?: Permission[];
+    projectIds?: string[] | null;
     isAdmin?: boolean;
   } | null;
 }
@@ -198,6 +229,8 @@ function normalizeSessionPayload(
   devModeEnabled: boolean,
 ): AuthSessionResponse {
   const rawUser = payload.user;
+  const resolvedRole: UserRole =
+    rawUser?.role ?? (rawUser?.isAdmin === false ? UserRole.Viewer : UserRole.Admin);
   return {
     authenticated: Boolean(rawUser),
     csrfToken: payload.csrfToken ?? null,
@@ -208,7 +241,10 @@ function normalizeSessionPayload(
           email: rawUser.email,
           maskedEmail: maskEmailAddress(rawUser.email),
           displayName: rawUser.displayName ?? (rawUser.email.split('@')[0] || 'Admin'),
-          isAdmin: rawUser.isAdmin ?? true,
+          role: resolvedRole,
+          permissions: rawUser.permissions ?? getPermissionsForRole(resolvedRole),
+          projectIds: rawUser.projectIds === undefined ? null : rawUser.projectIds,
+          isAdmin: resolvedRole === UserRole.Admin,
         }
       : null,
   };
@@ -552,11 +588,71 @@ export class HttpAdminMcpAdapter extends AdminMcpPort {
   }
 }
 
+@Injectable()
+export class HttpAdminUsersAdapter extends AdminUsersPort {
+  private readonly http = inject(AdminBffHttpClient);
+
+  override async listUsers(status?: UserStatus): Promise<UserRecord[]> {
+    const query = status ? `?status=${encodeURIComponent(status)}` : '';
+    const response = await this.http.requestJson<{ users?: UserRecord[] }>(
+      `/api/v1/users${query}`,
+      HttpMethod.Get,
+    );
+    return response.users ?? [];
+  }
+
+  override async preAddUser(input: PreAddUserInput): Promise<UserRecord> {
+    return this.http.requestJson<UserRecord>('/api/v1/users', HttpMethod.Post, input);
+  }
+
+  override async approveUser(input: ApproveUserInput): Promise<UserRecord> {
+    return this.http.requestJson<UserRecord>(
+      `/api/v1/users/${encodeURIComponent(input.userId)}/approve`,
+      HttpMethod.Post,
+      { role: input.role, projectIds: input.projectIds },
+    );
+  }
+
+  override async rejectUser(userId: string): Promise<UserRecord> {
+    return this.http.requestJson<UserRecord>(
+      `/api/v1/users/${encodeURIComponent(userId)}/reject`,
+      HttpMethod.Post,
+      {},
+    );
+  }
+
+  override async updateUser(input: UpdateUserAccessInput): Promise<UserRecord> {
+    const { userId, ...patch } = input;
+    return this.http.requestJson<UserRecord>(
+      `/api/v1/users/${encodeURIComponent(userId)}`,
+      HttpMethod.Patch,
+      patch,
+    );
+  }
+
+  override async suspendUser(userId: string): Promise<UserRecord> {
+    return this.http.requestJson<UserRecord>(
+      `/api/v1/users/${encodeURIComponent(userId)}/suspend`,
+      HttpMethod.Post,
+      {},
+    );
+  }
+
+  override async reactivateUser(userId: string): Promise<UserRecord> {
+    return this.http.requestJson<UserRecord>(
+      `/api/v1/users/${encodeURIComponent(userId)}/reactivate`,
+      HttpMethod.Post,
+      {},
+    );
+  }
+}
+
 export function provideHttpAdminAdapters(): Provider[] {
   return [
     { provide: AdminAuthPort, useClass: HttpAdminAuthAdapter },
     { provide: AdminBugsPort, useClass: HttpAdminBugsAdapter },
     { provide: AdminProjectsPort, useClass: HttpAdminProjectsAdapter },
     { provide: AdminMcpPort, useClass: HttpAdminMcpAdapter },
+    { provide: AdminUsersPort, useClass: HttpAdminUsersAdapter },
   ];
 }
