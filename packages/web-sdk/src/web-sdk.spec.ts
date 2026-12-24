@@ -446,10 +446,37 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
       severitySelect.value = BugSeverity.High;
     }
 
+    // Verify right-docked sidepanel styling and top-layer animation rules
+    const styleText = shadow?.querySelector('style')?.textContent ?? '';
+    expect(styleText).toContain('inset-inline-end: 0;');
+    expect(styleText).toContain('100dvh');
+    expect(styleText).toContain('@starting-style');
+    expect(styleText).toContain('transition-behavior: allow-discrete');
+
+    // Verify retake preview button and reactive severity indicator
+    const retakeBtn = shadow?.querySelector<HTMLButtonElement>('.bs-retake-btn');
+    expect(retakeBtn).not.toBeNull();
+    retakeBtn?.click();
+
+    const severityDot = shadow?.querySelector<HTMLSpanElement>('.bs-severity-dot');
+    expect(severityDot?.getAttribute('data-severity')).toBe(BugSeverity.Medium);
+    if (severitySelect) {
+      severitySelect.value = BugSeverity.Critical;
+      severitySelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    expect(severityDot?.getAttribute('data-severity')).toBe(BugSeverity.Critical);
+    if (severitySelect) {
+      severitySelect.value = BugSeverity.High;
+      severitySelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
     form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
+    const toast = shadow?.querySelector<HTMLDivElement>('.bs-toast');
     await vi.waitFor(() => {
-      expect(statusRegion?.textContent).toContain('bug_abc123');
+      expect(mounted.element.isDialogOpen()).toBe(false);
+      expect(toast?.hidden).toBe(false);
+      expect(toast?.textContent).toContain('bug_abc123');
     });
 
     // Verify 2-step + finalize protocol

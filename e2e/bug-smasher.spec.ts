@@ -197,16 +197,34 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     // --- Capture A: Single 3D Canvas Object Pick ---
     await page.locator('bug-smasher-widget .bs-trigger').click();
-    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeVisible();
+    const dialogLocator = page.locator('bug-smasher-widget dialog.bs-dialog');
+    await expect(dialogLocator).toBeVisible();
+
+    const viewport = page.viewportSize();
+    expect(viewport).not.toBeNull();
+    await expect
+      .poll(async () => {
+        const box = await dialogLocator.boundingBox();
+        if (!box || !viewport) {
+          return Number.POSITIVE_INFINITY;
+        }
+        return Math.max(
+          Math.abs(box.x + box.width - viewport.width),
+          Math.abs(box.y),
+          Math.abs(box.height - viewport.height),
+        );
+      })
+      .toBeLessThanOrEqual(2);
+
     await expect(page.locator('bug-smasher-widget [data-badge="wasm"]')).toHaveText('WASM: 1');
 
     await page.locator('bug-smasher-widget [data-mode="pick_object"]').click();
-    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();
+    await expect(dialogLocator).toBeHidden();
 
     // Click inside Orbiter Alpha Mesh on #sim-canvas (canvasBox x:40..170, y:45..175)
     await page.locator('#sim-canvas').click({ position: { x: 100, y: 100 } });
 
-    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeVisible();
+    await expect(dialogLocator).toBeVisible();
     await expect(page.locator('bug-smasher-widget [data-badge="objects"]')).toHaveText(
       'Objects: 1',
     );
@@ -221,25 +239,24 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await page.locator('bug-smasher-widget #bs-severity-select').selectOption(BugSeverity.Critical);
     await page.locator('bug-smasher-widget button[type="submit"]').click();
 
-    const statusLocator = page.locator('bug-smasher-widget .bs-status');
-    await expect(statusLocator).toHaveText(/^Submitted! Bug ID: /);
-    const singleStatusText = (await statusLocator.textContent()) ?? '';
+    await expect(dialogLocator).toBeHidden();
+    const toastLocator = page.locator('bug-smasher-widget .bs-toast');
+    await expect(toastLocator).toBeVisible();
+    await expect(toastLocator).toHaveText(/^Submitted! Bug ID: /);
+    const singleStatusText = (await toastLocator.textContent()) ?? '';
     singlePickBugId = singleStatusText.replace('Submitted! Bug ID:', '').trim();
     expect(singlePickBugId.length).toBeGreaterThan(4);
     await expect(page.getByTestId('demo-submitted-bug-id')).toHaveText(
       `Last Bug: ${singlePickBugId}`,
     );
 
-    await page.locator('bug-smasher-widget .bs-close-btn').click();
-    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();
-
     // --- Capture B: Group Marquee Drag across Canvas + Interactive DOM Controls ---
     await page.getByTestId('demo-trigger-telemetry-btn').click();
 
     await page.locator('bug-smasher-widget .bs-trigger').click();
-    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeVisible();
+    await expect(dialogLocator).toBeVisible();
     await page.locator('bug-smasher-widget [data-mode="group_marquee"]').click();
-    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();
+    await expect(dialogLocator).toBeHidden();
 
     const canvasBox = await page.locator('#sim-canvas').boundingBox();
     const hudBox = await page.locator('#hud-cluster').boundingBox();
@@ -256,7 +273,7 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await page.mouse.move(endX, endY, { steps: 10 });
     await page.mouse.up();
 
-    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeVisible();
+    await expect(dialogLocator).toBeVisible();
     const objectsBadgeText =
       (await page.locator('bug-smasher-widget [data-badge="objects"]').textContent()) ?? '';
     const capturedCount = Number.parseInt(objectsBadgeText.replace('Objects:', '').trim(), 10);
@@ -271,8 +288,10 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await page.locator('bug-smasher-widget #bs-severity-select').selectOption(BugSeverity.High);
     await page.locator('bug-smasher-widget button[type="submit"]').click();
 
-    await expect(statusLocator).toHaveText(/^Submitted! Bug ID: /);
-    const marqueeStatusText = (await statusLocator.textContent()) ?? '';
+    await expect(dialogLocator).toBeHidden();
+    await expect(toastLocator).toBeVisible();
+    await expect(toastLocator).toHaveText(/^Submitted! Bug ID: /);
+    const marqueeStatusText = (await toastLocator.textContent()) ?? '';
     marqueeGroupBugId = marqueeStatusText.replace('Submitted! Bug ID:', '').trim();
     expect(marqueeGroupBugId.length).toBeGreaterThan(4);
     expect(marqueeGroupBugId).not.toBe(singlePickBugId);

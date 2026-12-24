@@ -39,6 +39,15 @@ interface ParsedHotkey {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+const MODE_HINTS: Readonly<Record<WidgetCaptureMode, string>> = {
+  [WidgetCaptureMode.FullViewport]:
+    'Captures the visible viewport alongside console, network, and WASM diagnostics.',
+  [WidgetCaptureMode.PickObject]:
+    'Click any UI control or 3D canvas object to inspect and attach its metadata.',
+  [WidgetCaptureMode.GroupMarquee]:
+    'Drag a selection box across multiple controls or scene objects to group them.',
+};
+
 function parseHotkey(raw: string): ParsedHotkey {
   const parts = raw
     .split('+')
@@ -64,18 +73,28 @@ function matchesHotkey(event: KeyboardEvent, hotkey: ParsedHotkey): boolean {
   );
 }
 
-function createBugSvgIcon(doc: Document): SVGSVGElement {
+function createSvgElement(doc: Document, size: number, strokeWidth = 2): SVGSVGElement {
   const svg = doc.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '16');
-  svg.setAttribute('height', '16');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-width', String(strokeWidth));
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
+  return svg;
+}
 
+function appendPath(doc: Document, svg: SVGSVGElement, d: string): void {
+  const path = doc.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', d);
+  svg.appendChild(path);
+}
+
+function createBugSvgIcon(doc: Document, size = 16): SVGSVGElement {
+  const svg = createSvgElement(doc, size);
   const body = doc.createElementNS(SVG_NS, 'rect');
   body.setAttribute('x', '7');
   body.setAttribute('y', '7');
@@ -103,94 +122,322 @@ function createBugSvgIcon(doc: Document): SVGSVGElement {
   return svg;
 }
 
+function createCloseSvgIcon(doc: Document): SVGSVGElement {
+  const svg = createSvgElement(doc, 16);
+  appendPath(doc, svg, 'M18 6 6 18');
+  appendPath(doc, svg, 'm6 6 12 12');
+  return svg;
+}
+
+function createRefreshSvgIcon(doc: Document): SVGSVGElement {
+  const svg = createSvgElement(doc, 13);
+  appendPath(doc, svg, 'M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8');
+  appendPath(doc, svg, 'M21 3v5h-5');
+  appendPath(doc, svg, 'M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16');
+  appendPath(doc, svg, 'M8 16H3v5');
+  return svg;
+}
+
+function createSendSvgIcon(doc: Document): SVGSVGElement {
+  const svg = createSvgElement(doc, 15);
+  appendPath(doc, svg, 'M22 2 11 13');
+  appendPath(doc, svg, 'M22 2 15 22 11 13 2 9Z');
+  return svg;
+}
+
+function createCheckSvgIcon(doc: Document): SVGSVGElement {
+  const svg = createSvgElement(doc, 16);
+  const circle = doc.createElementNS(SVG_NS, 'circle');
+  circle.setAttribute('cx', '12');
+  circle.setAttribute('cy', '12');
+  circle.setAttribute('r', '10');
+  svg.appendChild(circle);
+  appendPath(doc, svg, 'm9 12 2 2 4-4');
+  return svg;
+}
+
+function createModeSvgIcon(doc: Document, mode: WidgetCaptureMode): SVGSVGElement {
+  const svg = createSvgElement(doc, 14);
+  if (mode === WidgetCaptureMode.FullViewport) {
+    const rect = doc.createElementNS(SVG_NS, 'rect');
+    rect.setAttribute('x', '3');
+    rect.setAttribute('y', '4');
+    rect.setAttribute('width', '18');
+    rect.setAttribute('height', '16');
+    rect.setAttribute('rx', '2');
+    svg.appendChild(rect);
+    appendPath(doc, svg, 'M3 9h18');
+  } else if (mode === WidgetCaptureMode.PickObject) {
+    appendPath(doc, svg, 'm4 4 7 16 2.5-6.5L20 11Z');
+    appendPath(doc, svg, 'm13.5 13.5 5 5');
+  } else {
+    const rect = doc.createElementNS(SVG_NS, 'rect');
+    rect.setAttribute('x', '4');
+    rect.setAttribute('y', '4');
+    rect.setAttribute('width', '16');
+    rect.setAttribute('height', '16');
+    rect.setAttribute('rx', '2');
+    rect.setAttribute('stroke-dasharray', '3 3');
+    svg.appendChild(rect);
+    appendPath(doc, svg, 'M9 12h6');
+    appendPath(doc, svg, 'M12 9v6');
+  }
+  return svg;
+}
+
 const WIDGET_STYLES = `
 :host {
   all: initial;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --bs-bg: #ffffff;
-  --bs-surface: #f8fafc;
-  --bs-border: #cbd5e1;
+  --bs-bg-elevated: #f8fafc;
+  --bs-surface: #f1f5f9;
+  --bs-surface-hover: #e2e8f0;
+  --bs-border: #e2e8f0;
+  --bs-border-strong: #cbd5e1;
   --bs-text: #0f172a;
-  --bs-muted: #475569;
-  --bs-accent: #2563eb;
+  --bs-text-secondary: #334155;
+  --bs-muted: #64748b;
+  --bs-accent: #0f766e;
+  --bs-accent-hover: #0d9488;
+  --bs-accent-soft: rgba(15, 118, 110, 0.1);
+  --bs-accent-border: rgba(15, 118, 110, 0.35);
   --bs-accent-text: #ffffff;
+  --bs-ring: rgba(15, 118, 110, 0.28);
   --bs-danger: #dc2626;
-  --bs-success: #15803d;
+  --bs-danger-bg: rgba(220, 38, 38, 0.08);
+  --bs-danger-border: rgba(220, 38, 38, 0.28);
+  --bs-warn: #d97706;
+  --bs-info: #2563eb;
+  --bs-success: #047857;
+  --bs-success-bg: rgba(4, 120, 87, 0.08);
+  --bs-success-border: rgba(4, 120, 87, 0.28);
+  --bs-shadow-panel: -16px 0 48px rgba(15, 23, 42, 0.16);
+  --bs-shadow-trigger: -4px 8px 24px rgba(15, 23, 42, 0.14);
+  --bs-backdrop: rgba(15, 23, 42, 0.38);
+  --bs-trigger-bg: rgba(255, 255, 255, 0.9);
+  --bs-grid-dot: rgba(100, 116, 139, 0.24);
+  --bs-header-bg: rgba(255, 255, 255, 0.94);
+  --bs-footer-bg: rgba(248, 250, 252, 0.96);
 }
 
 :host([data-theme="dark"]) {
-  --bs-bg: #0f172a;
-  --bs-surface: #1e293b;
-  --bs-border: #334155;
+  --bs-bg: #0b0f19;
+  --bs-bg-elevated: #111827;
+  --bs-surface: #162033;
+  --bs-surface-hover: #1e293b;
+  --bs-border: rgba(148, 163, 184, 0.16);
+  --bs-border-strong: rgba(148, 163, 184, 0.28);
   --bs-text: #f8fafc;
+  --bs-text-secondary: #cbd5e1;
   --bs-muted: #94a3b8;
-  --bs-accent: #3b82f6;
-  --bs-accent-text: #ffffff;
+  --bs-accent: #14b8a6;
+  --bs-accent-hover: #2dd4bf;
+  --bs-accent-soft: rgba(20, 184, 166, 0.14);
+  --bs-accent-border: rgba(45, 212, 191, 0.4);
+  --bs-accent-text: #042f2e;
+  --bs-ring: rgba(20, 184, 166, 0.32);
   --bs-danger: #f87171;
-  --bs-success: #4ade80;
+  --bs-danger-bg: rgba(248, 113, 113, 0.12);
+  --bs-danger-border: rgba(248, 113, 113, 0.34);
+  --bs-warn: #fbbf24;
+  --bs-info: #60a5fa;
+  --bs-success: #34d399;
+  --bs-success-bg: rgba(52, 211, 153, 0.12);
+  --bs-success-border: rgba(52, 211, 153, 0.32);
+  --bs-shadow-panel: -18px 0 56px rgba(2, 6, 23, 0.62);
+  --bs-shadow-trigger: -6px 10px 28px rgba(2, 6, 23, 0.5);
+  --bs-backdrop: rgba(2, 6, 23, 0.52);
+  --bs-trigger-bg: rgba(15, 23, 42, 0.88);
+  --bs-grid-dot: rgba(148, 163, 184, 0.2);
+  --bs-header-bg: rgba(11, 15, 25, 0.94);
+  --bs-footer-bg: rgba(15, 23, 42, 0.94);
 }
 
 @media (prefers-color-scheme: dark) {
   :host([data-theme="auto"]) {
-    --bs-bg: #0f172a;
-    --bs-surface: #1e293b;
-    --bs-border: #334155;
+    --bs-bg: #0b0f19;
+    --bs-bg-elevated: #111827;
+    --bs-surface: #162033;
+    --bs-surface-hover: #1e293b;
+    --bs-border: rgba(148, 163, 184, 0.16);
+    --bs-border-strong: rgba(148, 163, 184, 0.28);
     --bs-text: #f8fafc;
+    --bs-text-secondary: #cbd5e1;
     --bs-muted: #94a3b8;
-    --bs-accent: #3b82f6;
-    --bs-accent-text: #ffffff;
+    --bs-accent: #14b8a6;
+    --bs-accent-hover: #2dd4bf;
+    --bs-accent-soft: rgba(20, 184, 166, 0.14);
+    --bs-accent-border: rgba(45, 212, 191, 0.4);
+    --bs-accent-text: #042f2e;
+    --bs-ring: rgba(20, 184, 166, 0.32);
     --bs-danger: #f87171;
-    --bs-success: #4ade80;
+    --bs-danger-bg: rgba(248, 113, 113, 0.12);
+    --bs-danger-border: rgba(248, 113, 113, 0.34);
+    --bs-warn: #fbbf24;
+    --bs-info: #60a5fa;
+    --bs-success: #34d399;
+    --bs-success-bg: rgba(52, 211, 153, 0.12);
+    --bs-success-border: rgba(52, 211, 153, 0.32);
+    --bs-shadow-panel: -18px 0 56px rgba(2, 6, 23, 0.62);
+    --bs-shadow-trigger: -6px 10px 28px rgba(2, 6, 23, 0.5);
+    --bs-backdrop: rgba(2, 6, 23, 0.52);
+    --bs-trigger-bg: rgba(15, 23, 42, 0.88);
+    --bs-grid-dot: rgba(148, 163, 184, 0.2);
+    --bs-header-bg: rgba(11, 15, 25, 0.94);
+    --bs-footer-bg: rgba(15, 23, 42, 0.94);
   }
 }
 
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+/* Right-Docked Edge Trigger Handle */
 .bs-trigger {
   position: fixed;
   z-index: 2147483645;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
-  border: 1px solid var(--bs-border);
-  border-radius: 999px;
-  background: var(--bs-accent);
-  color: var(--bs-accent-text);
-  font-size: 14px;
+  padding: 8px 14px 8px 10px;
+  border: 1px solid var(--bs-accent-border);
+  border-inline-end: none;
+  border-radius: 12px 0 0 12px;
+  background: var(--bs-trigger-bg);
+  backdrop-filter: blur(12px);
+  color: var(--bs-text);
+  font-family: inherit;
+  font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
+  box-shadow: var(--bs-shadow-trigger);
+  right: 0;
+  bottom: 24px;
 }
 
-.bs-trigger[data-corner="bottom_right"] { right: 20px; bottom: 20px; }
-.bs-trigger[data-corner="bottom_left"] { left: 20px; bottom: 20px; }
-.bs-trigger[data-corner="top_right"] { right: 20px; top: 20px; }
-.bs-trigger[data-corner="top_left"] { left: 20px; top: 20px; }
+.bs-trigger-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, var(--bs-accent), #3b82f6);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.bs-trigger[data-corner="bottom_right"] { right: 0; bottom: 24px; left: auto; top: auto; }
+.bs-trigger[data-corner="top_right"] { right: 0; top: 24px; left: auto; bottom: auto; }
+.bs-trigger[data-corner="bottom_left"] {
+  left: 0;
+  bottom: 24px;
+  right: auto;
+  top: auto;
+  border-inline-end: 1px solid var(--bs-accent-border);
+  border-inline-start: none;
+  border-radius: 0 12px 12px 0;
+  padding: 8px 10px 8px 14px;
+}
+.bs-trigger[data-corner="top_left"] {
+  left: 0;
+  top: 24px;
+  right: auto;
+  bottom: auto;
+  border-inline-end: 1px solid var(--bs-accent-border);
+  border-inline-start: none;
+  border-radius: 0 12px 12px 0;
+  padding: 8px 10px 8px 14px;
+}
+
+.bs-trigger:hover {
+  border-color: var(--bs-accent);
+  background: var(--bs-bg-elevated);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bs-trigger {
+    transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.15s ease, background-color 0.15s ease;
+  }
+  .bs-trigger[data-corner="bottom_right"]:hover,
+  .bs-trigger[data-corner="top_right"]:hover {
+    transform: translateX(-3px);
+  }
+  .bs-trigger[data-corner="bottom_left"]:hover,
+  .bs-trigger[data-corner="top_left"]:hover {
+    transform: translateX(3px);
+  }
+}
 
 .bs-trigger:focus-visible,
 .bs-btn:focus-visible,
 .bs-mode-btn:focus-visible,
 .bs-close-btn:focus-visible,
+.bs-retake-btn:focus-visible,
 .bs-input:focus-visible,
 .bs-textarea:focus-visible,
-.bs-select:focus-visible {
-  outline: 2px solid var(--bs-accent);
-  outline-offset: 2px;
+.bs-select:focus-visible,
+.bs-toggle input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--bs-ring);
 }
 
+/* Right-Docked Sidepanel (<dialog>) with Modern Top-Layer Animation */
 dialog.bs-dialog {
-  width: min(560px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  margin: 0;
+  margin-inline-start: auto;
+  width: min(440px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
   padding: 0;
-  border: 1px solid var(--bs-border);
-  border-radius: 14px;
+  border: none;
+  border-inline-start: 1px solid var(--bs-border);
+  border-radius: 0;
   background: var(--bs-bg);
   color: var(--bs-text);
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+  box-shadow: var(--bs-shadow-panel);
+  overflow: hidden;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.bs-dialog {
+    transform: translateX(100%);
+  }
 }
 
 dialog.bs-dialog[open] {
   display: flex;
   flex-direction: column;
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.bs-dialog[open] {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.bs-dialog[open] {
+    transform: translateX(0);
+  }
+  @starting-style {
+    dialog.bs-dialog[open] {
+      transform: translateX(100%);
+    }
+  }
 }
 
 dialog.bs-dialog:modal {
@@ -198,74 +445,193 @@ dialog.bs-dialog:modal {
 }
 
 dialog.bs-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.55);
-  backdrop-filter: blur(2px);
+  background-color: transparent;
+  backdrop-filter: blur(0px);
   overflow: hidden;
   overscroll-behavior: contain;
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
 }
 
+dialog.bs-dialog[open]::backdrop {
+  background-color: var(--bs-backdrop);
+  backdrop-filter: blur(3px);
+}
+
+@starting-style {
+  dialog.bs-dialog[open]::backdrop {
+    background-color: transparent;
+    backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.bs-dialog,
+  dialog.bs-dialog::backdrop {
+    transition-duration: 0.1s;
+  }
+}
+
+/* Header */
 .bs-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 16px 20px;
   border-bottom: 1px solid var(--bs-border);
+  background: var(--bs-header-bg);
+  flex-shrink: 0;
+}
+
+.bs-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bs-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--bs-accent), #3b82f6);
+  color: #ffffff;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(20, 184, 166, 0.28);
 }
 
 .bs-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.bs-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--bs-muted);
+  line-height: 1.3;
 }
 
 .bs-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
   border: 1px solid var(--bs-border);
   border-radius: 8px;
-  background: var(--bs-surface);
-  color: var(--bs-text);
-  padding: 6px 10px;
-  font-size: 13px;
+  background: var(--bs-bg-elevated);
+  color: var(--bs-text-secondary);
   cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.bs-close-btn:hover {
+  background: var(--bs-surface-hover);
+  border-color: var(--bs-border-strong);
+  color: var(--bs-text);
+}
+
+/* Form & Scrollable Body */
+.bs-form {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
 }
 
 .bs-body {
-  padding: 16px 20px;
+  flex: 1;
   overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
-.bs-modes {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.bs-section {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
 
-.bs-mode-btn {
-  padding: 8px 10px;
+.bs-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--bs-muted);
+}
+
+/* Segmented Capture Control */
+.bs-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
   border: 1px solid var(--bs-border);
-  border-radius: 8px;
-  background: var(--bs-surface);
-  color: var(--bs-text);
-  font-size: 12px;
+  border-radius: 10px;
+  background: var(--bs-bg-elevated);
+}
+
+.bs-mode-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--bs-text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.bs-mode-btn:hover {
+  color: var(--bs-text);
+  background: var(--bs-surface);
 }
 
 .bs-mode-btn[aria-pressed="true"] {
-  background: var(--bs-accent);
-  color: var(--bs-accent-text);
-  border-color: var(--bs-accent);
+  background: var(--bs-accent-soft);
+  color: var(--bs-accent);
+  border-color: var(--bs-accent-border);
 }
 
+.bs-mode-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--bs-muted);
+  line-height: 1.4;
+}
+
+/* Screenshot Preview Card */
 .bs-preview {
   position: relative;
-  min-height: 110px;
-  max-height: 180px;
+  min-height: 148px;
+  max-height: 210px;
   border: 1px solid var(--bs-border);
-  border-radius: 10px;
-  background: var(--bs-surface);
+  border-radius: 12px;
+  background-color: var(--bs-bg-elevated);
+  background-image: radial-gradient(var(--bs-grid-dot) 1px, transparent 1px);
+  background-size: 14px 14px;
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -274,9 +640,42 @@ dialog.bs-dialog::backdrop {
 
 .bs-preview-img {
   width: 100%;
-  max-height: 180px;
+  max-height: 210px;
   object-fit: contain;
   display: block;
+}
+
+.bs-preview-placeholder {
+  font-size: 12px;
+  color: var(--bs-muted);
+  padding: 16px;
+  text-align: center;
+}
+
+.bs-retake-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--bs-border-strong);
+  border-radius: 8px;
+  background: var(--bs-header-bg);
+  backdrop-filter: blur(8px);
+  color: var(--bs-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.bs-retake-btn:hover {
+  border-color: var(--bs-accent);
+  background: var(--bs-surface);
 }
 
 .bs-overlay-layer {
@@ -288,26 +687,44 @@ dialog.bs-dialog::backdrop {
 .bs-overlay-marker {
   position: absolute;
   border: 2px solid #f59e0b;
-  background: rgba(245, 158, 11, 0.16);
-  box-sizing: border-box;
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.18);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25);
 }
 
+/* Telemetry Summary Badges */
 .bs-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .bs-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: 999px;
+  justify-content: center;
+  padding: 6px 6px;
+  border-radius: 8px;
   border: 1px solid var(--bs-border);
-  background: var(--bs-surface);
-  color: var(--bs-text);
-  font-size: 12px;
+  background: var(--bs-bg-elevated);
+  color: var(--bs-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-badge[data-active="true"] {
+  background: var(--bs-accent-soft);
+  border-color: var(--bs-accent-border);
+  color: var(--bs-accent);
+}
+
+/* Form Inputs */
+.bs-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .bs-field {
@@ -317,29 +734,69 @@ dialog.bs-dialog::backdrop {
 }
 
 .bs-label {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+  color: var(--bs-text-secondary);
 }
 
 .bs-input,
 .bs-textarea,
 .bs-select {
   width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  border: 1px solid var(--bs-border);
-  border-radius: 8px;
-  background: var(--bs-surface);
+  padding: 9px 12px;
+  border: 1px solid var(--bs-border-strong);
+  border-radius: 9px;
+  background: var(--bs-bg-elevated);
   color: var(--bs-text);
   font: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.bs-input::placeholder,
+.bs-textarea::placeholder {
+  color: var(--bs-muted);
+}
+
+.bs-input:focus,
+.bs-textarea:focus,
+.bs-select:focus {
+  border-color: var(--bs-accent);
 }
 
 .bs-textarea {
-  min-height: 76px;
+  min-height: 88px;
   resize: vertical;
 }
 
+.bs-severity-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.bs-severity-dot {
+  position: absolute;
+  left: 12px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--bs-info);
+  pointer-events: none;
+}
+
+.bs-severity-dot[data-severity="critical"] { background: var(--bs-danger); }
+.bs-severity-dot[data-severity="high"] { background: var(--bs-warn); }
+.bs-severity-dot[data-severity="medium"] { background: var(--bs-info); }
+.bs-severity-dot[data-severity="low"] { background: var(--bs-success); }
+
+.bs-select {
+  padding-left: 30px;
+  cursor: pointer;
+}
+
+/* Diagnostics Card Toggles */
 .bs-toggles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -347,47 +804,115 @@ dialog.bs-dialog::backdrop {
 }
 
 .bs-toggle {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  padding: 9px 11px;
+  border: 1px solid var(--bs-border);
+  border-radius: 9px;
+  background: var(--bs-bg-elevated);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bs-text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.bs-toggle:hover {
+  border-color: var(--bs-border-strong);
   color: var(--bs-text);
 }
 
+.bs-toggle:has(input:checked) {
+  border-color: var(--bs-accent-border);
+  background: var(--bs-accent-soft);
+  color: var(--bs-text);
+}
+
+.bs-toggle input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--bs-accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Status Banner */
 .bs-status {
-  min-height: 20px;
-  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--bs-border);
+  background: var(--bs-bg-elevated);
+  font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.bs-status:empty {
+  display: none;
 }
 
 .bs-status[data-kind="error"] {
   color: var(--bs-danger);
+  background: var(--bs-danger-bg);
+  border-color: var(--bs-danger-border);
 }
 
 .bs-status[data-kind="success"] {
   color: var(--bs-success);
+  background: var(--bs-success-bg);
+  border-color: var(--bs-success-border);
 }
 
 .bs-status[data-kind="progress"] {
   color: var(--bs-muted);
 }
 
+/* Sticky Action Footer */
 .bs-footer {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  padding-top: 4px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--bs-border);
+  background: var(--bs-footer-bg);
+  flex-shrink: 0;
+}
+
+.bs-footer-hint {
+  font-size: 11.5px;
+  color: var(--bs-muted);
+}
+
+.bs-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .bs-btn {
-  padding: 9px 16px;
-  border-radius: 8px;
-  border: 1px solid var(--bs-border);
-  background: var(--bs-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--bs-border-strong);
+  background: var(--bs-bg-elevated);
   color: var(--bs-text);
-  font-size: 14px;
+  font-family: inherit;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.bs-btn:hover:not(:disabled) {
+  background: var(--bs-surface-hover);
 }
 
 .bs-btn-primary {
@@ -396,9 +921,47 @@ dialog.bs-dialog::backdrop {
   color: var(--bs-accent-text);
 }
 
+.bs-btn-primary:hover:not(:disabled) {
+  background: var(--bs-accent-hover);
+  border-color: var(--bs-accent-hover);
+}
+
 .bs-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* Floating Confirmation Toast */
+.bs-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 72px;
+  z-index: 2147483646;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--bs-success-border);
+  background: var(--bs-trigger-bg);
+  backdrop-filter: blur(12px);
+  color: var(--bs-text);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--bs-shadow-trigger);
+  pointer-events: auto;
+}
+
+.bs-toast[hidden] {
+  display: none;
+}
+
+.bs-toast-icon {
+  color: var(--bs-success);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 `;
 
@@ -424,6 +987,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private triggerTextSpan!: HTMLSpanElement;
   private dialogEl!: HTMLDialogElement;
   private modeButtons = new Map<WidgetCaptureMode, HTMLButtonElement>();
+  private modeHint!: HTMLParagraphElement;
   private previewImg!: HTMLImageElement;
   private previewPlaceholder!: HTMLSpanElement;
   private overlayLayer!: HTMLDivElement;
@@ -435,12 +999,16 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private titleInput!: HTMLInputElement;
   private descriptionInput!: HTMLTextAreaElement;
   private severitySelect!: HTMLSelectElement;
+  private severityDot!: HTMLSpanElement;
   private includeScreenshotCheckbox!: HTMLInputElement;
   private includeLogsCheckbox!: HTMLInputElement;
   private includeNetworkCheckbox!: HTMLInputElement;
   private includeWasmCheckbox!: HTMLInputElement;
   private statusRegion!: HTMLDivElement;
   private submitBtn!: HTMLButtonElement;
+  private toastEl!: HTMLDivElement;
+  private toastTextSpan!: HTMLSpanElement;
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly handleGlobalKeydown = (event: KeyboardEvent): void => {
     if (matchesHotkey(event, this.parsedHotkey)) {
@@ -471,6 +1039,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.handleGlobalKeydown);
     }
+    this.clearToast();
     this.revokePreviewUrl();
   }
 
@@ -521,6 +1090,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     for (const [buttonMode, button] of this.modeButtons.entries()) {
       button.setAttribute('aria-pressed', buttonMode === mode ? 'true' : 'false');
     }
+    this.modeHint.textContent = MODE_HINTS[mode];
     if (mode === WidgetCaptureMode.FullViewport) {
       this.captureTarget = {
         kind: CaptureTargetKind.FullViewport,
@@ -536,6 +1106,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   }
 
   public async open(): Promise<void> {
+    this.clearToast();
     this.setStatus('', 'progress');
     if (typeof this.dialogEl.showModal === 'function') {
       if (!this.dialogEl.open) {
@@ -558,6 +1129,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
 
   public destroy(): void {
     this.close();
+    this.clearToast();
     this.revokePreviewUrl();
     if (this.ownsClient && this.client) {
       this.client.destroy();
@@ -583,6 +1155,26 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.statusRegion.setAttribute('data-kind', kind);
   }
 
+  private showToast(message: string): void {
+    this.clearToast();
+    this.toastTextSpan.textContent = message;
+    this.toastEl.hidden = false;
+    this.toastTimer = setTimeout(() => {
+      this.toastEl.hidden = true;
+      this.toastTimer = null;
+    }, 4500);
+  }
+
+  private clearToast(): void {
+    if (this.toastTimer !== null) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    if (this.toastEl) {
+      this.toastEl.hidden = true;
+    }
+  }
+
   private refreshBadges(): void {
     const objectCount = this.captureTarget?.objects.length ?? 0;
     const logCount = this.client?.getAppLogs().length ?? 0;
@@ -590,9 +1182,13 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     const wasmCount = this.client?.getWasmDiagnostics().modules.length ?? 0;
 
     this.objectsBadge.textContent = `Objects: ${objectCount}`;
+    this.objectsBadge.setAttribute('data-active', objectCount > 0 ? 'true' : 'false');
     this.logsBadge.textContent = `Logs: ${logCount}`;
+    this.logsBadge.setAttribute('data-active', logCount > 0 ? 'true' : 'false');
     this.networkBadge.textContent = `Network: ${netCount}`;
+    this.networkBadge.setAttribute('data-active', netCount > 0 ? 'true' : 'false');
     this.wasmBadge.textContent = `WASM: ${wasmCount}`;
+    this.wasmBadge.setAttribute('data-active', wasmCount > 0 ? 'true' : 'false');
   }
 
   private async refreshPreview(): Promise<void> {
@@ -716,7 +1312,12 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       this.setStatus(`Submitted! Bug ID: ${result.bugId}`, 'success');
       this.titleInput.value = '';
       this.descriptionInput.value = '';
+      this.severitySelect.value = BugSeverity.Medium;
+      this.severityDot.setAttribute('data-severity', BugSeverity.Medium);
+      this.setCaptureMode(WidgetCaptureMode.FullViewport);
       this.onSubmitted?.(result);
+      this.close();
+      this.showToast(`Submitted! Bug ID: ${result.bugId}`);
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : 'Unable to submit bug report.';
       this.setStatus(msg, 'error');
@@ -756,21 +1357,25 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       fallbackStyleEl.textContent = WIDGET_STYLES;
     }
 
+    // Right-docked edge tab trigger
     this.triggerBtn = doc.createElement('button');
     this.triggerBtn.type = 'button';
     this.triggerBtn.className = 'bs-trigger';
     this.triggerBtn.setAttribute('data-corner', this.corner);
-    this.triggerBtn.setAttribute('aria-label', 'Open Bug Smasher report dialog');
-    this.triggerBtn.appendChild(createBugSvgIcon(doc));
+    this.triggerBtn.setAttribute('aria-label', 'Open Bug Smasher report panel');
+
+    const triggerIcon = doc.createElement('span');
+    triggerIcon.className = 'bs-trigger-icon';
+    triggerIcon.appendChild(createBugSvgIcon(doc, 14));
 
     this.triggerTextSpan = doc.createElement('span');
     this.triggerTextSpan.textContent = this.triggerLabel;
-    this.triggerBtn.appendChild(this.triggerTextSpan);
+    this.triggerBtn.append(triggerIcon, this.triggerTextSpan);
     this.triggerBtn.addEventListener('click', () => {
       void this.open();
     });
 
-    // Native modal <dialog> following Modern Web Guidance (no redundant role="dialog" or aria-modal).
+    // Right-docked native modal <dialog> sidepanel
     this.dialogEl = doc.createElement('dialog');
     this.dialogEl.className = 'bs-dialog';
     this.dialogEl.setAttribute('closedby', 'any');
@@ -798,25 +1403,55 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       });
     }
 
-    const header = doc.createElement('div');
+    // Header
+    const header = doc.createElement('header');
     header.className = 'bs-header';
 
+    const brand = doc.createElement('div');
+    brand.className = 'bs-brand';
+
+    const brandMark = doc.createElement('span');
+    brandMark.className = 'bs-brand-mark';
+    brandMark.appendChild(createBugSvgIcon(doc, 18));
+
+    const titleWrap = doc.createElement('div');
     const heading = doc.createElement('h1');
     heading.id = 'bs-dialog-title';
     heading.className = 'bs-title';
     heading.textContent = 'Report a Bug';
+    const subtitle = doc.createElement('p');
+    subtitle.className = 'bs-subtitle';
+    subtitle.textContent = 'Live screenshot, logs & WASM snapshot';
+    titleWrap.append(heading, subtitle);
+    brand.append(brandMark, titleWrap);
 
     const closeBtn = doc.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'bs-close-btn';
-    closeBtn.setAttribute('aria-label', 'Close bug report dialog');
-    closeBtn.textContent = 'Close';
+    closeBtn.setAttribute('aria-label', 'Close bug report panel');
+    closeBtn.title = 'Close (Esc)';
+    closeBtn.appendChild(createCloseSvgIcon(doc));
     closeBtn.addEventListener('click', () => this.close());
 
-    header.append(heading, closeBtn);
+    header.append(brand, closeBtn);
+
+    // Form wrapper spanning scrollable body + sticky footer
+    this.formEl = doc.createElement('form');
+    this.formEl.className = 'bs-form';
+    this.formEl.noValidate = true;
+    this.formEl.addEventListener('submit', (event) => {
+      void this.handleSubmit(event);
+    });
 
     const body = doc.createElement('div');
     body.className = 'bs-body';
+
+    // 1. Capture Mode Section
+    const captureSection = doc.createElement('div');
+    captureSection.className = 'bs-section';
+    const captureLabel = doc.createElement('span');
+    captureLabel.className = 'bs-section-label';
+    captureLabel.textContent = 'Capture Scope';
 
     const modeBar = doc.createElement('div');
     modeBar.className = 'bs-modes';
@@ -824,9 +1459,9 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     modeBar.setAttribute('aria-label', 'Capture mode');
 
     const modeDefinitions: readonly [WidgetCaptureMode, string][] = [
-      [WidgetCaptureMode.FullViewport, 'Full Viewport'],
+      [WidgetCaptureMode.FullViewport, 'Viewport'],
       [WidgetCaptureMode.PickObject, 'Pick Object'],
-      [WidgetCaptureMode.GroupMarquee, 'Group Marquee'],
+      [WidgetCaptureMode.GroupMarquee, 'Group'],
     ];
 
     for (const [mode, label] of modeDefinitions) {
@@ -835,7 +1470,10 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       btn.className = 'bs-mode-btn';
       btn.setAttribute('data-mode', mode);
       btn.setAttribute('aria-pressed', mode === this.captureMode ? 'true' : 'false');
-      btn.textContent = label;
+      btn.appendChild(createModeSvgIcon(doc, mode));
+      const text = doc.createElement('span');
+      text.textContent = label;
+      btn.appendChild(text);
       btn.addEventListener('click', () => {
         void this.triggerInteractivePick(mode);
       });
@@ -843,6 +1481,13 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       modeBar.appendChild(btn);
     }
 
+    this.modeHint = doc.createElement('p');
+    this.modeHint.className = 'bs-mode-hint';
+    this.modeHint.textContent = MODE_HINTS[this.captureMode];
+
+    captureSection.append(captureLabel, modeBar, this.modeHint);
+
+    // 2. Screenshot Preview Card
     const previewBox = doc.createElement('div');
     previewBox.className = 'bs-preview';
 
@@ -852,13 +1497,27 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.previewImg.hidden = true;
 
     this.previewPlaceholder = doc.createElement('span');
+    this.previewPlaceholder.className = 'bs-preview-placeholder';
     this.previewPlaceholder.textContent = 'Screenshot preview ready on capture';
 
     this.overlayLayer = doc.createElement('div');
     this.overlayLayer.className = 'bs-overlay-layer';
 
-    previewBox.append(this.previewImg, this.previewPlaceholder, this.overlayLayer);
+    const retakeBtn = doc.createElement('button');
+    retakeBtn.type = 'button';
+    retakeBtn.className = 'bs-retake-btn';
+    retakeBtn.title = 'Refresh screenshot preview';
+    retakeBtn.appendChild(createRefreshSvgIcon(doc));
+    const retakeLabel = doc.createElement('span');
+    retakeLabel.textContent = 'Retake';
+    retakeBtn.appendChild(retakeLabel);
+    retakeBtn.addEventListener('click', () => {
+      void this.refreshPreview();
+    });
 
+    previewBox.append(this.previewImg, this.previewPlaceholder, this.overlayLayer, retakeBtn);
+
+    // 3. Telemetry Summary Bar
     const badgesRow = doc.createElement('div');
     badgesRow.className = 'bs-badges';
 
@@ -884,11 +1543,9 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
 
     badgesRow.append(this.objectsBadge, this.logsBadge, this.networkBadge, this.wasmBadge);
 
-    this.formEl = doc.createElement('form');
-    this.formEl.noValidate = true;
-    this.formEl.addEventListener('submit', (event) => {
-      void this.handleSubmit(event);
-    });
+    // 4. Report Fields
+    const fields = doc.createElement('div');
+    fields.className = 'bs-fields';
 
     const titleField = doc.createElement('div');
     titleField.className = 'bs-field';
@@ -925,6 +1582,14 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     severityLabel.className = 'bs-label';
     severityLabel.htmlFor = 'bs-severity-select';
     severityLabel.textContent = 'Severity';
+
+    const severityWrap = doc.createElement('div');
+    severityWrap.className = 'bs-severity-wrap';
+    this.severityDot = doc.createElement('span');
+    this.severityDot.className = 'bs-severity-dot';
+    this.severityDot.setAttribute('data-severity', BugSeverity.Medium);
+    this.severityDot.setAttribute('aria-hidden', 'true');
+
     this.severitySelect = doc.createElement('select');
     this.severitySelect.id = 'bs-severity-select';
     this.severitySelect.name = 'severity';
@@ -945,7 +1610,21 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       }
       this.severitySelect.appendChild(opt);
     }
-    severityField.append(severityLabel, this.severitySelect);
+    this.severitySelect.addEventListener('change', () => {
+      this.severityDot.setAttribute('data-severity', this.parseSeverity(this.severitySelect.value));
+    });
+
+    severityWrap.append(this.severityDot, this.severitySelect);
+    severityField.append(severityLabel, severityWrap);
+
+    fields.append(titleField, descField, severityField);
+
+    // 5. Diagnostic Attachments Section
+    const diagSection = doc.createElement('div');
+    diagSection.className = 'bs-section';
+    const diagLabel = doc.createElement('span');
+    diagLabel.className = 'bs-section-label';
+    diagLabel.textContent = 'Include Diagnostics';
 
     const togglesGrid = doc.createElement('div');
     togglesGrid.className = 'bs-toggles';
@@ -969,13 +1648,25 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.includeNetworkCheckbox = makeToggle('bs-attach-network', 'Network Logs');
     this.includeWasmCheckbox = makeToggle('bs-attach-wasm', 'WASM Diagnostics');
 
+    diagSection.append(diagLabel, togglesGrid);
+
     this.statusRegion = doc.createElement('div');
     this.statusRegion.className = 'bs-status';
     this.statusRegion.setAttribute('role', 'status');
     this.statusRegion.setAttribute('aria-live', 'polite');
 
-    const footer = doc.createElement('div');
+    body.append(captureSection, previewBox, badgesRow, fields, diagSection, this.statusRegion);
+
+    // Sticky Footer
+    const footer = doc.createElement('footer');
     footer.className = 'bs-footer';
+
+    const footerHint = doc.createElement('span');
+    footerHint.className = 'bs-footer-hint';
+    footerHint.textContent = 'Esc to close';
+
+    const footerActions = doc.createElement('div');
+    footerActions.className = 'bs-footer-actions';
 
     const cancelBtn = doc.createElement('button');
     cancelBtn.type = 'button';
@@ -986,29 +1677,34 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.submitBtn = doc.createElement('button');
     this.submitBtn.type = 'submit';
     this.submitBtn.className = 'bs-btn bs-btn-primary';
-    this.submitBtn.textContent = 'Submit Bug';
+    this.submitBtn.appendChild(createSendSvgIcon(doc));
+    const submitText = doc.createElement('span');
+    submitText.textContent = 'Submit Bug';
+    this.submitBtn.appendChild(submitText);
 
-    footer.append(cancelBtn, this.submitBtn);
+    footerActions.append(cancelBtn, this.submitBtn);
+    footer.append(footerHint, footerActions);
 
-    const formContent = doc.createElement('div');
-    formContent.className = 'bs-field';
-    formContent.append(
-      titleField,
-      descField,
-      severityField,
-      togglesGrid,
-      this.statusRegion,
-      footer,
-    );
-    this.formEl.appendChild(formContent);
+    this.formEl.append(body, footer);
+    this.dialogEl.append(header, this.formEl);
 
-    body.append(modeBar, previewBox, badgesRow, this.formEl);
-    this.dialogEl.append(header, body);
+    this.toastEl = doc.createElement('div');
+    this.toastEl.className = 'bs-toast';
+    this.toastEl.setAttribute('role', 'status');
+    this.toastEl.setAttribute('aria-live', 'polite');
+    this.toastEl.hidden = true;
+
+    const toastIcon = doc.createElement('span');
+    toastIcon.className = 'bs-toast-icon';
+    toastIcon.appendChild(createCheckSvgIcon(doc));
+
+    this.toastTextSpan = doc.createElement('span');
+    this.toastEl.append(toastIcon, this.toastTextSpan);
 
     if (fallbackStyleEl) {
-      this.shadow.replaceChildren(fallbackStyleEl, this.triggerBtn, this.dialogEl);
+      this.shadow.replaceChildren(fallbackStyleEl, this.triggerBtn, this.dialogEl, this.toastEl);
     } else {
-      this.shadow.replaceChildren(this.triggerBtn, this.dialogEl);
+      this.shadow.replaceChildren(this.triggerBtn, this.dialogEl, this.toastEl);
     }
   }
 }
