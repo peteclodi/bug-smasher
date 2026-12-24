@@ -4,6 +4,7 @@ import {
   ArtifactKind,
   type BugComment,
   type BugReport,
+  LogLevel,
   type McpKeySummary,
   type McpToolInvocationResult,
   type NetworkLogEntry,
@@ -11,6 +12,7 @@ import {
   type ProjectWithKey,
   type WidgetConfig,
 } from '@bug-smasher/shared';
+import { LocalDiagnosticsService } from '../application/local-diagnostics.service';
 import { SecuritySessionState } from '../application/security-session.state';
 import {
   AdminAuthPort,
@@ -72,6 +74,29 @@ export interface RequestJsonOptions {
 @Injectable({ providedIn: 'root' })
 export class AdminBffHttpClient {
   private readonly securitySession = inject(SecuritySessionState);
+  private readonly localDiagnostics = inject(LocalDiagnosticsService);
+
+  private async extractErrorMessage(response: Response, fallback: string): Promise<string> {
+    try {
+      const errPayload: unknown = await response.json();
+      if (typeof errPayload === 'object' && errPayload !== null && 'error' in errPayload) {
+        const innerErr = (errPayload as Record<string, unknown>)['error'];
+        if (typeof innerErr === 'string' && innerErr.trim().length > 0) {
+          return innerErr;
+        }
+        if (
+          typeof innerErr === 'object' &&
+          innerErr !== null &&
+          typeof (innerErr as Record<string, unknown>)['message'] === 'string'
+        ) {
+          return (innerErr as Record<string, string>)['message'] ?? fallback;
+        }
+      }
+    } catch {
+      // Ignore non-JSON error body
+    }
+    return fallback;
+  }
 
   async requestJson<T>(
     path: string,
@@ -108,31 +133,27 @@ export class AdminBffHttpClient {
     }
 
     if (response.status === 401) {
+      const errorDetail = await this.extractErrorMessage(
+        response,
+        'Session expired or unauthorized.',
+      );
+      this.localDiagnostics.log(LogLevel.Warn, 'http', `${method} ${path} -> 401: ${errorDetail}`);
       if (!options?.suppressUnauthorizedRedirect) {
         this.securitySession.notifyUnauthorized();
       }
-      throw new AdminApiError(401, 'Session expired or unauthorized.');
+      throw new AdminApiError(401, errorDetail);
     }
 
     if (!response.ok) {
-      let errorDetail = `Request failed (${response.status})`;
-      try {
-        const errPayload: unknown = await response.json();
-        if (typeof errPayload === 'object' && errPayload !== null && 'error' in errPayload) {
-          const innerErr = (errPayload as Record<string, unknown>)['error'];
-          if (typeof innerErr === 'string') {
-            errorDetail = innerErr;
-          } else if (
-            typeof innerErr === 'object' &&
-            innerErr !== null &&
-            typeof (innerErr as Record<string, unknown>)['message'] === 'string'
-          ) {
-            errorDetail = (innerErr as Record<string, string>)['message'] ?? errorDetail;
-          }
-        }
-      } catch {
-        // Ignore non-JSON error body
-      }
+      const errorDetail = await this.extractErrorMessage(
+        response,
+        `Request failed (${response.status})`,
+      );
+      this.localDiagnostics.log(
+        LogLevel.Error,
+        'http',
+        `${method} ${path} -> ${response.status}: ${errorDetail}`,
+      );
       throw new AdminApiError(response.status, errorDetail);
     }
 

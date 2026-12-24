@@ -402,7 +402,10 @@ dialog.bs-dialog::backdrop {
 }
 `;
 
-export class BugSmasherWidgetElement extends HTMLElement {
+const BaseHtmlElement: typeof HTMLElement =
+  typeof HTMLElement !== 'undefined' ? HTMLElement : (class {} as unknown as typeof HTMLElement);
+
+export class BugSmasherWidgetElement extends BaseHtmlElement {
   private readonly shadow: ShadowRoot;
   private client: BugSmasherClient | null = null;
   private ownsClient = false;

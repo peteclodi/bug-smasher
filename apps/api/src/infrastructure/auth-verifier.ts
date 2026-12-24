@@ -1,5 +1,5 @@
 import { getApps, initializeApp, type App } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import {
   AppError,
   AppErrorCode,
@@ -7,13 +7,46 @@ import {
   type AuthVerifierPort,
 } from '../domain/ports.js';
 
+export interface FirebaseAuthVerifierOptions {
+  adminEmails?: string[];
+  projectId?: string;
+  verifyTokenFn?: (token: string, checkRevoked: boolean) => Promise<DecodedIdToken>;
+  logWarn?: (message: string) => void;
+}
+
+const BACKEND_MISCONFIG_ERROR_CODES: ReadonlySet<string> = new Set<string>([
+  'auth/insufficient-permission',
+  'app/invalid-credential',
+  'auth/internal-error',
+  'auth/invalid-credential',
+]);
+
+function extractFirebaseErrorInfo(err: unknown): { code: string; message: string } {
+  if (typeof err !== 'object' || err === null) {
+    return { code: 'unknown', message: String(err) };
+  }
+  const record = err as Record<string, unknown>;
+  const code = typeof record['code'] === 'string' ? record['code'] : 'unknown';
+  const rawMessage = typeof record['message'] === 'string' ? record['message'] : 'Unknown error';
+  // Truncate and keep single-line to avoid log flooding; never pass raw token strings.
+  const safeMessage = rawMessage.replace(/[\r\n]+/g, ' ').slice(0, 240);
+  return { code, message: safeMessage };
+}
+
 export class FirebaseAuthVerifier implements AuthVerifierPort {
   private readonly adminEmails: Set<string>;
   private readonly projectId?: string;
+  private readonly verifyTokenFn?: (
+    token: string,
+    checkRevoked: boolean,
+  ) => Promise<DecodedIdToken>;
+  private readonly logWarn: (message: string) => void;
 
-  public constructor(options?: { adminEmails?: string[]; projectId?: string }) {
+  public constructor(options?: FirebaseAuthVerifierOptions) {
     this.adminEmails = new Set((options?.adminEmails ?? []).map((e) => e.toLowerCase()));
     this.projectId = options?.projectId;
+    this.verifyTokenFn = options?.verifyTokenFn;
+    this.logWarn = options?.logWarn ?? ((msg: string) => console.warn(msg));
   }
 
   public async verifyIdToken(token: string): Promise<AuthenticatedUser> {
@@ -21,9 +54,10 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
       throw new AppError(401, AppErrorCode.Unauthorized, 'Missing identity token');
     }
 
-    const app = this.getOrInitApp();
     try {
-      const decoded = await getAuth(app).verifyIdToken(token, true);
+      const decoded = this.verifyTokenFn
+        ? await this.verifyTokenFn(token, true)
+        : await getAuth(this.getOrInitApp()).verifyIdToken(token, true);
       const email = typeof decoded.email === 'string' ? decoded.email : '';
       const displayName =
         typeof decoded.name === 'string' && decoded.name.length > 0
@@ -34,6 +68,9 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
       const isAdmin = isAdminClaim || isAdminEmail;
 
       if (!isAdmin) {
+        this.logWarn(
+          `[bug-smasher-api] Firebase auth rejected non-admin account (uid=${decoded.uid})`,
+        );
         throw new AppError(403, AppErrorCode.Forbidden, 'User does not have admin privileges');
       }
 
@@ -46,6 +83,22 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
     } catch (err) {
       if (err instanceof AppError) {
         throw err;
+      }
+      const { code, message } = extractFirebaseErrorInfo(err);
+      this.logWarn(`[bug-smasher-api] Firebase verifyIdToken failed (code=${code}): ${message}`);
+
+      if (BACKEND_MISCONFIG_ERROR_CODES.has(code)) {
+        throw new AppError(
+          503,
+          AppErrorCode.InternalError,
+          'Authentication backend is temporarily unavailable or misconfigured',
+        );
+      }
+      if (code === 'auth/id-token-revoked') {
+        throw new AppError(401, AppErrorCode.Unauthorized, 'Identity token has been revoked');
+      }
+      if (code === 'auth/id-token-expired') {
+        throw new AppError(401, AppErrorCode.Unauthorized, 'Identity token has expired');
       }
       throw new AppError(401, AppErrorCode.Unauthorized, 'Invalid or expired identity token');
     }

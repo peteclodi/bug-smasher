@@ -27,6 +27,11 @@ export enum InspectorTab {
   Comments = 'comments',
 }
 
+export enum LocalDiagnosticsTab {
+  AppLogs = 'app_logs',
+  Network = 'network',
+}
+
 export enum SnippetPlatform {
   AngularWeb = 'angular_web',
   RustWasm = 'rust_wasm',

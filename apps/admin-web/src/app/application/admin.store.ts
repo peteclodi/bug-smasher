@@ -40,6 +40,7 @@ import {
   SnippetPlatform,
   WasmFilterMode,
 } from '../domain/view-models';
+import { LocalDiagnosticsService } from './local-diagnostics.service';
 import { SecuritySessionState } from './security-session.state';
 
 const DEFAULT_WIDGET_CONFIG: WidgetConfig = {
@@ -61,6 +62,7 @@ export class AdminStore {
   private readonly projectsPort = inject(AdminProjectsPort);
   private readonly mcpPort = inject(AdminMcpPort);
   private readonly securitySession = inject(SecuritySessionState);
+  private readonly localDiagnostics = inject(LocalDiagnosticsService);
   private readonly router = inject(Router);
 
   // Auth & Session Signals (Memory-only)
@@ -333,14 +335,29 @@ export class AdminStore {
     }
   }
 
+  private formatAuthFailure(err: unknown, fallback: string): string {
+    const baseMsg = err instanceof Error ? err.message : fallback;
+    if (typeof err === 'object' && err !== null && 'code' in err) {
+      const code = (err as Record<string, unknown>)['code'];
+      if (typeof code === 'string' && code.length > 0 && !baseMsg.includes(code)) {
+        return `${baseMsg} (${code})`;
+      }
+    }
+    return baseMsg;
+  }
+
   async signInWithGoogle(): Promise<boolean> {
     this.authBusy.set(true);
     this.authError.set(null);
+    this.localDiagnostics.log(LogLevel.Info, 'auth', 'Starting Google SSO sign-in.');
     try {
       const session = await this.authPort.signInWithGoogle();
+      this.localDiagnostics.log(LogLevel.Info, 'auth', 'Google SSO session established.');
       return await this.applyAuthenticatedSession(session.user, session.csrfToken);
     } catch (err) {
-      this.authError.set(err instanceof Error ? err.message : 'Google sign-in failed.');
+      const message = this.formatAuthFailure(err, 'Google sign-in failed.');
+      this.localDiagnostics.log(LogLevel.Error, 'auth', `Google SSO failed: ${message}`);
+      this.authError.set(message);
       return false;
     } finally {
       this.authBusy.set(false);
@@ -350,11 +367,19 @@ export class AdminStore {
   async signInWithEmailPassword(email: string, password: string): Promise<boolean> {
     this.authBusy.set(true);
     this.authError.set(null);
+    this.localDiagnostics.log(LogLevel.Info, 'auth', 'Starting email/password sign-in.');
     try {
       const session = await this.authPort.signInWithEmailPassword(email, password);
+      this.localDiagnostics.log(LogLevel.Info, 'auth', 'Email/password session established.');
       return await this.applyAuthenticatedSession(session.user, session.csrfToken);
     } catch (err) {
-      this.authError.set(err instanceof Error ? err.message : 'Email/password sign-in failed.');
+      const message = this.formatAuthFailure(err, 'Email/password sign-in failed.');
+      this.localDiagnostics.log(
+        LogLevel.Error,
+        'auth',
+        `Email/password sign-in failed: ${message}`,
+      );
+      this.authError.set(message);
       return false;
     } finally {
       this.authBusy.set(false);
@@ -364,11 +389,15 @@ export class AdminStore {
   async signInDevLocal(email: string): Promise<boolean> {
     this.authBusy.set(true);
     this.authError.set(null);
+    this.localDiagnostics.log(LogLevel.Info, 'auth', 'Starting local dev sandbox sign-in.');
     try {
       const session = await this.authPort.signInDevLocal(email);
+      this.localDiagnostics.log(LogLevel.Info, 'auth', 'Local dev sandbox session established.');
       return await this.applyAuthenticatedSession(session.user, session.csrfToken);
     } catch (err) {
-      this.authError.set(err instanceof Error ? err.message : 'Local dev sign-in failed.');
+      const message = this.formatAuthFailure(err, 'Local dev sign-in failed.');
+      this.localDiagnostics.log(LogLevel.Error, 'auth', `Local dev sign-in failed: ${message}`);
+      this.authError.set(message);
       return false;
     } finally {
       this.authBusy.set(false);

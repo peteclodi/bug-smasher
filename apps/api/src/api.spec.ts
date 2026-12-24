@@ -19,7 +19,9 @@ import {
   type ProjectWithKey,
 } from '@bug-smasher/shared';
 import {
+  AppError,
   createApp,
+  FirebaseAuthVerifier,
   InMemoryBugRepository,
   loadConfig,
   LocalDevAuthVerifier,
@@ -706,5 +708,76 @@ describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () =
     } finally {
       await limitedApp.close();
     }
+  });
+});
+
+describe('FirebaseAuthVerifier error diagnostics & RBAC', () => {
+  it('accepts allow-listed admin email and rejects non-admin with 403', async () => {
+    const warnings: string[] = [];
+    const verifier = new FirebaseAuthVerifier({
+      adminEmails: ['pete.clodi@gmail.com'],
+      logWarn: (msg) => warnings.push(msg),
+      verifyTokenFn: async (token) =>
+        ({
+          uid: token === 'admin-tok' ? 'uid_admin' : 'uid_user',
+          email: token === 'admin-tok' ? 'pete.clodi@gmail.com' : 'guest@example.com',
+          name: 'Test User',
+        }) as never,
+    });
+
+    const admin = await verifier.verifyIdToken('admin-tok');
+    expect(admin.isAdmin).toBe(true);
+    expect(admin.email).toBe('pete.clodi@gmail.com');
+
+    await expect(verifier.verifyIdToken('guest-tok')).rejects.toMatchObject({
+      statusCode: 403,
+    } satisfies Partial<AppError>);
+    expect(warnings.some((w) => w.includes('non-admin'))).toBe(true);
+  });
+
+  it('maps backend IAM permission failure to 503 and revoked/expired tokens to 401 with safe logs', async () => {
+    const makeError = (code: string, message: string): Error =>
+      Object.assign(new Error(message), { code });
+
+    const warnings: string[] = [];
+    const verifier = new FirebaseAuthVerifier({
+      adminEmails: ['pete.clodi@gmail.com'],
+      logWarn: (msg) => warnings.push(msg),
+      verifyTokenFn: async (token) => {
+        if (token === 'iam-fail') {
+          throw makeError('auth/insufficient-permission', 'Missing firebaseauth.viewer');
+        }
+        if (token === 'revoked') {
+          throw makeError('auth/id-token-revoked', 'Token revoked');
+        }
+        if (token === 'expired') {
+          throw makeError('auth/id-token-expired', 'Token expired');
+        }
+        throw makeError('auth/argument-error', 'Bad token');
+      },
+    });
+
+    await expect(verifier.verifyIdToken('iam-fail')).rejects.toMatchObject({
+      statusCode: 503,
+      message: 'Authentication backend is temporarily unavailable or misconfigured',
+    } satisfies Partial<AppError>);
+
+    await expect(verifier.verifyIdToken('revoked')).rejects.toMatchObject({
+      statusCode: 401,
+      message: 'Identity token has been revoked',
+    } satisfies Partial<AppError>);
+
+    await expect(verifier.verifyIdToken('expired')).rejects.toMatchObject({
+      statusCode: 401,
+      message: 'Identity token has expired',
+    } satisfies Partial<AppError>);
+
+    await expect(verifier.verifyIdToken('bad')).rejects.toMatchObject({
+      statusCode: 401,
+      message: 'Invalid or expired identity token',
+    } satisfies Partial<AppError>);
+
+    expect(warnings.some((w) => w.includes('auth/insufficient-permission'))).toBe(true);
+    expect(warnings.every((w) => !w.includes('iam-fail'))).toBe(true);
   });
 });
