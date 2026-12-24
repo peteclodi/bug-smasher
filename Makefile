@@ -1,0 +1,129 @@
+# Bug Smasher - Makefile
+
+SHELL := /bin/bash
+export PATH := $(HOME)/.cargo/bin:$(PATH)
+.DEFAULT_GOAL := help
+
+.PHONY: help list-targets completion \
+	install \
+	dev-backend dev-frontend storybook \
+	build build-wasm build-rust build-backend build-frontend build-mcp \
+	test test-ts test-rust test-storybook test-e2e \
+	lint typecheck format format-check check \
+	deploy \
+	clean
+
+##@ General
+
+help: ## Show this grouped list of targets
+	@awk 'BEGIN {FS = ":.*## *"; printf "\n\033[1mBug Smasher\033[0m — Available Targets\n"} \
+		/^[a-zA-Z0-9_.-]+:.*##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } \
+		/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
+	@echo ""
+
+list-targets: ## Print all target names (for shell completion)
+	@awk -F: '/^[a-zA-Z0-9_.-]+:.*##/ { print $$1 }' $(MAKEFILE_LIST)
+
+completion: ## Output bash target completion script (eval "$(make -s completion)")
+	@printf '%s\n' \
+		'_make_target_completion() {' \
+		'  local cur dir="." file="" i' \
+		'  cur="$${COMP_WORDS[COMP_CWORD]}"' \
+		'  for ((i=1; i<COMP_CWORD; i++)); do' \
+		'    case "$${COMP_WORDS[i]}" in' \
+		'      -C|--directory) dir="$${COMP_WORDS[i+1]}"; ((i++)) ;;' \
+		'      -f|--file|--makefile) file="$${COMP_WORDS[i+1]}"; ((i++)) ;;' \
+		'    esac' \
+		'  done' \
+		'  if [[ -z "$$file" ]]; then' \
+		'    for cand in GNUmakefile makefile Makefile; do' \
+		'      if [[ -f "$$dir/$$cand" ]]; then file="$$dir/$$cand"; break; fi' \
+		'    done' \
+		'  elif [[ "$$file" != /* ]]; then' \
+		'    file="$$dir/$$file"' \
+		'  fi' \
+		'  [[ -f "$$file" ]] || return 0' \
+		'  local targets' \
+		'  targets=$$(awk -F: '\''/^[a-zA-Z0-9_.-]+:([^=]|$$)/ && $$1 !~ /^\./ { print $$1 }'\'' "$$file")' \
+		'  COMPREPLY=( $$(compgen -W "$$targets" -- "$$cur") )' \
+		'}' \
+		'complete -F _make_target_completion make'
+
+##@ Setup
+
+install: ## Install npm dependencies
+	npm ci
+
+##@ Development
+
+dev-backend: ## Start Fastify backend in watch mode
+	npx tsx watch apps/backend/src/index.ts
+
+dev-frontend: ## Start Angular frontend dev server
+	npm exec --workspace=@bug-smasher/admin-web -- ng serve
+
+storybook: ## Start Storybook dev server (port 6006)
+	npm exec --workspace=@bug-smasher/admin-web -- storybook dev -p 6006
+
+##@ Build
+
+build: ## Build WASM collector and all npm workspaces
+	$(MAKE) build-wasm && npm run build
+
+build-wasm: ## Build Rust/WASM collector package
+	wasm-pack build crates/bug-smasher-wasm --target web --release
+
+build-rust: ## Build Rust workspace (release)
+	cargo build --workspace --release
+
+build-backend: ## Build shared and backend API workspaces
+	npm run build --workspace=@bug-smasher/shared --workspace=@bug-smasher/api
+
+build-frontend: ## Build shared, web-sdk, and frontend workspaces
+	npm run build --workspace=@bug-smasher/shared --workspace=@bug-smasher/web-sdk --workspace=@bug-smasher/admin-web
+
+build-mcp: ## Build shared and mcp-stdio workspaces
+	npm run build --workspace=@bug-smasher/shared --workspace=@bug-smasher/mcp-stdio
+
+##@ Testing
+
+test: ## Run Vitest and Cargo tests
+	npm run test && cargo test --workspace
+
+test-ts: ## Run Vitest unit/integration tests
+	npm run test
+
+test-rust: ## Run Cargo workspace tests
+	cargo test --workspace
+
+test-storybook: ## Run headless Storybook interaction tests
+	npm run test:storybook
+
+test-e2e: ## Run Playwright E2E tests
+	npm run test:e2e
+
+##@ Quality
+
+lint: ## Run ESLint and cargo clippy
+	npm run lint && cargo clippy --workspace --all-targets -- -D warnings
+
+typecheck: ## Run TypeScript and Rust type checking
+	npm run typecheck && npm run typecheck --workspace=@bug-smasher/admin-web && cargo check --workspace --all-targets
+
+format: ## Format TypeScript and Rust files
+	npm run format && cargo fmt --all
+
+format-check: ## Check TypeScript and Rust formatting
+	npm run format:check && cargo fmt --all -- --check
+
+check: lint typecheck test format-check build ## Run lint, typecheck, test, format-check, and build
+
+##@ Deployment
+
+deploy: ## Deploy backend and frontend via infra/deploy.sh
+	./infra/deploy.sh
+
+##@ Cleanup
+
+clean: ## Remove build, WASM, and test artifacts
+	rm -rf packages/*/dist apps/backend/dist apps/frontend/dist apps/frontend/.angular crates/bug-smasher-wasm/pkg playwright-report test-results

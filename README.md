@@ -12,9 +12,9 @@ Low-cost, multi-platform bug tracking and live capture platform built on **GCP C
   - Redacted network (`fetch`, `XHR`, `PerformanceObserver`), console/error/app logs, and Rust/WASM linear memory, panic, and state telemetry.
 - **Native Windows & Android Rust SDK (`bug-smasher-rust`)**
   - Zero-WebView `wgpu` framebuffer PNG capture, breadcrumb/file log & Windows MiniDump attachment, and embeddable `egui` live capture widget.
-- **Admin Dashboard (`apps/admin-web`)**
+- **Admin Dashboard (`apps/frontend`)**
   - Angular 22 (Signals, Standalone, `OnPush`, Zoneless, Hexagonal) hosted on Firebase Hosting behind a BFF HttpOnly session cookie + CSRF protection.
-- **Hosted MCP Server (`apps/api/src/mcp`) & Stdio Bridge (`@bug-smasher/mcp-stdio`)**
+- **Hosted MCP Server (`apps/backend/src/mcp`) & Stdio Bridge (`@bug-smasher/mcp-stdio`)**
   - Streamable HTTP `/mcp` endpoint with scoped API keys (`Read`, `Triage`, `Admin`), multimodal screenshot access, WASM diagnostics, and interactive admin playground.
 
 ## Deployment Target

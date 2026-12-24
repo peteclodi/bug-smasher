@@ -4,6 +4,6 @@
     { "path": "./packages/shared" },
     { "path": "./packages/web-sdk" },
     { "path": "./packages/mcp-stdio" },
-    { "path": "./apps/api" }
+    { "path": "./apps/backend" }
   ]
 }

@@ -8,6 +8,7 @@
     "typecheck": "tsc -p tsconfig.app.json --noEmit"
   },
   "dependencies": {
+    "@angular/cdk": "22.3.4",
     "@angular/common": "22.3.4",
     "@angular/compiler": "22.3.4",
     "@angular/core": "22.3.4",
@@ -16,7 +17,10 @@
     "@angular/router": "22.3.4",
     "@bug-smasher/shared": "*",
     "@bug-smasher/web-sdk": "*",
+    "@primeuix/themes": "^3.1.1",
     "firebase": "^11.0.0",
+    "primeicons": "^8.1.0",
+    "primeng": "^22.1.6",
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
@@ -28,6 +32,10 @@
     "@angular/platform-browser-dynamic": "22.3.4",
     "@storybook/addon-vitest": "^11.1.0",
     "@storybook/angular": "^11.1.0",
-    "storybook": "^11.1.0"
+    "@tailwindcss/postcss": "^4.3.5",
+    "postcss": "^8.5.0",
+    "storybook": "^11.1.0",
+    "tailwindcss": "^4.3.5",
+    "tailwindcss-primeui": "^0.6.1"
   }
 }

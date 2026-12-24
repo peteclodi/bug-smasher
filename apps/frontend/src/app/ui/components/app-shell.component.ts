@@ -1,11 +1,21 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { ButtonModule } from 'primeng/button';
+import { TagModule } from 'primeng/tag';
 import { AdminStore } from '../../application/admin.store';
 import { AdminRoute } from '../../domain/view-models';
+import { ThemeSwitcherComponent } from './theme-switcher.component';
 
 @Component({
   selector: 'bs-app-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [
+    RouterOutlet,
+    RouterLink,
+    RouterLinkActive,
+    ButtonModule,
+    TagModule,
+    ThemeSwitcherComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="bs-shell">
@@ -34,8 +44,11 @@ import { AdminRoute } from '../../domain/view-models';
             ariaCurrentWhenActive="page"
             data-testid="nav-bugs"
           >
-            <span>Bug Queue</span>
-            <span class="bs-badge">{{ store.allBugs().length }}</span>
+            <span class="inline-flex items-center gap-2">
+              <i class="pi pi-list" aria-hidden="true"></i>
+              <span>Bug Queue</span>
+            </span>
+            <p-tag [value]="'' + store.allBugs().length" severity="secondary" />
           </a>
 
           <a
@@ -45,8 +58,11 @@ import { AdminRoute } from '../../domain/view-models';
             ariaCurrentWhenActive="page"
             data-testid="nav-projects"
           >
-            <span>Projects &amp; Widgets</span>
-            <span class="bs-badge">{{ store.projects().length }}</span>
+            <span class="inline-flex items-center gap-2">
+              <i class="pi pi-box" aria-hidden="true"></i>
+              <span>Projects &amp; Widgets</span>
+            </span>
+            <p-tag [value]="'' + store.projects().length" severity="secondary" />
           </a>
 
           <a
@@ -56,30 +72,38 @@ import { AdminRoute } from '../../domain/view-models';
             ariaCurrentWhenActive="page"
             data-testid="nav-mcp"
           >
-            <span>MCP Console</span>
-            <span class="bs-badge bs-badge-wasm">AI</span>
+            <span class="inline-flex items-center gap-2">
+              <i class="pi pi-sparkles" aria-hidden="true"></i>
+              <span>MCP Console</span>
+            </span>
+            <p-tag value="AI" severity="info" />
           </a>
         </nav>
 
         <div class="bs-sidebar-footer">
+          <bs-theme-switcher />
+
           @if (store.sessionUser(); as user) {
             <div class="bs-user-card" data-testid="session-user-card">
               <div class="bs-user-name">{{ user.displayName }}</div>
               <div class="bs-user-email" title="Masked for PII safety">{{ user.maskedEmail }}</div>
               <div class="bs-row bs-mt-xs">
-                <span class="bs-badge bs-badge-accent">HttpOnly + Memory CSRF</span>
+                <p-tag value="HttpOnly + Memory CSRF" severity="success" />
               </div>
             </div>
           }
 
           <button
+            pButton
             type="button"
-            class="bs-btn bs-btn-danger"
+            severity="danger"
+            [outlined]="true"
+            icon="pi pi-sign-out"
+            label="Sign Out"
             data-testid="logout-btn"
+            class="w-full"
             (click)="onLogout()"
-          >
-            Sign Out
-          </button>
+          ></button>
         </div>
       </aside>
 

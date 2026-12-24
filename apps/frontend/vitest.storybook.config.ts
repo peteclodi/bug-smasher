@@ -21,8 +21,20 @@ function angularStorybookProjectAnnotationsPlugin(): Plugin {
       }
       return {
         optimizeDeps: {
-          include: ['@angular/compiler', '@storybook/angular/client/config'],
-          exclude: ['vitest', 'vitest/browser'],
+          include: [
+            '@angular/compiler',
+            '@storybook/angular/client/config',
+            '@primeuix/themes',
+            '@primeuix/themes/aura',
+            '@primeuix/themes/lara',
+            '@primeuix/themes/nora',
+            'primeng/config',
+            'primeng/button',
+            'primeng/tag',
+            'primeng/inputtext',
+            'primeng/message',
+          ],
+          exclude: ['vitest', 'vitest/browser', '@vitest/runner'],
         },
       };
     },
@@ -35,6 +47,7 @@ function angularStorybookProjectAnnotationsPlugin(): Plugin {
     load(id: string): string | undefined {
       if (id === RESOLVED_VIRTUAL_ANNOTATIONS_ID) {
         return [
+          `import '@angular/compiler';`,
           `import { composeConfigs } from 'storybook/preview-api';`,
           `import * as angularAnnotations from '@storybook/angular/client/config';`,
           `import * as previewAnnotations from '${previewPath}';`,

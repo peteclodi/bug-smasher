@@ -1,12 +1,15 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { LogLevel } from '@bug-smasher/shared';
+import { ButtonModule } from 'primeng/button';
+import { InputTextModule } from 'primeng/inputtext';
+import { TagModule } from 'primeng/tag';
 import { LocalDiagnosticsService } from '../../application/local-diagnostics.service';
 import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
 
 @Component({
   selector: 'bs-local-diagnostics-drawer',
-  imports: [FormsModule],
+  imports: [FormsModule, ButtonModule, InputTextModule, TagModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <button
@@ -17,14 +20,19 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
       aria-controls="bs-local-diagnostics-panel"
       (click)="diagnostics.toggleDrawer()"
     >
+      <i class="pi pi-terminal" aria-hidden="true"></i>
       <span>Local Logs</span>
-      <span class="bs-badge" data-testid="local-diagnostics-count">{{
-        diagnostics.totalCount()
-      }}</span>
+      <p-tag
+        [value]="'' + diagnostics.totalCount()"
+        severity="secondary"
+        data-testid="local-diagnostics-count"
+      />
       @if (diagnostics.errorCount() > 0) {
-        <span class="bs-badge bs-badge-critical" data-testid="local-diagnostics-errors">
-          {{ diagnostics.errorCount() }} err
-        </span>
+        <p-tag
+          [value]="diagnostics.errorCount() + ' err'"
+          severity="danger"
+          data-testid="local-diagnostics-errors"
+        />
       }
       <span class="bs-pill-hotkey">Ctrl+Shift+L</span>
     </button>
@@ -40,50 +48,65 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
         <header class="bs-diag-header">
           <div class="bs-row">
             <strong class="bs-text-sm">Local Capture &amp; Network Diagnostics</strong>
-            <span class="bs-badge bs-badge-accent">PII-Redacted</span>
+            <p-tag value="PII-Redacted" severity="success" />
           </div>
 
           <div class="bs-row">
             <button
+              pButton
               type="button"
-              class="bs-btn bs-btn-xs"
+              size="small"
+              severity="secondary"
+              [outlined]="true"
+              label="Refresh"
+              icon="pi pi-refresh"
               data-testid="local-diag-refresh"
               (click)="diagnostics.refresh()"
-            >
-              Refresh
-            </button>
+            ></button>
             <button
+              pButton
               type="button"
-              class="bs-btn bs-btn-xs"
+              size="small"
+              severity="secondary"
+              [outlined]="true"
+              label="Copy JSON"
+              icon="pi pi-copy"
               data-testid="local-diag-copy"
               (click)="onCopy()"
-            >
-              Copy JSON
-            </button>
+            ></button>
             <button
+              pButton
               type="button"
-              class="bs-btn bs-btn-xs"
+              size="small"
+              severity="secondary"
+              [outlined]="true"
+              label="Download"
+              icon="pi pi-download"
               data-testid="local-diag-download"
               (click)="diagnostics.downloadJson()"
-            >
-              Download
-            </button>
+            ></button>
             <button
+              pButton
               type="button"
-              class="bs-btn bs-btn-xs bs-btn-danger"
+              size="small"
+              severity="danger"
+              [outlined]="true"
+              label="Clear"
+              icon="pi pi-trash"
               data-testid="local-diag-clear"
               (click)="diagnostics.clear()"
-            >
-              Clear
-            </button>
+            ></button>
             <button
+              pButton
               type="button"
-              class="bs-btn bs-btn-xs"
+              size="small"
+              severity="secondary"
+              [text]="true"
+              label="Close"
+              icon="pi pi-times"
               data-testid="local-diag-close"
               (click)="diagnostics.closeDrawer()"
-            >
-              Close
-            </button>
+            ></button>
           </div>
         </header>
 
@@ -130,9 +153,10 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
 
             <label class="bs-sr-only" for="bs-diag-search">Filter diagnostics</label>
             <input
+              pInputText
               id="bs-diag-search"
               type="search"
-              class="bs-input bs-diag-search"
+              class="bs-diag-search"
               placeholder="Search logs or URLs..."
               data-testid="local-diag-search"
               [ngModel]="diagnostics.searchQuery()"
@@ -154,16 +178,18 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
                 @for (entry of diagnostics.filteredLogs(); track $index) {
                   <li class="bs-diag-row" [attr.data-level]="entry.level">
                     <span class="bs-diag-ts">{{ entry.timestamp.slice(11, 23) }}</span>
-                    <span
-                      class="bs-badge"
-                      [class.bs-badge-critical]="
+                    <p-tag
+                      [value]="entry.level"
+                      [severity]="
                         entry.level === levels.Error || entry.level === levels.Fatal
+                          ? 'danger'
+                          : entry.level === levels.Warn
+                            ? 'warn'
+                            : entry.level === levels.Info
+                              ? 'info'
+                              : 'secondary'
                       "
-                      [class.bs-badge-warn]="entry.level === levels.Warn"
-                      [class.bs-badge-accent]="entry.level === levels.Info"
-                    >
-                      {{ entry.level }}
-                    </span>
+                    />
                     <span class="bs-diag-source">{{ entry.source }}</span>
                     <span class="bs-diag-msg">{{ entry.message }}</span>
                   </li>
@@ -178,14 +204,16 @@ import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
                 @for (entry of diagnostics.filteredNetwork(); track $index) {
                   <li class="bs-diag-row">
                     <span class="bs-diag-ts">{{ entry.timestamp.slice(11, 23) }}</span>
-                    <span
-                      class="bs-badge"
-                      [class.bs-badge-critical]="entry.status === 0 || entry.status >= 400"
-                      [class.bs-badge-accent]="entry.status >= 200 && entry.status < 300"
-                      [class.bs-badge-warn]="entry.status >= 300 && entry.status < 400"
-                    >
-                      {{ entry.status === 0 ? 'ERR' : entry.status }}
-                    </span>
+                    <p-tag
+                      [value]="entry.status === 0 ? 'ERR' : '' + entry.status"
+                      [severity]="
+                        entry.status === 0 || entry.status >= 400
+                          ? 'danger'
+                          : entry.status >= 300
+                            ? 'warn'
+                            : 'success'
+                      "
+                    />
                     <span class="bs-diag-source">{{ entry.method }}</span>
                     <span class="bs-diag-duration">{{ entry.durationMs.toFixed(0) }}ms</span>
                     <span class="bs-diag-msg">

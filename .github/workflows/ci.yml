@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           test -f package.json && echo "has_ts=true" >> "$GITHUB_OUTPUT" || echo "has_ts=false" >> "$GITHUB_OUTPUT"
-          test -f apps/admin-web/.storybook/main.ts && echo "has_storybook=true" >> "$GITHUB_OUTPUT" || echo "has_storybook=false" >> "$GITHUB_OUTPUT"
+          test -f apps/frontend/.storybook/main.ts && echo "has_storybook=true" >> "$GITHUB_OUTPUT" || echo "has_storybook=false" >> "$GITHUB_OUTPUT"
           test -f playwright.config.ts && echo "has_e2e=true" >> "$GITHUB_OUTPUT" || echo "has_e2e=false" >> "$GITHUB_OUTPUT"
           test -f Cargo.toml && echo "has_rust=true" >> "$GITHUB_OUTPUT" || echo "has_rust=false" >> "$GITHUB_OUTPUT"
           test -f crates/bug-smasher-rust/Cargo.toml && echo "has_rust_native=true" >> "$GITHUB_OUTPUT" || echo "has_rust_native=false" >> "$GITHUB_OUTPUT"

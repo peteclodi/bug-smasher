@@ -7,9 +7,9 @@
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,html,css,scss,json,md}\" --ignore-path .prettierignore",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,html,css,scss,json,md}\" --ignore-path .prettierignore",
     "lint": "eslint \"packages/*/src/**/*.ts\" \"apps/*/src/**/*.ts\" \"e2e/**/*.ts\" \"playwright.config.ts\"",
-    "typecheck": "tsc -b packages/shared packages/web-sdk packages/mcp-stdio apps/api",
+    "typecheck": "tsc -b packages/shared packages/web-sdk packages/mcp-stdio apps/backend",
     "test": "vitest run",
-    "test:storybook": "node -e \"import('node:fs').then(async fs => { const cfg = 'apps/admin-web/vitest.storybook.config.ts'; if (!fs.existsSync(cfg)) { console.log('Storybook Vitest config not yet created (Phase 5).'); process.exit(0); } const { execFileSync } = await import('node:child_process'); execFileSync('npx', ['vitest', 'run', '--config', cfg], { stdio: 'inherit' }); })\"",
+    "test:storybook": "node -e \"import('node:fs').then(async fs => { const cfg = 'apps/frontend/vitest.storybook.config.ts'; if (!fs.existsSync(cfg)) { console.log('Storybook Vitest config not yet created (Phase 5).'); process.exit(0); } const { execFileSync } = await import('node:child_process'); execFileSync('npx', ['vitest', 'run', '--config', cfg], { stdio: 'inherit' }); })\"",
     "test:e2e": "playwright test",
     "build": "npm run build --workspaces --if-present"
   },

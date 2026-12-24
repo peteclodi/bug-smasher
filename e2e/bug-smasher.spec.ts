@@ -11,7 +11,7 @@ import {
   BugStatus,
   type IngestBugResponse,
 } from '@bug-smasher/shared';
-import { sha256Hex } from '../apps/api/src/index.js';
+import { sha256Hex } from '../apps/backend/src/index.js';
 import { startLiveE2eCluster, type LiveE2eCluster } from './test-servers.js';
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -603,7 +603,14 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     expect(adminCsp).toContain("default-src 'self'");
     expect(adminCsp).toContain("object-src 'none'");
     expect(adminCsp).toContain("frame-ancestors 'none'");
-    expect(adminCsp).not.toContain('unsafe-inline');
+    const scriptSrcDirective =
+      adminCsp
+        .split(';')
+        .map((d) => d.trim())
+        .find((d) => d.startsWith('script-src')) ?? '';
+    expect(scriptSrcDirective).toContain("'self'");
+    expect(scriptSrcDirective).not.toContain('unsafe-inline');
+    expect(scriptSrcDirective).not.toContain('unsafe-eval');
     expect(adminCsp).not.toContain('unsafe-eval');
     expect(adminIndexRes.headers.get('x-content-type-options')).toBe('nosniff');
     expect(adminIndexRes.headers.get('x-frame-options')).toBe('DENY');

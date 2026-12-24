@@ -8,13 +8,13 @@ COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/web-sdk/package.json packages/web-sdk/package.json
 COPY packages/mcp-stdio/package.json packages/mcp-stdio/package.json
-COPY apps/api/package.json apps/api/package.json
-COPY apps/admin-web/package.json apps/admin-web/package.json
+COPY apps/backend/package.json apps/backend/package.json
+COPY apps/frontend/package.json apps/frontend/package.json
 
 RUN npm ci --workspace=@bug-smasher/shared --workspace=@bug-smasher/api --include-workspace-root
 
 COPY packages/shared packages/shared
-COPY apps/api apps/api
+COPY apps/backend apps/backend
 
 RUN npm run build --workspace=@bug-smasher/shared \
   && npm run build --workspace=@bug-smasher/api
@@ -31,16 +31,16 @@ COPY package.json package-lock.json ./
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/web-sdk/package.json packages/web-sdk/package.json
 COPY packages/mcp-stdio/package.json packages/mcp-stdio/package.json
-COPY apps/api/package.json apps/api/package.json
-COPY apps/admin-web/package.json apps/admin-web/package.json
+COPY apps/backend/package.json apps/backend/package.json
+COPY apps/frontend/package.json apps/frontend/package.json
 
 RUN npm ci --omit=dev --workspace=@bug-smasher/shared --workspace=@bug-smasher/api --ignore-scripts \
   && npm cache clean --force
 
 COPY --from=builder --chown=node:node /app/packages/shared/dist ./packages/shared/dist
-COPY --from=builder --chown=node:node /app/apps/api/dist ./apps/api/dist
+COPY --from=builder --chown=node:node /app/apps/backend/dist ./apps/backend/dist
 
 USER node
 EXPOSE 8080
 
-CMD ["node", "apps/api/dist/index.js"]
+CMD ["node", "apps/backend/dist/index.js"]

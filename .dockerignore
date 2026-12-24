@@ -11,8 +11,8 @@ node_modules
 **/*.tsbuildinfo
 target
 crates
-apps/admin-web/*
-!apps/admin-web/package.json
+apps/frontend/*
+!apps/frontend/package.json
 packages/web-sdk/*
 !packages/web-sdk/package.json
 packages/mcp-stdio/*
