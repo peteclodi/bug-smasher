@@ -343,7 +343,7 @@ const WIDGET_STYLES = `
   --bs-text-secondary: #334155;
   --bs-muted: #64748b;
   --bs-accent: #0f766e;
-  --bs-accent-hover: #0d9488;
+  --bs-accent-hover: #115e59;
   --bs-accent-soft: rgba(15, 118, 110, 0.1);
   --bs-accent-border: rgba(15, 118, 110, 0.35);
   --bs-accent-text: #ffffff;
