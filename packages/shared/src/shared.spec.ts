@@ -11,8 +11,10 @@ import {
   BugSeverity,
   BugStatus,
   canAccessProject,
+  canMcpKeyAccessProject,
   CanvasContextKind,
   CaptureTargetKind,
+  deriveLegacyMcpProjectId,
   FinalizeBugRequestSchema,
   getBugPriorityMeta,
   getPermissionsForRole,
@@ -21,6 +23,7 @@ import {
   IngestBugResponseSchema,
   MAX_ARTIFACT_BYTES,
   MAX_BUG_TOTAL_BYTES,
+  McpProjectScopeMode,
   McpScope,
   Permission,
   PriorityShape,
@@ -29,6 +32,7 @@ import {
   redactPii,
   redactUrl,
   resolveBugPriority,
+  resolveMcpKeyProjectIds,
   sanitizeAttributes,
   severityToPriority,
   UserRole,
@@ -297,6 +301,35 @@ describe('@bug-smasher/shared RBAC matrix & project scoping', () => {
     expect(canAccessProject(['proj_a', 'proj_b'], 'proj_a')).toBe(true);
     expect(canAccessProject(['proj_a', 'proj_b'], 'proj_c')).toBe(false);
     expect(canAccessProject([], 'proj_a')).toBe(false);
+  });
+
+  it('resolves legacy, single-project, multi-project, and global MCP key scopes', () => {
+    expect(McpProjectScopeMode.AllProjects).toBe('all_projects');
+    expect(McpProjectScopeMode.SelectedProjects).toBe('selected_projects');
+
+    // Legacy wildcard & single-project records without projectIds
+    expect(resolveMcpKeyProjectIds({ projectId: '*' })).toBeNull();
+    expect(resolveMcpKeyProjectIds({ projectId: 'proj_a' })).toEqual(['proj_a']);
+    expect(canMcpKeyAccessProject({ projectId: '*' }, 'proj_x')).toBe(true);
+    expect(canMcpKeyAccessProject({ projectId: 'proj_a' }, 'proj_a')).toBe(true);
+    expect(canMcpKeyAccessProject({ projectId: 'proj_a' }, 'proj_b')).toBe(false);
+
+    // Explicit global & multi-project records
+    expect(resolveMcpKeyProjectIds({ projectId: '*', projectIds: null })).toBeNull();
+    expect(
+      resolveMcpKeyProjectIds({ projectId: 'multi', projectIds: ['proj_a', 'proj_b', 'proj_a'] }),
+    ).toEqual(['proj_a', 'proj_b']);
+    expect(
+      canMcpKeyAccessProject({ projectId: 'multi', projectIds: ['proj_a', 'proj_b'] }, 'proj_b'),
+    ).toBe(true);
+    expect(
+      canMcpKeyAccessProject({ projectId: 'multi', projectIds: ['proj_a', 'proj_b'] }, 'proj_c'),
+    ).toBe(false);
+
+    // Legacy projectId derivation
+    expect(deriveLegacyMcpProjectId(null)).toBe('*');
+    expect(deriveLegacyMcpProjectId(['proj_a'])).toBe('proj_a');
+    expect(deriveLegacyMcpProjectId(['proj_a', 'proj_b'])).toBe('multi');
   });
 });
 

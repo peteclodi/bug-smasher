@@ -1,6 +1,11 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { McpScope } from '@bug-smasher/shared';
+import {
+  type McpKeySummary,
+  McpProjectScopeMode,
+  McpScope,
+  resolveMcpKeyProjectIds,
+} from '@bug-smasher/shared';
 import { AdminStore } from '../../application/admin.store';
 import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-models';
 
@@ -119,12 +124,59 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
               </div>
             </div>
 
+            <div class="bs-field">
+              <span class="bs-label">Project Access Scope</span>
+              <div class="bs-row bs-gap-lg">
+                @if (canGrantAllProjects()) {
+                  <label class="bs-checkbox-row" for="mcp-scope-all">
+                    <input
+                      id="mcp-scope-all"
+                      name="mcpProjectScopeMode"
+                      type="radio"
+                      data-testid="mcp-scope-mode-all"
+                      [checked]="scopeMode() === scopeModes.AllProjects"
+                      (change)="setScopeMode(scopeModes.AllProjects)"
+                    />
+                    <span>All Projects</span>
+                  </label>
+                }
+                <label class="bs-checkbox-row" for="mcp-scope-selected">
+                  <input
+                    id="mcp-scope-selected"
+                    name="mcpProjectScopeMode"
+                    type="radio"
+                    data-testid="mcp-scope-mode-selected"
+                    [checked]="scopeMode() === scopeModes.SelectedProjects"
+                    (change)="setScopeMode(scopeModes.SelectedProjects)"
+                  />
+                  <span>Selected Projects</span>
+                </label>
+              </div>
+
+              @if (scopeMode() === scopeModes.SelectedProjects) {
+                <div class="bs-row bs-gap-md" data-testid="mcp-project-checkboxes">
+                  @for (proj of store.projects(); track proj.id) {
+                    <label class="bs-checkbox-row" [for]="'mcp-proj-' + proj.id">
+                      <input
+                        [id]="'mcp-proj-' + proj.id"
+                        type="checkbox"
+                        [attr.data-testid]="'mcp-scope-project-' + proj.id"
+                        [checked]="isProjectSelected(proj.id)"
+                        (change)="toggleProject(proj.id, $event)"
+                      />
+                      <span>{{ proj.name }}</span>
+                    </label>
+                  }
+                </div>
+              }
+            </div>
+
             <div>
               <button
                 type="submit"
                 class="bs-btn bs-btn-primary bs-btn-sm"
                 data-testid="create-mcp-key-btn"
-                [disabled]="!newKeyName().trim() || selectedScopes().length === 0"
+                [disabled]="!canSubmitKey()"
               >
                 Create Scoped MCP Key
               </button>
@@ -148,6 +200,11 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
                 <div class="bs-row">
                   @for (sc of key.scopes; track sc) {
                     <span class="bs-badge bs-badge-wasm">{{ sc }}</span>
+                  }
+                  @for (projLabel of formatKeyProjectLabels(key); track projLabel) {
+                    <span class="bs-badge bs-badge-info" data-testid="mcp-key-project-badge">
+                      {{ projLabel }}
+                    </span>
                   }
                   <span class="bs-muted bs-text-xs"> by {{ maskCreator(key.createdBy) }} </span>
                 </div>
@@ -316,10 +373,27 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
 export class McpConsolePageComponent {
   readonly store = inject(AdminStore);
   readonly scopes = McpScope;
+  readonly scopeModes = McpProjectScopeMode;
 
   readonly newKeyName = signal<string>('');
   readonly selectedScopes = signal<McpScope[]>([McpScope.Read, McpScope.Triage]);
+  readonly scopeMode = signal<McpProjectScopeMode>(McpProjectScopeMode.AllProjects);
+  readonly selectedProjectIds = signal<string[]>([]);
   readonly copyNotice = signal<string | null>(null);
+
+  readonly canGrantAllProjects = computed<boolean>(
+    () => (this.store.sessionUser()?.projectIds ?? null) === null,
+  );
+
+  readonly canSubmitKey = computed<boolean>(() => {
+    if (!this.newKeyName().trim() || this.selectedScopes().length === 0) {
+      return false;
+    }
+    if (this.scopeMode() === McpProjectScopeMode.AllProjects) {
+      return this.canGrantAllProjects();
+    }
+    return this.selectedProjectIds().length > 0;
+  });
 
   readonly clientTabs: ReadonlyArray<{ id: McpClientKind; label: string }> = [
     { id: McpClientKind.Antigravity, label: 'Antigravity' },
@@ -390,13 +464,48 @@ export class McpConsolePageComponent {
     });
   }
 
+  setScopeMode(mode: McpProjectScopeMode): void {
+    this.scopeMode.set(mode);
+    if (mode === McpProjectScopeMode.SelectedProjects && this.selectedProjectIds().length === 0) {
+      const active = this.store.activeProject();
+      if (active) {
+        this.selectedProjectIds.set([active.id]);
+      }
+    }
+  }
+
+  isProjectSelected(projectId: string): boolean {
+    return this.selectedProjectIds().includes(projectId);
+  }
+
+  toggleProject(projectId: string, event: Event): void {
+    const checked = (event.target as HTMLInputElement | null)?.checked ?? false;
+    this.selectedProjectIds.update((current) => {
+      if (checked) {
+        return current.includes(projectId) ? current : [...current, projectId];
+      }
+      return current.filter((id) => id !== projectId);
+    });
+  }
+
+  formatKeyProjectLabels(key: McpKeySummary): string[] {
+    const ids = resolveMcpKeyProjectIds(key);
+    if (ids === null) {
+      return ['All Projects'];
+    }
+    const projects = this.store.projects();
+    return ids.map((id) => projects.find((p) => p.id === id)?.name ?? id);
+  }
+
   async onCreateKeySubmit(): Promise<void> {
     const name = this.newKeyName().trim();
     const scopes = this.selectedScopes();
-    if (!name || scopes.length === 0) {
+    if (!this.canSubmitKey()) {
       return;
     }
-    await this.store.createMcpKey(name, scopes);
+    const projectIds =
+      this.scopeMode() === McpProjectScopeMode.AllProjects ? null : this.selectedProjectIds();
+    await this.store.createMcpKey(name, scopes, projectIds);
     this.newKeyName.set('');
   }
 

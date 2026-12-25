@@ -104,6 +104,11 @@ export enum McpScope {
   Admin = 'admin',
 }
 
+export enum McpProjectScopeMode {
+  AllProjects = 'all_projects',
+  SelectedProjects = 'selected_projects',
+}
+
 export enum CommentAuthorType {
   User = 'user',
   Agent = 'agent',

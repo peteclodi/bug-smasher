@@ -165,7 +165,8 @@ export interface CreateProjectInput {
 }
 
 export interface CreateMcpKeyInput {
-  projectId: string;
+  projectId?: string;
+  projectIds: string[] | null;
   name: string;
   scopes: McpScope[];
 }

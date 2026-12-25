@@ -37,3 +37,30 @@ export function canAccessProject(projectIds: readonly string[] | null, projectId
   }
   return projectIds.includes(projectId);
 }
+
+export interface McpKeyScopeCarrier {
+  projectId: string;
+  projectIds?: readonly string[] | null;
+}
+
+export function resolveMcpKeyProjectIds(key: McpKeyScopeCarrier): string[] | null {
+  if (key.projectIds !== undefined) {
+    return key.projectIds === null ? null : Array.from(new Set(key.projectIds));
+  }
+  return key.projectId === '*' ? null : [key.projectId];
+}
+
+export function canMcpKeyAccessProject(key: McpKeyScopeCarrier, projectId: string): boolean {
+  return canAccessProject(resolveMcpKeyProjectIds(key), projectId);
+}
+
+export function deriveLegacyMcpProjectId(projectIds: readonly string[] | null): string {
+  if (projectIds === null) {
+    return '*';
+  }
+  const unique = Array.from(new Set(projectIds));
+  if (unique.length === 1 && unique[0]) {
+    return unique[0];
+  }
+  return 'multi';
+}

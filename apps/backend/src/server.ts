@@ -18,6 +18,7 @@ import {
   MAX_ARTIFACT_BYTES,
   McpScope,
   Permission,
+  resolveMcpKeyProjectIds,
   UserRole,
   UserStatus,
   WidgetConfigSchema,
@@ -133,11 +134,17 @@ const CreateCommentBodySchema = z.object({
   body: z.string().min(1).max(16384),
 });
 
-const CreateMcpKeyBodySchema = z.object({
-  projectId: z.string().min(1).max(128),
-  name: z.string().min(1).max(128),
-  scopes: z.array(z.enum(McpScope)).min(1),
-});
+const CreateMcpKeyBodySchema = z
+  .object({
+    projectId: z.string().min(1).max(128).optional(),
+    projectIds: z.array(z.string().min(1).max(128)).min(1).max(100).nullable().optional(),
+    name: z.string().min(1).max(128),
+    scopes: z.array(z.enum(McpScope)).min(1),
+  })
+  .refine((body) => body.projectIds !== undefined || body.projectId !== undefined, {
+    message: 'Either projectIds or projectId is required',
+    path: ['projectIds'],
+  });
 
 const McpKeyQuerySchema = z.object({
   projectId: z.string().min(1).max(128).optional(),
@@ -869,6 +876,19 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     },
   );
 
+  function canUserManageKeyScope(
+    userProjectIds: string[] | null,
+    keyProjectIds: string[] | null,
+  ): boolean {
+    if (userProjectIds === null) {
+      return true;
+    }
+    if (keyProjectIds === null) {
+      return false;
+    }
+    return keyProjectIds.length > 0 && keyProjectIds.every((id) => userProjectIds.includes(id));
+  }
+
   // MCP API Keys (Admin only)
   app.get(
     '/api/v1/mcp-keys',
@@ -880,7 +900,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       }
       const user = request.authSession!.user;
       const keys = await bugService.listMcpKeys(projectId);
-      const scoped = keys.filter((key) => canAccessProject(user.projectIds, key.projectId));
+      const scoped = keys.filter((key) =>
+        canUserManageKeyScope(user.projectIds, resolveMcpKeyProjectIds(key)),
+      );
       return { keys: scoped };
     },
   );
@@ -890,11 +912,27 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     { preHandler: requirePermission(Permission.McpKeysWrite) },
     async (request, reply) => {
       const body = CreateMcpKeyBodySchema.parse(request.body);
-      assertProjectAccess(request, body.projectId);
+      const user = request.authSession!.user;
+      const requestedScope: string[] | null =
+        body.projectIds !== undefined
+          ? body.projectIds
+          : body.projectId === '*'
+            ? null
+            : body.projectId
+              ? [body.projectId]
+              : null;
+      if (!canUserManageKeyScope(user.projectIds, requestedScope)) {
+        throw new AppError(
+          403,
+          AppErrorCode.Forbidden,
+          'Cannot create an MCP key outside your allowed project scope',
+        );
+      }
       const actor = actorFromRequest(request);
       const created = await bugService.createMcpKey(
         {
           projectId: body.projectId,
+          projectIds: body.projectIds,
           name: body.name,
           scopes: body.scopes,
           createdBy: actor.id,
@@ -910,6 +948,15 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     { preHandler: requirePermission(Permission.McpKeysWrite) },
     async (request) => {
       const { keyId } = request.params as { keyId: string };
+      const existing = await bugService.getMcpKey(keyId);
+      if (
+        !canUserManageKeyScope(
+          request.authSession!.user.projectIds,
+          resolveMcpKeyProjectIds(existing),
+        )
+      ) {
+        throw new AppError(403, AppErrorCode.Forbidden, 'Access denied for this MCP key');
+      }
       return bugService.revokeMcpKey(keyId, actorFromRequest(request));
     },
   );
@@ -1025,7 +1072,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     const principal: McpPrincipal = {
       keyId: mcpKey.id,
       keyName: mcpKey.name,
-      projectId: mcpKey.projectId,
+      projectIds: resolveMcpKeyProjectIds(mcpKey),
       scopes: mcpKey.scopes,
       actorType: CommentAuthorType.Agent,
     };

@@ -209,6 +209,7 @@ export const BugCommentSchema = z.object({
 export const McpKeySummarySchema = z.object({
   id: z.string().min(1).max(128),
   projectId: z.string().min(1).max(128),
+  projectIds: z.array(z.string().min(1).max(128)).min(1).max(100).nullable().optional(),
   name: z.string().min(1).max(128),
   keyPrefix: z.string().min(1).max(32),
   scopes: z.array(z.enum(McpScope)).min(1),

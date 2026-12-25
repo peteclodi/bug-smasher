@@ -12,6 +12,7 @@ import {
   CommentAuthorType,
   McpScope,
   UserRole,
+  canAccessProject,
   resolveBugPriority,
   type BugReport,
   type McpToolInvocationResult,
@@ -129,7 +130,7 @@ export const MCP_TOOL_CATALOG: readonly McpToolMetadata[] = [
 export interface McpPrincipal {
   keyId: string;
   keyName: string;
-  projectId: string; // '*' for admin/global keys or a specific projectId
+  projectIds: string[] | null; // null for all projects, or explicit allowed project IDs
   scopes: McpScope[];
   actorType: CommentAuthorType;
 }
@@ -184,11 +185,13 @@ function assertScope(principal: McpPrincipal, required: McpScope, actionName: st
 }
 
 function assertProjectAccess(principal: McpPrincipal, projectId: string): void {
-  if (principal.projectId !== '*' && principal.projectId !== projectId) {
+  if (!canAccessProject(principal.projectIds, projectId)) {
+    const scopeDesc =
+      principal.projectIds === null ? 'all projects' : principal.projectIds.join(', ');
     throw new AppError(
       403,
       AppErrorCode.Forbidden,
-      `MCP key is scoped to project "${principal.projectId}" and cannot access "${projectId}"`,
+      `MCP key is scoped to [${scopeDesc}] and cannot access "${projectId}"`,
     );
   }
 }
@@ -255,10 +258,7 @@ async function executeTool(
       case McpToolName.ListProjects: {
         assertScope(principal, McpScope.Read, toolName);
         const all = await bugService.listProjects();
-        const visible =
-          principal.projectId === '*'
-            ? all
-            : all.filter((project) => project.id === principal.projectId);
+        const visible = all.filter((project) => canAccessProject(principal.projectIds, project.id));
         return {
           content: [
             {
@@ -276,9 +276,15 @@ async function executeTool(
           assertProjectAccess(principal, args.projectId);
         }
         const effectiveProjectId =
-          principal.projectId === '*' ? args.projectId : principal.projectId;
+          args.projectId ??
+          (principal.projectIds?.length === 1 ? principal.projectIds[0] : undefined);
+        const effectiveProjectIds =
+          !args.projectId && principal.projectIds && principal.projectIds.length > 1
+            ? principal.projectIds
+            : undefined;
         const bugs = await bugService.searchBugs({
           projectId: effectiveProjectId,
+          projectIds: effectiveProjectIds,
           platform: args.platform,
           status: args.status,
           priority: args.priority,
@@ -657,10 +663,7 @@ export function createBugSmasherMcpServer(
     async (uri) => {
       assertScope(principal, McpScope.Read, 'resource:projects');
       const all = await bugService.listProjects();
-      const visible =
-        principal.projectId === '*'
-          ? all
-          : all.filter((project) => project.id === principal.projectId);
+      const visible = all.filter((project) => canAccessProject(principal.projectIds, project.id));
       return {
         contents: [
           {
@@ -682,7 +685,11 @@ export function createBugSmasherMcpServer(
           return { resources: [] };
         }
         const bugs = await bugService.searchBugs({
-          projectId: principal.projectId === '*' ? undefined : principal.projectId,
+          projectId: principal.projectIds?.length === 1 ? principal.projectIds[0] : undefined,
+          projectIds:
+            principal.projectIds && principal.projectIds.length > 1
+              ? principal.projectIds
+              : undefined,
           limit: 50,
         });
         return {
@@ -801,12 +808,10 @@ export async function invokeMcpToolForAdmin(
   const typedName = toolName as McpToolName;
   const scopes: McpScope[] =
     user.role === UserRole.Admin ? [McpScope.Admin] : [McpScope.Read, McpScope.Triage];
-  const projectScope =
-    user.projectIds && user.projectIds.length === 1 ? (user.projectIds[0] ?? '*') : '*';
   const principal: McpPrincipal = {
     keyId: `admin:${user.uid}`,
     keyName: user.displayName || user.email,
-    projectId: projectScope,
+    projectIds: user.projectIds,
     scopes,
     actorType: CommentAuthorType.User,
   };

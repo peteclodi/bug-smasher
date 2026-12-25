@@ -2,6 +2,7 @@ import {
   BugPlatform,
   WidgetCorner,
   WidgetTheme,
+  canMcpKeyAccessProject,
   resolveBugPriority,
   type ArtifactRef,
   type AuditLogEntry,
@@ -163,6 +164,9 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       if (filter.projectId && bug.projectId !== filter.projectId) {
         return false;
       }
+      if (filter.projectIds && !filter.projectIds.includes(bug.projectId)) {
+        return false;
+      }
       if (filter.platform && bug.platform !== filter.platform) {
         return false;
       }
@@ -307,7 +311,7 @@ export class InMemoryBugRepository implements BugRepositoryPort {
 
   public async listMcpKeys(projectId?: string): Promise<StoredMcpKey[]> {
     return Array.from(this.mcpKeys.values())
-      .filter((key) => (!projectId ? true : key.projectId === projectId))
+      .filter((key) => (!projectId ? true : canMcpKeyAccessProject(key, projectId)))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((key) => cloneValue(key));
   }

@@ -10,9 +10,11 @@ import {
   type BugReport,
   BugSeverity,
   BugStatus,
+  canMcpKeyAccessProject,
   CanvasContextKind,
   CaptureTargetKind,
   CommentAuthorType,
+  deriveLegacyMcpProjectId,
   getPermissionsForRole,
   LogLevel,
   type McpKeySummary,
@@ -573,7 +575,8 @@ export function createDemoMcpKeys(): McpKeySummary[] {
   return [
     {
       id: 'mcpk-001',
-      projectId: 'proj-voxel-engine',
+      projectId: '*',
+      projectIds: null,
       name: 'Antigravity Workspace Triage Key',
       keyPrefix: 'bsm_live_ag82_',
       scopes: [McpScope.Read, McpScope.Triage],
@@ -584,6 +587,7 @@ export function createDemoMcpKeys(): McpKeySummary[] {
     {
       id: 'mcpk-002',
       projectId: 'proj-voxel-engine',
+      projectIds: ['proj-voxel-engine'],
       name: 'CI Read-Only Regression Auditor',
       keyPrefix: 'bsm_live_ci19_',
       scopes: [McpScope.Read],
@@ -833,15 +837,24 @@ export class MockAdminMcpAdapter extends AdminMcpPort {
   private keySeq = 10;
 
   override async listKeys(projectId: string): Promise<McpKeySummary[]> {
-    return this.keys.filter((k) => k.projectId === projectId || projectId === '');
+    return this.keys.filter((k) =>
+      projectId === '' ? true : canMcpKeyAccessProject(k, projectId),
+    );
   }
 
   override async createKey(input: CreateMcpKeyInput): Promise<CreatedMcpKeySecret> {
     this.keySeq += 1;
     const prefix = `bsm_live_k${this.keySeq}_`;
+    const resolvedIds =
+      input.projectIds !== undefined
+        ? input.projectIds
+        : input.projectId && input.projectId !== '*'
+          ? [input.projectId]
+          : null;
     const summary: McpKeySummary = {
       id: `mcpk-${this.keySeq}`,
-      projectId: input.projectId,
+      projectId: deriveLegacyMcpProjectId(resolvedIds),
+      projectIds: resolvedIds,
       name: input.name,
       keyPrefix: prefix,
       scopes: [...input.scopes],

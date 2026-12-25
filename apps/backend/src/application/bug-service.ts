@@ -10,11 +10,13 @@ import {
   WidgetConfigSchema,
   WidgetCorner,
   WidgetTheme,
+  deriveLegacyMcpProjectId,
   priorityToSeverity,
   redactHeaders,
   redactPii,
   redactUrl,
   resolveBugPriority,
+  resolveMcpKeyProjectIds,
   sanitizeAttributes,
   severityToPriority,
   validateMagicBytes,
@@ -86,7 +88,10 @@ function toPublicProject(stored: StoredProject): Project {
 
 function toPublicMcpKey(stored: StoredMcpKey): McpKeySummary {
   const { keyHash: _hash, ...summary } = stored;
-  return summary;
+  return {
+    ...summary,
+    projectIds: resolveMcpKeyProjectIds(stored),
+  };
 }
 
 function slugify(name: string): string {
@@ -767,19 +772,61 @@ export class BugService {
     return { bug, artifact, bytes };
   }
 
-  public async createMcpKey(input: CreateMcpKeyInput, actor: AuditActor): Promise<CreatedMcpKey> {
-    if (input.projectId !== '*') {
-      await this.getProject(input.projectId);
+  public async getMcpKey(keyId: string): Promise<McpKeySummary> {
+    const found = await this.repo.getMcpKeyById(keyId);
+    if (!found) {
+      throw new AppError(404, AppErrorCode.NotFound, 'MCP key not found');
     }
+    return toPublicMcpKey(found);
+  }
+
+  public async createMcpKey(input: CreateMcpKeyInput, actor: AuditActor): Promise<CreatedMcpKey> {
+    let resolvedProjectIds: string[] | null;
+    if (input.projectIds !== undefined) {
+      if (input.projectIds === null) {
+        resolvedProjectIds = null;
+      } else {
+        resolvedProjectIds = Array.from(
+          new Set(input.projectIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+        );
+        if (resolvedProjectIds.length === 0) {
+          throw new AppError(
+            400,
+            AppErrorCode.BadRequest,
+            'At least one project ID is required when scoping an MCP key',
+          );
+        }
+        for (const projectId of resolvedProjectIds) {
+          await this.getProject(projectId);
+        }
+      }
+    } else if (input.projectId && input.projectId.trim().length > 0) {
+      const cleaned = input.projectId.trim();
+      if (cleaned === '*') {
+        resolvedProjectIds = null;
+      } else {
+        await this.getProject(cleaned);
+        resolvedProjectIds = [cleaned];
+      }
+    } else {
+      throw new AppError(
+        400,
+        AppErrorCode.BadRequest,
+        'Either projectId or projectIds must be provided',
+      );
+    }
+
     if (input.scopes.length === 0) {
       throw new AppError(400, AppErrorCode.BadRequest, 'At least one MCP scope is required');
     }
 
+    const legacyProjectId = deriveLegacyMcpProjectId(resolvedProjectIds);
     const apiKey = `${MCP_KEY_PREFIX}${generateSecureToken(24)}`;
     const now = new Date().toISOString();
     const stored: StoredMcpKey = {
       id: `mcpk_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
-      projectId: input.projectId,
+      projectId: legacyProjectId,
+      projectIds: resolvedProjectIds,
       name: input.name.trim(),
       keyPrefix: apiKey.slice(0, 14),
       scopes: Array.from(new Set(input.scopes)),
@@ -790,12 +837,17 @@ export class BugService {
 
     const saved = await this.repo.createMcpKey(stored);
     await this.recordAudit({
-      projectId: input.projectId === '*' ? undefined : input.projectId,
+      projectId:
+        legacyProjectId === '*' || legacyProjectId === 'multi' ? undefined : legacyProjectId,
       actor,
       action: 'mcp_key.create',
       resourceType: 'mcp_key',
       resourceId: saved.id,
-      metadata: { keyPrefix: saved.keyPrefix, scopes: saved.scopes.join(',') },
+      metadata: {
+        keyPrefix: saved.keyPrefix,
+        scopes: saved.scopes.join(','),
+        projectScope: resolvedProjectIds === null ? '*' : resolvedProjectIds.join(','),
+      },
     });
 
     return {
@@ -815,7 +867,8 @@ export class BugService {
       throw new AppError(404, AppErrorCode.NotFound, 'MCP key not found');
     }
     await this.recordAudit({
-      projectId: revoked.projectId === '*' ? undefined : revoked.projectId,
+      projectId:
+        revoked.projectId === '*' || revoked.projectId === 'multi' ? undefined : revoked.projectId,
       actor,
       action: 'mcp_key.revoke',
       resourceType: 'mcp_key',

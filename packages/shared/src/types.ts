@@ -197,6 +197,7 @@ export interface BugComment {
 export interface McpKeySummary {
   id: string;
   projectId: string;
+  projectIds?: string[] | null;
   name: string;
   keyPrefix: string;
   scopes: McpScope[];

@@ -98,6 +98,7 @@ export interface BugTelemetry {
 
 export interface BugSearchFilter {
   projectId?: string;
+  projectIds?: string[];
   platform?: BugPlatform;
   status?: BugStatus;
   severity?: BugSeverity;
@@ -132,7 +133,8 @@ export interface UpdateBugInput {
 }
 
 export interface CreateMcpKeyInput {
-  projectId: string;
+  projectId?: string;
+  projectIds?: string[] | null;
   name: string;
   scopes: McpScope[];
   createdBy: string;

@@ -6,6 +6,7 @@ import {
   type Settings,
 } from '@google-cloud/firestore';
 import {
+  canMcpKeyAccessProject,
   resolveBugPriority,
   type ArtifactRef,
   AuditLogEntry,
@@ -155,6 +156,9 @@ export class FirestoreBugRepository implements BugRepositoryPort {
     const results = snap.docs
       .map((doc) => doc.data() as BugReport)
       .filter((bug) => {
+        if (filter.projectIds && !filter.projectIds.includes(bug.projectId)) {
+          return false;
+        }
         if (filter.priority && resolveBugPriority(bug.priority, bug.severity) !== filter.priority) {
           return false;
         }
@@ -293,13 +297,10 @@ export class FirestoreBugRepository implements BugRepositoryPort {
   }
 
   public async listMcpKeys(projectId?: string): Promise<StoredMcpKey[]> {
-    let query: Query<DocumentData> = this.db.collection(COLLECTION_MCP_KEYS);
-    if (projectId) {
-      query = query.where('projectId', '==', projectId);
-    }
-    const snap = await query.get();
+    const snap = await this.db.collection(COLLECTION_MCP_KEYS).get();
     return snap.docs
       .map((doc) => doc.data() as StoredMcpKey)
+      .filter((key) => (!projectId ? true : canMcpKeyAccessProject(key, projectId)))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 

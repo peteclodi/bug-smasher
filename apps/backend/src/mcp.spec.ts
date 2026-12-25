@@ -541,4 +541,162 @@ describe('Bug Smasher Hosted MCP Server — Auth, RBAC, 8 Tools, 3 Resources & P
     expect(invokeData.invocation.ok).toBe(true);
     expect(invokeData.invocation.toolName).toBe(McpToolName.GetWasmDiagnostics);
   });
+
+  it('supports multi-project and global (all-projects) MCP keys with strict isolation', async () => {
+    const mcpUrl = `${baseUrl}/mcp`;
+
+    // Create a third project C and seed bugs in B and C
+    const projCRes = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+      body: JSON.stringify({
+        name: 'Project Gamma',
+        slug: 'project-gamma',
+        platform: BugPlatform.Web,
+      }),
+    });
+    expect(projCRes.status).toBe(201);
+    const projectC = (await projCRes.json()) as ProjectWithKey;
+
+    const ingestSimpleBug = async (key: string, title: string): Promise<string> => {
+      const res = await fetch(`${baseUrl}/api/v1/ingest/bugs`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Bug-Smasher-Key': key,
+        },
+        body: JSON.stringify({
+          title,
+          description: 'multi-project test',
+          priority: BugPriority.P2,
+          platform: BugPlatform.Web,
+          environment: { platform: BugPlatform.Web },
+          artifacts: [],
+        }),
+      });
+      expect(res.status).toBe(201);
+      return ((await res.json()) as IngestBugResponse).bugId;
+    };
+
+    const bugB = await ingestSimpleBug(projectB.ingestKey, 'Bug in project B');
+    const bugC = await ingestSimpleBug(projectC.ingestKey, 'Bug in project C');
+
+    // Create a multi-project key scoped to [A, B] ONLY
+    const multiKeyRes = await fetch(`${baseUrl}/api/v1/mcp-keys`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+      body: JSON.stringify({
+        projectIds: [projectA.id, projectB.id],
+        name: 'Multi A+B Agent',
+        scopes: [McpScope.Read, McpScope.Triage],
+      }),
+    });
+    expect(multiKeyRes.status).toBe(201);
+    const multiCreated = (await multiKeyRes.json()) as {
+      key: { id: string; projectId: string; projectIds: string[] | null };
+      apiKey: string;
+    };
+    expect(multiCreated.key.projectId).toBe('multi');
+    expect(multiCreated.key.projectIds).toEqual([projectA.id, projectB.id]);
+
+    // Lists A and B, NOT C
+    const multiProjs = await mcpRpc(mcpUrl, multiCreated.apiKey, 'tools/call', {
+      name: McpToolName.ListProjects,
+      arguments: {},
+    });
+    const multiProjIds = (
+      JSON.parse(multiProjs.body.result?.content?.[0]?.text ?? '{}') as {
+        projects: Array<{ id: string }>;
+      }
+    ).projects.map((p) => p.id);
+    expect(multiProjIds.sort()).toEqual([projectA.id, projectB.id].sort());
+
+    // Searches bugs across A and B, excluding C
+    const multiSearch = await mcpRpc(mcpUrl, multiCreated.apiKey, 'tools/call', {
+      name: McpToolName.SearchBugs,
+      arguments: {},
+    });
+    const multiBugIds = (
+      JSON.parse(multiSearch.body.result?.content?.[0]?.text ?? '{}') as {
+        bugs: Array<{ id: string }>;
+      }
+    ).bugs.map((b) => b.id);
+    expect(multiBugIds).toContain(bugId);
+    expect(multiBugIds).toContain(bugB);
+    expect(multiBugIds).not.toContain(bugC);
+
+    // Denied access to project C
+    const deniedC = await mcpRpc(mcpUrl, multiCreated.apiKey, 'tools/call', {
+      name: McpToolName.GetBugDetails,
+      arguments: { bugId: bugC },
+    });
+    expect(deniedC.body.result?.isError).toBe(true);
+    expect(deniedC.body.result?.content?.[0]?.text).toContain('FORBIDDEN');
+
+    // Create a global (all-projects) key with projectIds: null
+    const globalKeyRes = await fetch(`${baseUrl}/api/v1/mcp-keys`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: admin.cookieHeader,
+        'X-CSRF-Token': admin.csrfToken,
+      },
+      body: JSON.stringify({
+        projectIds: null,
+        name: 'Global All-Projects Agent',
+        scopes: [McpScope.Read],
+      }),
+    });
+    expect(globalKeyRes.status).toBe(201);
+    const globalCreated = (await globalKeyRes.json()) as {
+      key: { id: string; projectId: string; projectIds: string[] | null };
+      apiKey: string;
+    };
+    expect(globalCreated.key.projectId).toBe('*');
+    expect(globalCreated.key.projectIds).toBeNull();
+
+    // Lists all 3 projects and sees bugs A, B, and C
+    const globalProjs = await mcpRpc(mcpUrl, globalCreated.apiKey, 'tools/call', {
+      name: McpToolName.ListProjects,
+      arguments: {},
+    });
+    const globalProjIds = (
+      JSON.parse(globalProjs.body.result?.content?.[0]?.text ?? '{}') as {
+        projects: Array<{ id: string }>;
+      }
+    ).projects.map((p) => p.id);
+    expect(globalProjIds.sort()).toEqual([projectA.id, projectB.id, projectC.id].sort());
+
+    const globalSearch = await mcpRpc(mcpUrl, globalCreated.apiKey, 'tools/call', {
+      name: McpToolName.SearchBugs,
+      arguments: {},
+    });
+    const globalBugIds = (
+      JSON.parse(globalSearch.body.result?.content?.[0]?.text ?? '{}') as {
+        bugs: Array<{ id: string }>;
+      }
+    ).bugs.map((b) => b.id);
+    expect(globalBugIds).toContain(bugId);
+    expect(globalBugIds).toContain(bugB);
+    expect(globalBugIds).toContain(bugC);
+
+    // Filtering /api/v1/mcp-keys?projectId=projectB returns both the multi-project and global keys
+    const listForB = await fetch(`${baseUrl}/api/v1/mcp-keys?projectId=${projectB.id}`, {
+      headers: { Cookie: admin.cookieHeader },
+    });
+    expect(listForB.status).toBe(200);
+    const bKeyIds = ((await listForB.json()) as { keys: Array<{ id: string }> }).keys.map(
+      (k) => k.id,
+    );
+    expect(bKeyIds).toContain(multiCreated.key.id);
+    expect(bKeyIds).toContain(globalCreated.key.id);
+  });
 });

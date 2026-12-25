@@ -440,4 +440,31 @@ describe('Domain Formatters, PII Masking & Firebase Runtime Config', () => {
     expect(valid.configured).toBe(true);
     expect(valid.authDomain).toBe('bug-smasher-ce9fb.firebaseapp.com');
   });
+
+  it('creates multi-project and all-projects MCP keys and lists them across active project switches', async () => {
+    const harness = createTestHarness();
+    await harness.store.initializeSession();
+    await flushMicrotasks();
+
+    await harness.store.createMcpKey(
+      'Multi Key',
+      [McpScope.Read, McpScope.Triage],
+      ['proj-voxel-engine', 'proj-native-cad'],
+    );
+    expect(harness.store.oneTimeMcpSecret()?.summary.projectId).toBe('multi');
+    expect(harness.store.oneTimeMcpSecret()?.summary.projectIds).toEqual([
+      'proj-voxel-engine',
+      'proj-native-cad',
+    ]);
+
+    await harness.store.createMcpKey('Global Key', [McpScope.Read], null);
+    expect(harness.store.oneTimeMcpSecret()?.summary.projectId).toBe('*');
+    expect(harness.store.oneTimeMcpSecret()?.summary.projectIds).toBeNull();
+
+    await harness.store.selectActiveProject('proj-native-cad');
+    const names = harness.store.mcpKeys().map((k) => k.name);
+    expect(names).toContain('Multi Key');
+    expect(names).toContain('Global Key');
+    harness.injector.destroy();
+  });
 });

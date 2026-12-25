@@ -522,7 +522,7 @@ export class AdminStore {
     this.bugsResource.reload();
     const currentProj = this.activeProject();
     if (currentProj && this.hasPermission(Permission.McpKeysRead)) {
-      const keys = await this.mcpPort.listKeys(currentProj.id);
+      const keys = await this.mcpPort.listKeys('');
       this.mcpKeys.set(keys);
     }
     if (this.hasPermission(Permission.UsersRead)) {
@@ -535,7 +535,7 @@ export class AdminStore {
     this.oneTimeIngestSecret.set(null);
     this.projectSaveNotice.set(null);
     if (this.hasPermission(Permission.McpKeysRead)) {
-      const keys = await this.mcpPort.listKeys(projectId);
+      const keys = await this.mcpPort.listKeys('');
       this.mcpKeys.set(keys);
     }
   }
@@ -700,14 +700,26 @@ export class AdminStore {
     this.activeSnippetPlatform.set(platform);
   }
 
-  async createMcpKey(name: string, scopes: McpScope[]): Promise<void> {
-    const project = this.activeProject();
+  async createMcpKey(
+    name: string,
+    scopes: McpScope[],
+    projectIds?: string[] | null,
+  ): Promise<void> {
     const cleanedName = name.trim();
-    if (!project || !cleanedName || scopes.length === 0) {
+    if (!cleanedName || scopes.length === 0) {
+      return;
+    }
+    const resolvedProjectIds =
+      projectIds !== undefined
+        ? projectIds
+        : this.activeProject()
+          ? [this.activeProject()!.id]
+          : null;
+    if (resolvedProjectIds !== null && resolvedProjectIds.length === 0) {
       return;
     }
     const created = await this.mcpPort.createKey({
-      projectId: project.id,
+      projectIds: resolvedProjectIds,
       name: cleanedName,
       scopes,
     });

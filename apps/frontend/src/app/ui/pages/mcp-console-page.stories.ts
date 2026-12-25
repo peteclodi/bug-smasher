@@ -18,13 +18,18 @@ export const ScopedKeyAndToolPlayground: Story = {
       await expect(canvas.getByTestId('mcp-client-config-code')).toHaveTextContent('bug-smasher');
     });
 
-    // Create a new scoped MCP key (Read + Triage selected by default, enable Admin as well)
+    // Create a new multi-project MCP key (Read + Triage selected by default, enable Admin as well)
     const nameInput = canvas.getByTestId('mcp-key-name-input');
     await userEvent.type(nameInput, 'Cursor Live Triage Key');
     await userEvent.click(canvas.getByTestId('scope-checkbox-admin'));
+    await userEvent.click(canvas.getByTestId('mcp-scope-mode-selected'));
+    await waitFor(async () => {
+      await expect(canvas.getByTestId('mcp-scope-project-proj-native-cad')).toBeInTheDocument();
+    });
+    await userEvent.click(canvas.getByTestId('mcp-scope-project-proj-native-cad'));
     await userEvent.click(canvas.getByTestId('create-mcp-key-btn'));
 
-    // Verify one-time token banner displays raw secret
+    // Verify one-time token banner displays raw secret and key row shows both project badges
     await waitFor(async () => {
       await expect(canvas.getByTestId('one-time-mcp-banner')).toBeInTheDocument();
       await expect(canvas.getByTestId('one-time-mcp-token')).toHaveTextContent('bsm_live_');
