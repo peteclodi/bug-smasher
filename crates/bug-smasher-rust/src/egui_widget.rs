@@ -8,7 +8,10 @@ use egui::{Align2, Color32, ComboBox, Context, Frame, Id, Key, RichText, Stroke,
 use crate::client::{
     BugDraft, BugSmasherClient, DiskAttachmentSelection, UploadHandle, UploadStatus,
 };
-use crate::types::{BugSeverity, CaptureTarget, WidgetCorner};
+use crate::types::{
+    AppCapability, BugPlatform, BugPriority, BugSeverity, CaptureTarget, HostAppProfile,
+    WidgetCorner,
+};
 
 /// Visual and interaction configuration for [`BugSmasherEguiWidget`].
 #[derive(Debug, Clone)]
@@ -97,6 +100,7 @@ pub struct BugSmasherEguiWidget {
     title: String,
     description: String,
     severity: BugSeverity,
+    priority: BugPriority,
     screenshot_png: Option<Vec<u8>>,
     active_upload: Option<UploadHandle>,
     banner: UploadBannerState,
@@ -119,6 +123,7 @@ impl BugSmasherEguiWidget {
             title: String::new(),
             description: String::new(),
             severity: BugSeverity::Medium,
+            priority: BugPriority::P3,
             screenshot_png: None,
             active_upload: None,
             banner: UploadBannerState::Idle,
@@ -178,9 +183,21 @@ impl BugSmasherEguiWidget {
         self.description = description.into();
     }
 
-    /// Updates draft severity programmatically.
+    /// Updates draft severity programmatically (synchronizes P1–P4 priority).
     pub fn set_severity(&mut self, severity: BugSeverity) {
         self.severity = severity;
+        self.priority = BugPriority::from_severity(severity);
+    }
+
+    /// Updates draft P1–P5 priority programmatically (synchronizes legacy severity).
+    pub fn set_priority(&mut self, priority: BugPriority) {
+        self.priority = priority;
+        self.severity = priority.to_severity();
+    }
+
+    /// Returns the currently selected P1–P5 priority.
+    pub fn priority(&self) -> BugPriority {
+        self.priority
     }
 
     /// Polls any in-flight background upload without blocking the render loop.
@@ -212,7 +229,8 @@ impl BugSmasherEguiWidget {
             return WidgetAction::None;
         }
         let mut draft = BugDraft::new(self.title.clone(), self.description.clone());
-        draft.severity = self.severity;
+        draft.priority = Some(self.priority);
+        draft.severity = self.priority.to_severity();
         draft.capture_target = Some(CaptureTarget::native_window(Some(
             "egui_capture_modal".to_owned(),
         )));
@@ -240,10 +258,12 @@ impl BugSmasherEguiWidget {
             ctx.request_repaint();
         }
 
+        let profile = client.host_profile();
         let mut action = WidgetAction::None;
 
-        // Global F9 desktop shortcut (ignored while typing in an egui text field).
+        // Global F9 desktop shortcut (disabled on Android and while typing in an egui text field).
         if self.config.enable_hotkey
+            && profile.platform != BugPlatform::Android
             && !ctx.egui_wants_keyboard_input()
             && ctx.input(|input| input.key_pressed(Key::F9))
         {
@@ -254,18 +274,24 @@ impl BugSmasherEguiWidget {
             }
         }
 
-        self.render_trigger_pill(ctx, &mut action);
+        self.render_trigger_pill(ctx, &profile, &mut action);
 
         if self.is_open {
-            self.render_capture_modal(ctx, client, &mut action);
+            self.render_capture_modal(ctx, client, &profile, &mut action);
         }
 
         action
     }
 
-    fn render_trigger_pill(&mut self, ctx: &Context, action: &mut WidgetAction) {
+    fn render_trigger_pill(
+        &mut self,
+        ctx: &Context,
+        profile: &HostAppProfile,
+        action: &mut WidgetAction,
+    ) {
         let (align, offset) = corner_anchor(self.config.corner, self.config.offset);
-        let min_size = if self.config.touch_friendly {
+        let is_touch = self.config.touch_friendly || profile.touch_friendly;
+        let min_size = if is_touch {
             Vec2::new(132.0, 46.0)
         } else {
             Vec2::new(104.0, 30.0)
@@ -304,22 +330,34 @@ impl BugSmasherEguiWidget {
         &mut self,
         ctx: &Context,
         client: &BugSmasherClient,
+        profile: &HostAppProfile,
         action: &mut WidgetAction,
     ) {
         let mut open = self.is_open;
         let is_uploading = self.active_upload.is_some();
+        let is_touch = self.config.touch_friendly || profile.touch_friendly;
 
         egui::Window::new("Report a Bug")
             .id(Id::unique("bug_smasher_capture_modal"))
             .collapsible(false)
             .resizable(true)
-            .default_width(if self.config.touch_friendly {
-                440.0
-            } else {
-                380.0
-            })
+            .default_width(if is_touch { 440.0 } else { 400.0 })
             .open(&mut open)
             .show(ctx, |ui| {
+                Frame::new()
+                    .fill(Color32::from_rgb(28, 36, 48))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(64, 92, 118)))
+                    .inner_margin(6.0)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&profile.summary)
+                                .small()
+                                .strong()
+                                .color(Color32::from_rgb(175, 224, 218)),
+                        );
+                    });
+                ui.add_space(6.0);
+
                 ui.label(RichText::new("Title").strong());
                 ui.add_enabled(
                     !is_uploading,
@@ -339,25 +377,10 @@ impl BugSmasherEguiWidget {
                 );
                 ui.add_space(6.0);
 
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Severity").strong());
-                    ui.add_enabled_ui(!is_uploading, |ui| {
-                        ComboBox::from_id_salt("bug_smasher_severity_combo")
-                            .selected_text(self.severity.label())
-                            .show_ui(ui, |ui| {
-                                for variant in BugSeverity::ALL {
-                                    ui.selectable_value(
-                                        &mut self.severity,
-                                        variant,
-                                        variant.label(),
-                                    );
-                                }
-                            });
-                    });
-                });
+                self.render_priority_selector(ui, is_uploading);
                 ui.add_space(8.0);
 
-                self.render_diagnostic_toggles(ui, client, is_uploading, action);
+                self.render_diagnostic_toggles(ui, client, profile, is_uploading, action);
                 ui.add_space(8.0);
 
                 render_banner(ui, &self.banner);
@@ -373,8 +396,8 @@ impl BugSmasherEguiWidget {
                         })
                         .strong(),
                     )
-                    .min_size(if self.config.touch_friendly {
-                        Vec2::new(150.0, 42.0)
+                    .min_size(if is_touch {
+                        Vec2::new(150.0, 44.0)
                     } else {
                         Vec2::new(130.0, 28.0)
                     });
@@ -383,8 +406,17 @@ impl BugSmasherEguiWidget {
                         *action = self.trigger_submit(client);
                     }
 
-                    if ui.button("Close").clicked() {
+                    let close_btn = egui::Button::new("Close").min_size(if is_touch {
+                        Vec2::new(72.0, 44.0)
+                    } else {
+                        Vec2::new(56.0, 28.0)
+                    });
+                    if ui.add(close_btn).clicked() {
                         self.is_open = false;
+                    }
+
+                    if self.config.enable_hotkey && profile.platform != BugPlatform::Android {
+                        ui.label(RichText::new("F9 to toggle").small().weak());
                     }
                 });
             });
@@ -392,10 +424,53 @@ impl BugSmasherEguiWidget {
         self.is_open = open;
     }
 
+    fn render_priority_selector(&mut self, ui: &mut egui::Ui, is_uploading: bool) {
+        ui.label(RichText::new("Priority (P1 Critical – P5 Trivial)").strong());
+        ui.add_enabled_ui(!is_uploading, |ui| {
+            let selected_label = format!(
+                "{} {} · {}",
+                self.priority.symbol(),
+                self.priority.code(),
+                self.priority.label()
+            );
+            ComboBox::from_id_salt("bug_smasher_priority_combo")
+                .selected_text(selected_label)
+                .width(240.0)
+                .show_ui(ui, |ui| {
+                    for variant in BugPriority::ALL {
+                        let text = format!(
+                            "{} {} · {} — {}",
+                            variant.symbol(),
+                            variant.code(),
+                            variant.label(),
+                            variant.description()
+                        );
+                        if ui
+                            .selectable_value(&mut self.priority, variant, text)
+                            .changed()
+                        {
+                            self.severity = variant.to_severity();
+                        }
+                    }
+                });
+        });
+        ui.label(
+            RichText::new(format!(
+                "{} {} — {}",
+                self.priority.symbol(),
+                self.priority.code(),
+                self.priority.description()
+            ))
+            .small()
+            .color(priority_text_color(self.priority)),
+        );
+    }
+
     fn render_diagnostic_toggles(
         &mut self,
         ui: &mut egui::Ui,
         client: &BugSmasherClient,
+        profile: &HostAppProfile,
         is_uploading: bool,
         action: &mut WidgetAction,
     ) {
@@ -412,19 +487,36 @@ impl BugSmasherEguiWidget {
                 }
             });
 
-            let log_label = format!("Application Logs ({} entries)", client.log_count());
+            let log_kind = if profile.has_capability(AppCapability::AndroidLogcat) {
+                "App & Breadcrumb Logs"
+            } else {
+                "Application Logs"
+            };
+            let log_label = format!("{log_kind} ({} entries)", client.log_count());
             ui.checkbox(&mut self.toggles.logs, log_label);
 
             let state_label = format!("Custom State ({} keys)", client.custom_state_count());
             ui.checkbox(&mut self.toggles.custom_state, state_label);
 
             let dump_count = client.attached_minidump_count();
-            let dump_label = format!("Crash Minidump ({dump_count} attached)");
-            ui.add_enabled(
-                dump_count > 0,
-                egui::Checkbox::new(&mut self.include_minidump, dump_label),
-            );
+            if profile.has_capability(AppCapability::CrashMinidump) || dump_count > 0 {
+                let dump_label = format!("Crash Minidump ({dump_count} attached)");
+                ui.add_enabled(
+                    dump_count > 0,
+                    egui::Checkbox::new(&mut self.include_minidump, dump_label),
+                );
+            }
         });
+    }
+}
+
+fn priority_text_color(priority: BugPriority) -> Color32 {
+    match priority {
+        BugPriority::P1 => Color32::from_rgb(255, 160, 160),
+        BugPriority::P2 => Color32::from_rgb(255, 196, 138),
+        BugPriority::P3 => Color32::from_rgb(252, 232, 138),
+        BugPriority::P4 => Color32::from_rgb(165, 206, 255),
+        BugPriority::P5 => Color32::from_rgb(203, 213, 225),
     }
 }
 
@@ -667,5 +759,38 @@ mod tests {
         assert_eq!(format_byte_size(512), "512 B");
         assert_eq!(format_byte_size(2048), "2.0 KB");
         assert_eq!(format_byte_size(2 * 1024 * 1024), "2.0 MB");
+    }
+
+    #[test]
+    fn android_profile_disables_f9_hotkey_and_hides_minidump_by_default() {
+        let mut cfg = BugSmasherConfig::new("http://127.0.0.1:9", "bsk_android_test");
+        cfg.platform = BugPlatform::Android;
+        let client = BugSmasherClient::with_transport(cfg, Arc::new(StubSuccessTransport)).unwrap();
+        let profile = client.host_profile();
+        assert!(profile.touch_friendly);
+        assert!(profile.has_capability(AppCapability::AndroidLogcat));
+        assert!(!profile.has_capability(AppCapability::CrashMinidump));
+
+        let ctx = Context::default();
+        let mut widget = BugSmasherEguiWidget::default();
+        let mut raw_input = egui::RawInput::default();
+        raw_input.events.push(egui::Event::Key {
+            key: Key::F9,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let mut out = ctx.run_ui(raw_input, |ui| {
+            let act = widget.show(ui.ctx(), &client);
+            assert_eq!(act, WidgetAction::None);
+        });
+        out.textures_delta.clear();
+        assert!(!widget.is_open());
+
+        widget.set_priority(BugPriority::P1);
+        assert_eq!(widget.priority(), BugPriority::P1);
+        widget.set_severity(BugSeverity::Low);
+        assert_eq!(widget.priority(), BugPriority::P4);
     }
 }

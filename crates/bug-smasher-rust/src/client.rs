@@ -16,8 +16,9 @@ use crate::logs::{
 use crate::redaction::{redact_attributes, redact_pii};
 use crate::types::{
     AppLogEntry, ArtifactKind, ArtifactManifestItem, ArtifactMimeType, AttributeValue, BugPlatform,
-    BugSeverity, BugStatus, CaptureTarget, EnvironmentInfo, FinalizeBugRequest, IngestBugRequest,
-    IngestBugResponse, LogLevel, MAX_ARTIFACT_BYTES, MAX_ARTIFACTS_PER_BUG, MAX_BUG_TOTAL_BYTES,
+    BugPriority, BugSeverity, BugStatus, CaptureTarget, EnvironmentInfo, FinalizeBugRequest,
+    HostAppProfile, IngestBugRequest, IngestBugResponse, LogLevel, MAX_ARTIFACT_BYTES,
+    MAX_ARTIFACTS_PER_BUG, MAX_BUG_TOTAL_BYTES,
 };
 
 /// HTTP header name carrying the project ingest key.
@@ -136,6 +137,8 @@ pub struct BugDraft {
     pub description: String,
     /// Bug severity.
     pub severity: BugSeverity,
+    /// Optional P1–P5 priority (derived from `severity` when omitted).
+    pub priority: Option<BugPriority>,
     /// Additional tags merged with `default_tags`.
     pub tags: Vec<String>,
     /// Optional reporter email address.
@@ -161,6 +164,7 @@ impl BugDraft {
             title: title.into(),
             description: description.into(),
             severity: BugSeverity::Medium,
+            priority: None,
             tags: Vec::new(),
             reporter_email: None,
             capture_target: Some(CaptureTarget::native_window(None)),
@@ -582,6 +586,19 @@ impl BugSmasherClient {
         Ok(len)
     }
 
+    /// Returns the configured [`BugPlatform`] for this client.
+    pub fn platform(&self) -> BugPlatform {
+        self.inner.config.platform
+    }
+
+    /// Returns the detected [`HostAppProfile`] describing native capture capabilities.
+    pub fn host_profile(&self) -> HostAppProfile {
+        HostAppProfile::for_native_platform(
+            self.inner.config.platform,
+            self.inner.config.platform == BugPlatform::Android,
+        )
+    }
+
     /// Replaces the environment metadata snapshot sent with future reports.
     pub fn set_environment(&self, environment: EnvironmentInfo) {
         let mut guard = self
@@ -787,12 +804,24 @@ impl BugSmasherClient {
         }
         let description = truncate_chars(&redact_pii(&draft.description), 32_768);
 
-        let environment = self
+        let mut environment = self
             .inner
             .environment
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        if environment.host_profile.is_none() {
+            environment.host_profile = Some(self.host_profile());
+        }
+
+        let priority = draft
+            .priority
+            .unwrap_or_else(|| BugPriority::from_severity(draft.severity));
+        let severity = if draft.priority.is_some() {
+            priority.to_severity()
+        } else {
+            draft.severity
+        };
 
         let (app_logs, raw_artifacts) = self.collect_artifacts_and_logs(
             draft.screenshot_png,
@@ -808,7 +837,8 @@ impl BugSmasherClient {
             project_id: self.inner.config.project_id.clone(),
             title,
             description,
-            severity: draft.severity,
+            severity,
+            priority: Some(priority),
             platform: self.inner.config.platform,
             environment,
             capture_target: draft.capture_target,

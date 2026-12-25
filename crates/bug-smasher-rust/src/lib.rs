@@ -35,11 +35,12 @@ pub use logs::{
 };
 pub use redaction::{redact_attributes, redact_log_entry, redact_pii};
 pub use types::{
-    AppLogEntry, ArtifactKind, ArtifactManifestItem, ArtifactMimeType, ArtifactUploadGrant,
-    AttributeValue, BoundingBox, BugPlatform, BugSeverity, BugStatus, CaptureTarget,
-    CaptureTargetKind, CapturedObjectDescriptor, EnvironmentInfo, FinalizeBugRequest,
-    IngestBugRequest, IngestBugResponse, LogLevel, MAX_ARTIFACT_BYTES, MAX_ARTIFACTS_PER_BUG,
-    MAX_BUG_TOTAL_BYTES, NetworkLogEntry, WasmDiagnosticsSummary, WasmModuleInfo, WidgetCorner,
+    AppCapability, AppLogEntry, AppParadigm, ArtifactKind, ArtifactManifestItem, ArtifactMimeType,
+    ArtifactUploadGrant, AttributeValue, BoundingBox, BugPlatform, BugPriority, BugSeverity,
+    BugStatus, CaptureTarget, CaptureTargetKind, CapturedObjectDescriptor, EnvironmentInfo,
+    FinalizeBugRequest, HostAppProfile, IngestBugRequest, IngestBugResponse, LogLevel,
+    MAX_ARTIFACT_BYTES, MAX_ARTIFACTS_PER_BUG, MAX_BUG_TOTAL_BYTES, NetworkLogEntry,
+    WasmDiagnosticsSummary, WasmModuleInfo, WidgetCorner,
 };
 
 /// Metadata about the `bug-smasher-rust` SDK crate.

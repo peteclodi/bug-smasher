@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AppCapability,
+  AppParadigm,
   ArtifactKind,
   ArtifactMimeType,
+  BUG_PRIORITY_META,
+  BUG_PRIORITY_ORDER,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
   canAccessProject,
+  CanvasContextKind,
   CaptureTargetKind,
   FinalizeBugRequestSchema,
+  getBugPriorityMeta,
   getPermissionsForRole,
   hasPermission,
   IngestBugRequestSchema,
@@ -16,10 +23,14 @@ import {
   MAX_BUG_TOTAL_BYTES,
   McpScope,
   Permission,
+  PriorityShape,
+  priorityToSeverity,
   redactHeaders,
   redactPii,
   redactUrl,
+  resolveBugPriority,
   sanitizeAttributes,
+  severityToPriority,
   UserRole,
   validateMagicBytes,
 } from './index.js';
@@ -286,5 +297,103 @@ describe('@bug-smasher/shared RBAC matrix & project scoping', () => {
     expect(canAccessProject(['proj_a', 'proj_b'], 'proj_a')).toBe(true);
     expect(canAccessProject(['proj_a', 'proj_b'], 'proj_c')).toBe(false);
     expect(canAccessProject([], 'proj_a')).toBe(false);
+  });
+});
+
+describe('@bug-smasher/shared P1–P5 priorities and host capabilities', () => {
+  it('defines distinct shapes, explanations, and bidirectional severity mapping for P1..P5', () => {
+    expect(BUG_PRIORITY_ORDER).toEqual([
+      BugPriority.P1,
+      BugPriority.P2,
+      BugPriority.P3,
+      BugPriority.P4,
+      BugPriority.P5,
+    ]);
+
+    const shapes = new Set(BUG_PRIORITY_ORDER.map((p) => BUG_PRIORITY_META[p].shape));
+    expect(shapes.size).toBe(5);
+    expect(getBugPriorityMeta(BugPriority.P1).shape).toBe(PriorityShape.Octagon);
+    expect(getBugPriorityMeta(BugPriority.P5).description.length).toBeGreaterThan(10);
+
+    expect(priorityToSeverity(BugPriority.P1)).toBe(BugSeverity.Critical);
+    expect(priorityToSeverity(BugPriority.P2)).toBe(BugSeverity.High);
+    expect(priorityToSeverity(BugPriority.P3)).toBe(BugSeverity.Medium);
+    expect(priorityToSeverity(BugPriority.P4)).toBe(BugSeverity.Low);
+    expect(priorityToSeverity(BugPriority.P5)).toBe(BugSeverity.Low);
+
+    expect(severityToPriority(BugSeverity.Critical)).toBe(BugPriority.P1);
+    expect(severityToPriority(BugSeverity.High)).toBe(BugPriority.P2);
+    expect(severityToPriority(BugSeverity.Medium)).toBe(BugPriority.P3);
+    expect(severityToPriority(BugSeverity.Low)).toBe(BugPriority.P4);
+
+    expect(resolveBugPriority(BugPriority.P5, BugSeverity.Low)).toBe(BugPriority.P5);
+    expect(resolveBugPriority(undefined, BugSeverity.High)).toBe(BugPriority.P2);
+    expect(resolveBugPriority(undefined, undefined)).toBe(BugPriority.P3);
+  });
+
+  it('accepts priority-only ingest requests with hostProfile, computedStyles, and canvasContext', () => {
+    const valid = IngestBugRequestSchema.safeParse({
+      title: 'WebGL viewport clipped',
+      description: 'Canvas clipped at 1280px width.',
+      priority: BugPriority.P2,
+      platform: BugPlatform.Wasm,
+      environment: {
+        platform: BugPlatform.Wasm,
+        hostProfile: {
+          platform: BugPlatform.Wasm,
+          paradigm: AppParadigm.WebCanvas3dWasm,
+          capabilities: [
+            AppCapability.DomInspection,
+            AppCapability.ComputedCss,
+            AppCapability.WebGl,
+            AppCapability.WasmRuntime,
+          ],
+          canvases: [
+            {
+              contextType: CanvasContextKind.WebGl2,
+              width: 1280,
+              height: 720,
+              selector: 'canvas#sim',
+              hasObjectProvider: true,
+            },
+          ],
+          touchFriendly: false,
+          summary: 'Web · WebGL2 3D + WASM + HUD',
+        },
+      },
+      captureTarget: {
+        kind: CaptureTargetKind.DomElement,
+        objects: [
+          {
+            id: 'dom:canvas#sim',
+            kind: CaptureTargetKind.DomElement,
+            label: 'sim',
+            selector: 'canvas#sim',
+            tagName: 'canvas',
+            attributes: { id: 'sim' },
+            computedStyles: { display: 'block', position: 'relative' },
+            canvasContext: {
+              contextType: CanvasContextKind.WebGl2,
+              width: 1280,
+              height: 720,
+              hasObjectProvider: true,
+            },
+          },
+        ],
+      },
+      artifacts: [],
+    });
+    expect(valid.success).toBe(true);
+  });
+
+  it('rejects ingest requests missing both priority and severity', () => {
+    const invalid = IngestBugRequestSchema.safeParse({
+      title: 'Missing priority',
+      description: 'Neither priority nor severity sent',
+      platform: BugPlatform.Web,
+      environment: { platform: BugPlatform.Web },
+      artifacts: [],
+    });
+    expect(invalid.success).toBe(false);
   });
 });

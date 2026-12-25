@@ -85,6 +85,199 @@ impl BugSeverity {
     }
 }
 
+/// Accessible P1–P5 priority scale matching `@bug-smasher/shared` `BugPriority`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BugPriority {
+    /// App crash, data loss, or complete blocker with no workaround.
+    P1,
+    /// Major feature broken or severe degradation affecting core workflows.
+    P2,
+    /// Functional issue with a reasonable workaround; standard triage priority.
+    #[default]
+    P3,
+    /// Minor visual glitch or edge-case annoyance with minimal impact.
+    P4,
+    /// Cosmetic polish, typo, or nice-to-have enhancement.
+    P5,
+}
+
+impl BugPriority {
+    /// All priority variants ordered from highest (`P1`) to lowest (`P5`).
+    pub const ALL: [Self; 5] = [Self::P1, Self::P2, Self::P3, Self::P4, Self::P5];
+
+    /// Short priority code (`"P1"`..`"P5"`).
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::P1 => "P1",
+            Self::P2 => "P2",
+            Self::P3 => "P3",
+            Self::P4 => "P4",
+            Self::P5 => "P5",
+        }
+    }
+
+    /// Short human-readable label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::P1 => "Critical",
+            Self::P2 => "High",
+            Self::P3 => "Medium",
+            Self::P4 => "Low",
+            Self::P5 => "Trivial",
+        }
+    }
+
+    /// Non-color textual symbol differentiating each priority level.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::P1 => "[!!]",
+            Self::P2 => "[▲]",
+            Self::P3 => "[◆]",
+            Self::P4 => "[●]",
+            Self::P5 => "[+]",
+        }
+    }
+
+    /// Plain-language explanation of when to choose this priority.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::P1 => "App crash, data loss, or complete blocker with no workaround.",
+            Self::P2 => "Major feature broken or severe degradation affecting core workflows.",
+            Self::P3 => "Functional issue with a reasonable workaround; standard triage priority.",
+            Self::P4 => "Minor visual glitch or edge-case annoyance with minimal impact.",
+            Self::P5 => "Cosmetic polish, typo, or nice-to-have enhancement.",
+        }
+    }
+
+    /// Maps `P1`..`P5` to the backwards-compatible 4-level [`BugSeverity`].
+    pub const fn to_severity(self) -> BugSeverity {
+        match self {
+            Self::P1 => BugSeverity::Critical,
+            Self::P2 => BugSeverity::High,
+            Self::P3 => BugSeverity::Medium,
+            Self::P4 | Self::P5 => BugSeverity::Low,
+        }
+    }
+
+    /// Maps a legacy [`BugSeverity`] onto its corresponding `P1`..`P4` priority.
+    pub const fn from_severity(severity: BugSeverity) -> Self {
+        match severity {
+            BugSeverity::Critical => Self::P1,
+            BugSeverity::High => Self::P2,
+            BugSeverity::Medium => Self::P3,
+            BugSeverity::Low => Self::P4,
+        }
+    }
+}
+
+/// Detected runtime capability matching `@bug-smasher/shared` `AppCapability`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppCapability {
+    /// DOM element tree picking.
+    DomInspection,
+    /// Computed CSS inspection.
+    ComputedCss,
+    /// HTML 2D canvas surface capture.
+    Canvas2d,
+    /// WebGL / WebGL2 3D canvas capture.
+    WebGl,
+    /// WebGPU canvas capture.
+    WebGpu,
+    /// WebAssembly module diagnostics.
+    WasmRuntime,
+    /// Console / application log buffer capture.
+    ConsoleLogs,
+    /// HTTP network span capture.
+    NetworkLogs,
+    /// Native desktop/mobile framebuffer screenshot capture.
+    NativeFramebuffer,
+    /// Native Windows crash minidump (`.dmp`) attachment.
+    CrashMinidump,
+    /// Android internal/logcat breadcrumb log capture.
+    AndroidLogcat,
+    /// Coarse-pointer touch-friendly controls (`>= 44pt`).
+    TouchInput,
+}
+
+/// High-level UI paradigm classification matching `@bug-smasher/shared` `AppParadigm`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppParadigm {
+    /// Web application using standard DOM + Computed CSS.
+    WebDom,
+    /// Web application with WebGL/WebGPU 3D canvas and WASM runtime.
+    WebCanvas3dWasm,
+    /// Hybrid web app with DOM, 2D Canvas charts, and/or WASM SQLite.
+    WebHybridDataApp,
+    /// Native Windows desktop app built with Rust + `egui`.
+    NativeWindowsEgui,
+    /// Native Android mobile app built with Rust + `egui`.
+    NativeAndroidEgui,
+    /// Generic host application.
+    Generic,
+}
+
+/// Detected host application capability profile matching `@bug-smasher/shared` `HostAppProfile`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostAppProfile {
+    /// Reported platform.
+    pub platform: BugPlatform,
+    /// Detected UI paradigm.
+    pub paradigm: AppParadigm,
+    /// Active capture capabilities supported on this host.
+    pub capabilities: Vec<AppCapability>,
+    /// Whether touch-sized (`>= 44pt`) controls should be enforced.
+    pub touch_friendly: bool,
+    /// Human-readable one-line summary shown in the widget header.
+    pub summary: String,
+}
+
+impl HostAppProfile {
+    /// Builds the default native capability profile for the given [`BugPlatform`].
+    pub fn for_native_platform(platform: BugPlatform, touch_friendly: bool) -> Self {
+        match platform {
+            BugPlatform::Windows => Self {
+                platform,
+                paradigm: AppParadigm::NativeWindowsEgui,
+                capabilities: vec![
+                    AppCapability::NativeFramebuffer,
+                    AppCapability::ConsoleLogs,
+                    AppCapability::CrashMinidump,
+                ],
+                touch_friendly,
+                summary: "Windows Native · Framebuffer + Logs + Crash Dumps".to_owned(),
+            },
+            BugPlatform::Android => Self {
+                platform,
+                paradigm: AppParadigm::NativeAndroidEgui,
+                capabilities: vec![
+                    AppCapability::NativeFramebuffer,
+                    AppCapability::AndroidLogcat,
+                    AppCapability::ConsoleLogs,
+                    AppCapability::TouchInput,
+                ],
+                touch_friendly: true,
+                summary: "Android Native · Touch Framebuffer + Logs".to_owned(),
+            },
+            _ => Self {
+                platform,
+                paradigm: AppParadigm::Generic,
+                capabilities: vec![AppCapability::NativeFramebuffer, AppCapability::ConsoleLogs],
+                touch_friendly,
+                summary: "Native · Framebuffer + Logs".to_owned(),
+            },
+        }
+    }
+
+    /// Returns `true` when the host profile includes the specified capability.
+    pub fn has_capability(&self, capability: AppCapability) -> bool {
+        self.capabilities.contains(&capability)
+    }
+}
+
 /// Lifecycle status of a bug report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -341,6 +534,9 @@ pub struct EnvironmentInfo {
     /// System memory in megabytes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<f64>,
+    /// Detected host app capability profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_profile: Option<HostAppProfile>,
 }
 
 impl EnvironmentInfo {
@@ -366,6 +562,10 @@ impl EnvironmentInfo {
             gpu_renderer: None,
             cpu_cores,
             memory_mb: None,
+            host_profile: Some(HostAppProfile::for_native_platform(
+                platform,
+                platform == BugPlatform::Android,
+            )),
         }
     }
 }
@@ -539,8 +739,11 @@ pub struct IngestBugRequest {
     pub title: String,
     /// Detailed reproduction steps or context (`0..=32768` chars).
     pub description: String,
-    /// Reported severity level.
+    /// Reported severity level (backwards-compatible with legacy servers).
     pub severity: BugSeverity,
+    /// Accessible P1–P5 priority level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<BugPriority>,
     /// Source platform.
     pub platform: BugPlatform,
     /// Environment snapshot.
@@ -715,6 +918,7 @@ mod tests {
             title: "Renderer stutter".to_owned(),
             description: "Frame hitch on resize".to_owned(),
             severity: BugSeverity::High,
+            priority: Some(BugPriority::P2),
             platform: BugPlatform::Windows,
             environment: EnvironmentInfo {
                 platform: BugPlatform::Windows,
@@ -731,6 +935,10 @@ mod tests {
                 gpu_renderer: Some("DX12".to_owned()),
                 cpu_cores: Some(8),
                 memory_mb: Some(16384.0),
+                host_profile: Some(HostAppProfile::for_native_platform(
+                    BugPlatform::Windows,
+                    false,
+                )),
             },
             capture_target: Some(CaptureTarget::native_window(Some("main".to_owned()))),
             wasm_diagnostics: None,
@@ -758,7 +966,12 @@ mod tests {
         let value = serde_json::to_value(&req).unwrap();
         assert_eq!(value["projectId"], "proj_123");
         assert_eq!(value["severity"], "high");
+        assert_eq!(value["priority"], "p2");
         assert_eq!(value["platform"], "windows");
+        assert_eq!(
+            value["environment"]["hostProfile"]["paradigm"],
+            "native_windows_egui"
+        );
         assert_eq!(value["environment"]["appVersion"], "1.2.3");
         assert_eq!(value["environment"]["viewportWidth"], 1920);
         assert_eq!(value["environment"]["gpuRenderer"], "DX12");

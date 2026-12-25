@@ -341,6 +341,10 @@ export class WasmCapture {
     this.bridges.delete(name);
   }
 
+  public hasActiveWasm(): boolean {
+    return this.bridges.size > 0 || this.hookedModules.length > 0;
+  }
+
   public consumeBridgeLogs(): AppLogEntry[] {
     if (this.collectedLogs.length === 0) {
       return [];

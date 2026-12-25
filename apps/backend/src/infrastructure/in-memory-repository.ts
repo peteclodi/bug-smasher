@@ -2,6 +2,7 @@ import {
   BugPlatform,
   WidgetCorner,
   WidgetTheme,
+  resolveBugPriority,
   type ArtifactRef,
   type AuditLogEntry,
   type BugComment,
@@ -171,6 +172,9 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       if (filter.severity && bug.severity !== filter.severity) {
         return false;
       }
+      if (filter.priority && resolveBugPriority(bug.priority, bug.severity) !== filter.priority) {
+        return false;
+      }
       if (filter.hasWasmError !== undefined && bugHasWasmError(bug) !== filter.hasWasmError) {
         return false;
       }
@@ -207,6 +211,7 @@ export class InMemoryBugRepository implements BugRepositoryPort {
         | 'description'
         | 'status'
         | 'severity'
+        | 'priority'
         | 'tags'
         | 'assignee'
         | 'artifacts'

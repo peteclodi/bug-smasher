@@ -1,5 +1,5 @@
 import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
-import { WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
+import { AppParadigm, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
 import { type MountedBugSmasherWidget, mountBugSmasherWidget } from '@bug-smasher/web-sdk';
 import { ThemeColorMode } from '../domain/view-models';
 import { AdminStore } from './admin.store';
@@ -80,6 +80,8 @@ export class SelfBugWidgetService {
         captureConsole: true,
         captureNetwork: true,
         captureWasm: false,
+        captureComputedCss: true,
+        appParadigm: AppParadigm.WebDom,
         onSubmitted: () => {
           if (this.adminStore.isAuthenticated()) {
             this.adminStore.bugsResource.reload();

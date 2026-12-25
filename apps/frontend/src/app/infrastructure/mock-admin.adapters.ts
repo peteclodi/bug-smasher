@@ -1,12 +1,16 @@
 import { Injectable, type Provider } from '@angular/core';
 import {
+  AppCapability,
+  AppParadigm,
   ArtifactKind,
   ArtifactMimeType,
   type BugComment,
   BugPlatform,
+  BugPriority,
   type BugReport,
   BugSeverity,
   BugStatus,
+  CanvasContextKind,
   CaptureTargetKind,
   CommentAuthorType,
   getPermissionsForRole,
@@ -142,6 +146,7 @@ export function createDemoBugs(): BugReport[] {
       description:
         'Marquee selection captured the WebGPU canvas mesh, shader inspector, and WASM memory HUD immediately after runtime unreachable trap during high-density Boolean union.',
       severity: BugSeverity.Critical,
+      priority: BugPriority.P1,
       status: BugStatus.Open,
       platform: BugPlatform.Wasm,
       environment: {
@@ -159,6 +164,30 @@ export function createDemoBugs(): BugReport[] {
         gpuRenderer: 'ANGLE (NVIDIA RTX 4080, Vulkan 1.3)',
         cpuCores: 16,
         memoryMb: 32768,
+        hostProfile: {
+          platform: BugPlatform.Wasm,
+          paradigm: AppParadigm.WebCanvas3dWasm,
+          capabilities: [
+            AppCapability.DomInspection,
+            AppCapability.ComputedCss,
+            AppCapability.WebGpu,
+            AppCapability.WasmRuntime,
+            AppCapability.ConsoleLogs,
+            AppCapability.NetworkLogs,
+          ],
+          canvases: [
+            {
+              contextType: CanvasContextKind.WebGpu,
+              width: 1200,
+              height: 675,
+              selector: 'canvas#voxel-stage',
+              renderer: 'ANGLE (NVIDIA RTX 4080, Vulkan 1.3)',
+              hasObjectProvider: true,
+            },
+          ],
+          touchFriendly: false,
+          summary: 'Web · DOM + CSS + WebGPU 3D + WASM',
+        },
       },
       captureTarget: {
         kind: CaptureTargetKind.MarqueeGroup,
@@ -179,6 +208,14 @@ export function createDemoBugs(): BugReport[] {
               drawCalls: '142',
               gpuBufferBytes: '16777216',
             },
+            canvasContext: {
+              contextType: CanvasContextKind.WebGpu,
+              width: 640,
+              height: 450,
+              selector: 'canvas#voxel-stage',
+              renderer: 'ANGLE (NVIDIA RTX 4080, Vulkan 1.3)',
+              hasObjectProvider: true,
+            },
           },
           {
             id: 'obj-shader-panel',
@@ -191,6 +228,14 @@ export function createDemoBugs(): BugReport[] {
               activePass: 'greedy_meshing_cs',
               bindGroupStatus: 'overflow_trap',
               selectedMaterial: 'basalt_layered_04',
+            },
+            computedStyles: {
+              display: 'flex',
+              'flex-direction': 'column',
+              position: 'relative',
+              width: '340px',
+              padding: '16px',
+              'background-color': 'rgb(15, 23, 42)',
             },
           },
           {
@@ -277,6 +322,7 @@ export function createDemoBugs(): BugReport[] {
       description:
         'Single DOM element capture on button[data-action="export-gltf"]. Network log shows HTTP 429 on /api/v2/licenses/verify.',
       severity: BugSeverity.High,
+      priority: BugPriority.P2,
       status: BugStatus.InProgress,
       platform: BugPlatform.Web,
       environment: {
@@ -335,6 +381,7 @@ export function createDemoBugs(): BugReport[] {
       description:
         'Captured from embedded egui overlay with attached MiniDump and wgpu validation breadcrumbs.',
       severity: BugSeverity.High,
+      priority: BugPriority.P2,
       status: BugStatus.Open,
       platform: BugPlatform.Windows,
       environment: {
@@ -392,6 +439,7 @@ export function createDemoBugs(): BugReport[] {
       title: 'Android NDK Vulkan surface recreate race on foldable screen unfold',
       description: 'Captured via egui touch bug widget on Pixel 9 Pro Fold.',
       severity: BugSeverity.Medium,
+      priority: BugPriority.P3,
       status: BugStatus.Resolved,
       platform: BugPlatform.Android,
       environment: {
@@ -631,6 +679,12 @@ export class MockAdminBugsAdapter extends AdminBugsPort {
       if (filters.severity !== FilterAllOption.All && bug.severity !== filters.severity) {
         return false;
       }
+      if (
+        filters.priority !== FilterAllOption.All &&
+        (bug.priority ?? BugPriority.P3) !== filters.priority
+      ) {
+        return false;
+      }
       if (filters.wasmFilter === WasmFilterMode.HasWasmError) {
         const hasWasm =
           bug.platform === BugPlatform.Wasm || (bug.wasmDiagnostics?.panicCount ?? 0) > 0;
@@ -659,6 +713,7 @@ export class MockAdminBugsAdapter extends AdminBugsPort {
       ...existing,
       status: input.status ?? existing.status,
       severity: input.severity ?? existing.severity,
+      priority: input.priority ?? existing.priority,
       assignee: input.assignee ?? existing.assignee,
       updatedAt: '2026-12-23T21:00:00.000Z',
     };

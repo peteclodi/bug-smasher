@@ -14,6 +14,54 @@ export enum BugSeverity {
   Low = 'low',
 }
 
+export enum BugPriority {
+  P1 = 'p1',
+  P2 = 'p2',
+  P3 = 'p3',
+  P4 = 'p4',
+  P5 = 'p5',
+}
+
+export enum PriorityShape {
+  Octagon = 'octagon',
+  Triangle = 'triangle',
+  Diamond = 'diamond',
+  Circle = 'circle',
+  Square = 'square',
+}
+
+export enum AppCapability {
+  DomInspection = 'dom_inspection',
+  ComputedCss = 'computed_css',
+  Canvas2d = 'canvas_2d',
+  WebGl = 'webgl',
+  WebGpu = 'webgpu',
+  WasmRuntime = 'wasm_runtime',
+  ConsoleLogs = 'console_logs',
+  NetworkLogs = 'network_logs',
+  NativeFramebuffer = 'native_framebuffer',
+  CrashMinidump = 'crash_minidump',
+  AndroidLogcat = 'android_logcat',
+  TouchInput = 'touch_input',
+}
+
+export enum AppParadigm {
+  WebDom = 'web_dom',
+  WebCanvas3dWasm = 'web_canvas_3d_wasm',
+  WebHybridDataApp = 'web_hybrid_data_app',
+  NativeWindowsEgui = 'native_windows_egui',
+  NativeAndroidEgui = 'native_android_egui',
+  Generic = 'generic',
+}
+
+export enum CanvasContextKind {
+  Canvas2d = '2d',
+  WebGl = 'webgl',
+  WebGl2 = 'webgl2',
+  WebGpu = 'webgpu',
+  Unknown = 'unknown',
+}
+
 export enum BugStatus {
   Open = 'open',
   InProgress = 'in_progress',

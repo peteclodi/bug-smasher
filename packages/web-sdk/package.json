@@ -14,6 +14,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "build:bundle": "esbuild dist/index.js --bundle --minify --format=esm --platform=browser --target=es2022 --outfile=dist/bundle/bug-smasher-web-sdk.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

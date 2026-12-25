@@ -10,10 +10,13 @@ import {
   WidgetConfigSchema,
   WidgetCorner,
   WidgetTheme,
+  priorityToSeverity,
   redactHeaders,
   redactPii,
   redactUrl,
+  resolveBugPriority,
   sanitizeAttributes,
+  severityToPriority,
   validateMagicBytes,
   type AppLogEntry,
   type ArtifactRef,
@@ -127,6 +130,13 @@ function sanitizeNetworkLogs(logs: NetworkLogEntry[] | undefined): NetworkLogEnt
   }));
 }
 
+function normalizeBugReport(bug: BugReport): BugReport {
+  return {
+    ...bug,
+    priority: resolveBugPriority(bug.priority, bug.severity),
+  };
+}
+
 function sanitizeCaptureTarget(target: CaptureTarget | undefined): CaptureTarget | undefined {
   if (!target) {
     return undefined;
@@ -140,10 +150,24 @@ function sanitizeCaptureTarget(target: CaptureTarget | undefined): CaptureTarget
         const cleaned = sanitizeAttributes({ [key]: value })[key];
         sanitizedAttrs[key] = typeof cleaned === 'string' ? cleaned : String(cleaned ?? '');
       }
+      let sanitizedStyles: Record<string, string> | undefined;
+      if (obj.computedStyles) {
+        sanitizedStyles = {};
+        for (const [key, value] of Object.entries(obj.computedStyles)) {
+          const cleaned = sanitizeAttributes({ [key]: value })[key];
+          if (typeof cleaned === 'string' && cleaned.length > 0) {
+            sanitizedStyles[key.slice(0, 64)] = cleaned.slice(0, 256);
+          }
+        }
+        if (Object.keys(sanitizedStyles).length === 0) {
+          sanitizedStyles = undefined;
+        }
+      }
       return {
         ...obj,
         ...(obj.label ? { label: redactPii(obj.label) } : {}),
         attributes: sanitizedAttrs,
+        ...(sanitizedStyles ? { computedStyles: sanitizedStyles } : {}),
       };
     }),
   };
@@ -388,12 +412,16 @@ export class BugService {
       ...(parsed.environment.url ? { url: redactUrl(parsed.environment.url) } : {}),
     };
 
+    const priority = resolveBugPriority(parsed.priority, parsed.severity);
+    const severity = parsed.severity ?? priorityToSeverity(priority);
+
     const bug: BugReport = {
       id: bugId,
       projectId: project.id,
       title: parsed.title.trim(),
       description: parsed.description,
-      severity: parsed.severity,
+      severity,
+      priority,
       status: BugStatus.Open,
       platform: parsed.platform,
       environment: sanitizedEnv,
@@ -582,7 +610,8 @@ export class BugService {
   }
 
   public async searchBugs(filter: BugSearchFilter): Promise<BugReport[]> {
-    return this.repo.searchBugs(filter);
+    const bugs = await this.repo.searchBugs(filter);
+    return bugs.map(normalizeBugReport);
   }
 
   public async getBug(bugId: string): Promise<BugReport> {
@@ -590,7 +619,7 @@ export class BugService {
     if (!bug) {
       throw new AppError(404, AppErrorCode.NotFound, 'Bug report not found');
     }
-    return bug;
+    return normalizeBugReport(bug);
   }
 
   public async getBugTelemetry(bugId: string): Promise<BugTelemetry> {
@@ -619,7 +648,14 @@ export class BugService {
     const patch: Partial<
       Pick<
         BugReport,
-        'title' | 'description' | 'status' | 'severity' | 'tags' | 'assignee' | 'updatedAt'
+        | 'title'
+        | 'description'
+        | 'status'
+        | 'severity'
+        | 'priority'
+        | 'tags'
+        | 'assignee'
+        | 'updatedAt'
       >
     > = {
       updatedAt: now,
@@ -634,8 +670,12 @@ export class BugService {
     if (input.status !== undefined) {
       patch.status = input.status;
     }
-    if (input.severity !== undefined) {
+    if (input.priority !== undefined) {
+      patch.priority = input.priority;
+      patch.severity = input.severity ?? priorityToSeverity(input.priority);
+    } else if (input.severity !== undefined) {
       patch.severity = input.severity;
+      patch.priority = severityToPriority(input.severity);
     }
     if (input.tags !== undefined) {
       patch.tags = input.tags;
@@ -658,11 +698,12 @@ export class BugService {
       metadata: {
         status: updated.status,
         severity: updated.severity,
+        priority: resolveBugPriority(updated.priority, updated.severity),
         assignee: updated.assignee ?? null,
       },
     });
 
-    return updated;
+    return normalizeBugReport(updated);
   }
 
   public async addComment(bugId: string, body: string, actor: AuditActor): Promise<BugComment> {

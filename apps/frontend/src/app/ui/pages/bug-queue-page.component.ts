@@ -1,13 +1,22 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { BugPlatform, BugSeverity, BugStatus } from '@bug-smasher/shared';
+import {
+  BUG_PRIORITY_META,
+  BUG_PRIORITY_ORDER,
+  BugPlatform,
+  BugPriority,
+  BugStatus,
+  resolveBugPriority,
+  type BugReport,
+} from '@bug-smasher/shared';
 import { AdminStore } from '../../application/admin.store';
 import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-models';
+import { PriorityBadgeComponent } from '../components/priority-badge.component';
 
 @Component({
   selector: 'bs-bug-queue-page',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, PriorityBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="bs-page-header">
@@ -123,17 +132,19 @@ import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-m
           </div>
 
           <div class="bs-field">
-            <label class="bs-label" for="filter-severity">Severity</label>
+            <label class="bs-label" for="filter-priority">Priority (P1–P5)</label>
             <select
-              id="filter-severity"
+              id="filter-priority"
               class="bs-select"
-              data-testid="filter-severity"
-              [ngModel]="store.filters().severity"
-              (ngModelChange)="onSeverityFilterChange($event)"
+              data-testid="filter-priority"
+              [ngModel]="store.filters().priority"
+              (ngModelChange)="onPriorityFilterChange($event)"
             >
-              <option [value]="allOption">All Severities</option>
-              @for (sev of severities; track sev) {
-                <option [value]="sev">{{ sev }}</option>
+              <option [value]="allOption">All Priorities</option>
+              @for (prio of priorities; track prio) {
+                <option [value]="prio">
+                  {{ priorityLabel(prio) }}
+                </option>
               }
             </select>
           </div>
@@ -153,6 +164,20 @@ import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-m
           </div>
         </div>
       </details>
+
+      <details class="bs-filter-disclosure" data-testid="priority-guide-disclosure">
+        <summary class="bs-filter-summary">
+          <span>Priority Guide (P1 Critical – P5 Trivial)</span>
+        </summary>
+        <div class="bs-priority-guide-grid">
+          @for (prio of priorities; track prio) {
+            <div class="bs-priority-guide-item">
+              <bs-priority-badge [priority]="prio" />
+              <span class="bs-text-xs bs-muted">{{ priorityDescription(prio) }}</span>
+            </div>
+          }
+        </div>
+      </details>
     </section>
 
     <div tabindex="0" role="region" aria-labelledby="bug-queue-caption" class="bs-table-wrapper">
@@ -167,7 +192,7 @@ import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-m
           <tr>
             <th scope="col">Bug Report</th>
             <th scope="col">Platform</th>
-            <th scope="col">Severity</th>
+            <th scope="col">Priority</th>
             <th scope="col">Status</th>
             <th scope="col">Capture Target</th>
             <th scope="col">Telemetry</th>
@@ -204,17 +229,20 @@ import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-m
               </td>
 
               <td>
-                <select
-                  class="bs-select bs-min-w-severity"
-                  [attr.aria-label]="'Severity for ' + bug.title"
-                  [attr.data-testid]="'quick-severity-' + bug.id"
-                  [ngModel]="bug.severity"
-                  (ngModelChange)="onQuickSeverity(bug.id, $event)"
-                >
-                  @for (sev of severities; track sev) {
-                    <option [value]="sev">{{ sev }}</option>
-                  }
-                </select>
+                <div class="bs-stack bs-gap-xs">
+                  <bs-priority-badge [priority]="bugPriority(bug)" />
+                  <select
+                    class="bs-select bs-min-w-severity"
+                    [attr.aria-label]="'Priority for ' + bug.title"
+                    [attr.data-testid]="'quick-priority-' + bug.id"
+                    [ngModel]="bugPriority(bug)"
+                    (ngModelChange)="onQuickPriority(bug.id, $event)"
+                  >
+                    @for (prio of priorities; track prio) {
+                      <option [value]="prio">{{ priorityLabel(prio) }}</option>
+                    }
+                  </select>
+                </div>
               </td>
 
               <td>
@@ -279,7 +307,7 @@ export class BugQueuePageComponent {
     if (f.status !== FilterAllOption.All) {
       count += 1;
     }
-    if (f.severity !== FilterAllOption.All) {
+    if (f.severity !== FilterAllOption.All || f.priority !== FilterAllOption.All) {
       count += 1;
     }
     if (f.wasmFilter === WasmFilterMode.HasWasmError) {
@@ -318,12 +346,20 @@ export class BugQueuePageComponent {
     BugStatus.WontFix,
   ];
 
-  readonly severities: readonly BugSeverity[] = [
-    BugSeverity.Critical,
-    BugSeverity.High,
-    BugSeverity.Medium,
-    BugSeverity.Low,
-  ];
+  readonly priorities: readonly BugPriority[] = BUG_PRIORITY_ORDER;
+
+  bugPriority(bug: BugReport): BugPriority {
+    return resolveBugPriority(bug.priority, bug.severity);
+  }
+
+  priorityLabel(prio: BugPriority): string {
+    const meta = BUG_PRIORITY_META[prio];
+    return `${meta.code} · ${meta.label}`;
+  }
+
+  priorityDescription(prio: BugPriority): string {
+    return BUG_PRIORITY_META[prio].description;
+  }
 
   onProjectChange(projectId: string): void {
     this.store.updateFilters({ projectId });
@@ -337,8 +373,8 @@ export class BugQueuePageComponent {
     this.store.updateFilters({ status });
   }
 
-  onSeverityFilterChange(severity: BugSeverity | FilterAllOption): void {
-    this.store.updateFilters({ severity });
+  onPriorityFilterChange(priority: BugPriority | FilterAllOption): void {
+    this.store.updateFilters({ priority });
   }
 
   onQueryChange(query: string): void {
@@ -352,8 +388,8 @@ export class BugQueuePageComponent {
     });
   }
 
-  async onQuickSeverity(bugId: string, severity: BugSeverity): Promise<void> {
-    await this.store.triageBug(bugId, { severity });
+  async onQuickPriority(bugId: string, priority: BugPriority): Promise<void> {
+    await this.store.triageBug(bugId, { priority });
   }
 
   async onQuickStatus(bugId: string, status: BugStatus): Promise<void> {

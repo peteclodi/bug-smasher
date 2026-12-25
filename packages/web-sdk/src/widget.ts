@@ -1,5 +1,16 @@
-import { BugSeverity, CaptureTargetKind, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
-import type { CaptureTarget } from '@bug-smasher/shared';
+import {
+  AppCapability,
+  AppParadigm,
+  BUG_PRIORITY_META,
+  BUG_PRIORITY_ORDER,
+  BugPriority,
+  CaptureTargetKind,
+  PriorityShape,
+  WidgetCorner,
+  WidgetTheme,
+  priorityToSeverity,
+} from '@bug-smasher/shared';
+import type { CaptureTarget, HostAppProfile } from '@bug-smasher/shared';
 import { BugSmasherClient, SubmissionStage } from './client.js';
 import type { BugSmasherClientConfig, SubmitBugResult } from './client.js';
 import { PickerMode } from './object-picker.js';
@@ -39,13 +50,146 @@ interface ParsedHotkey {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+function createPriorityShapeSvg(doc: Document, shape: PriorityShape, size = 14): SVGSVGElement {
+  const svg = createSvgElement(doc, size, 2);
+  switch (shape) {
+    case PriorityShape.Octagon: {
+      const poly = doc.createElementNS(SVG_NS, 'polygon');
+      poly.setAttribute(
+        'points',
+        '7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86',
+      );
+      svg.appendChild(poly);
+      appendPath(doc, svg, 'M12 8v4');
+      appendPath(doc, svg, 'M12 16h.01');
+      break;
+    }
+    case PriorityShape.Triangle: {
+      const poly = doc.createElementNS(SVG_NS, 'polygon');
+      poly.setAttribute('points', '12 3 22 20 2 20');
+      svg.appendChild(poly);
+      appendPath(doc, svg, 'M12 9v4');
+      appendPath(doc, svg, 'M12 17h.01');
+      break;
+    }
+    case PriorityShape.Diamond: {
+      const poly = doc.createElementNS(SVG_NS, 'polygon');
+      poly.setAttribute('points', '12 2 22 12 12 22 2 12');
+      svg.appendChild(poly);
+      appendPath(doc, svg, 'M8 12h8');
+      break;
+    }
+    case PriorityShape.Circle: {
+      const circle = doc.createElementNS(SVG_NS, 'circle');
+      circle.setAttribute('cx', '12');
+      circle.setAttribute('cy', '12');
+      circle.setAttribute('r', '9');
+      svg.appendChild(circle);
+      appendPath(doc, svg, 'm8.5 11.5 3.5 3.5 3.5-3.5');
+      break;
+    }
+    case PriorityShape.Square: {
+      const rect = doc.createElementNS(SVG_NS, 'rect');
+      rect.setAttribute('x', '4');
+      rect.setAttribute('y', '4');
+      rect.setAttribute('width', '16');
+      rect.setAttribute('height', '16');
+      rect.setAttribute('rx', '2');
+      svg.appendChild(rect);
+      appendPath(doc, svg, 'M12 9v6');
+      appendPath(doc, svg, 'M9 12h6');
+      break;
+    }
+  }
+  return svg;
+}
+
+function getModeHintForProfile(mode: WidgetCaptureMode, profile: HostAppProfile | null): string {
+  const hasWebGl =
+    profile?.capabilities.includes(AppCapability.WebGl) ||
+    profile?.capabilities.includes(AppCapability.WebGpu);
+  const hasCanvas2d = profile?.capabilities.includes(AppCapability.Canvas2d);
+  const hasWasm = profile?.capabilities.includes(AppCapability.WasmRuntime);
+
+  if (mode === WidgetCaptureMode.FullViewport) {
+    const parts: string[] = ['screenshot'];
+    if (profile?.capabilities.includes(AppCapability.ConsoleLogs) !== false) {
+      parts.push('console logs');
+    }
+    if (profile?.capabilities.includes(AppCapability.NetworkLogs) !== false) {
+      parts.push('network spans');
+    }
+    if (hasWasm) {
+      parts.push('WASM diagnostics');
+    }
+    return `Captures the visible viewport alongside ${parts.join(', ')}.`;
+  }
+
+  if (mode === WidgetCaptureMode.PickObject) {
+    if (hasWebGl) {
+      return 'Click any HUD DOM element (with computed CSS) or 3D WebGL/WebGPU scene object.';
+    }
+    if (hasCanvas2d) {
+      return 'Click any DOM element (with computed CSS) or 2D chart canvas to inspect its metadata.';
+    }
+    return 'Click any UI element to capture its DOM selector, attributes, and computed CSS.';
+  }
+
+  if (hasWebGl) {
+    return 'Drag a selection box across multiple DOM controls or 3D scene objects to group them.';
+  }
+  return 'Drag a selection box across multiple UI elements to capture them together with CSS.';
+}
+
+function getSubtitleForProfile(profile: HostAppProfile | null): string {
+  if (!profile) {
+    return 'Live screenshot, logs & diagnostics snapshot';
+  }
+  switch (profile.paradigm) {
+    case AppParadigm.WebCanvas3dWasm:
+      return 'Screenshot, 3D WebGL/WebGPU, CSS & WASM snapshot';
+    case AppParadigm.WebHybridDataApp:
+      return profile.capabilities.includes(AppCapability.WasmRuntime)
+        ? 'Screenshot, DOM + CSS, Canvas & WASM snapshot'
+        : 'Screenshot, DOM + CSS & 2D Canvas snapshot';
+    case AppParadigm.WebDom:
+    default:
+      return 'Screenshot, DOM + computed CSS & network logs';
+  }
+}
+
+function getCapabilityChips(profile: HostAppProfile | null): string[] {
+  if (!profile) {
+    return [];
+  }
+  const chips: string[] = [];
+  if (profile.capabilities.includes(AppCapability.DomInspection)) {
+    chips.push(profile.capabilities.includes(AppCapability.ComputedCss) ? 'DOM + CSS' : 'DOM');
+  }
+  if (profile.capabilities.includes(AppCapability.WebGpu)) {
+    chips.push('WebGPU');
+  } else if (profile.capabilities.includes(AppCapability.WebGl)) {
+    chips.push('WebGL 3D');
+  }
+  if (profile.capabilities.includes(AppCapability.Canvas2d)) {
+    chips.push('2D Canvas');
+  }
+  if (profile.capabilities.includes(AppCapability.WasmRuntime)) {
+    chips.push('WASM');
+  }
+  if (profile.touchFriendly) {
+    chips.push('Touch UI');
+  }
+  return chips;
+}
+
 const MODE_HINTS: Readonly<Record<WidgetCaptureMode, string>> = {
   [WidgetCaptureMode.FullViewport]:
-    'Captures the visible viewport alongside console, network, and WASM diagnostics.',
+    'Captures the visible viewport alongside console logs and network spans.',
   [WidgetCaptureMode.PickObject]:
-    'Click any UI control or 3D canvas object to inspect and attach its metadata.',
+    'Click any UI element to inspect and attach its DOM and computed CSS metadata.',
   [WidgetCaptureMode.GroupMarquee]:
-    'Drag a selection box across multiple controls or scene objects to group them.',
+    'Drag a selection box across multiple UI elements to group them.',
 };
 
 function parseHotkey(raw: string): ParsedHotkey {
@@ -694,16 +838,18 @@ dialog.bs-dialog[open]::backdrop {
 
 /* Telemetry Summary Badges */
 .bs-badges {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .bs-badge {
+  flex: 1 1 auto;
+  min-width: 72px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 6px;
+  padding: 6px 8px;
   border-radius: 8px;
   border: 1px solid var(--bs-border);
   background: var(--bs-bg-elevated);
@@ -714,10 +860,47 @@ dialog.bs-dialog[open]::backdrop {
   font-variant-numeric: tabular-nums;
 }
 
+.bs-badge[hidden],
+.bs-toggle[hidden] {
+  display: none;
+}
+
 .bs-badge[data-active="true"] {
   background: var(--bs-accent-soft);
   border-color: var(--bs-accent-border);
   color: var(--bs-accent);
+}
+
+/* Detected Host App Profile Strip */
+.bs-profile-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--bs-border);
+  border-radius: 10px;
+  background: var(--bs-bg-elevated);
+}
+
+.bs-profile-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bs-text);
+  margin-inline-end: auto;
+}
+
+.bs-cap-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--bs-accent-border);
+  background: var(--bs-accent-soft);
+  color: var(--bs-accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 /* Form Inputs */
@@ -770,30 +953,170 @@ dialog.bs-dialog[open]::backdrop {
   resize: vertical;
 }
 
-.bs-severity-wrap {
-  position: relative;
-  display: flex;
+/* Accessible P1–P5 Priority Radiogroup (WCAG AA + non-color cues) */
+.bs-priority-group {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.bs-priority-btn {
+  display: inline-flex;
+  flex-direction: column;
   align-items: center;
-}
-
-.bs-severity-dot {
-  position: absolute;
-  left: 12px;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--bs-info);
-  pointer-events: none;
-}
-
-.bs-severity-dot[data-severity="critical"] { background: var(--bs-danger); }
-.bs-severity-dot[data-severity="high"] { background: var(--bs-warn); }
-.bs-severity-dot[data-severity="medium"] { background: var(--bs-info); }
-.bs-severity-dot[data-severity="low"] { background: var(--bs-success); }
-
-.bs-select {
-  padding-left: 30px;
+  justify-content: center;
+  gap: 2px;
+  padding: 7px 4px;
+  border: 1.5px solid var(--bs-border-strong);
+  border-radius: 9px;
+  background: var(--bs-bg-elevated);
+  color: var(--bs-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
   cursor: pointer;
+  line-height: 1.15;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.bs-priority-code {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.bs-priority-name {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.bs-priority-btn:focus-visible {
+  outline: 2px solid var(--bs-accent);
+  outline-offset: 2px;
+}
+
+.bs-priority-btn[data-priority="p1"][aria-checked="true"],
+.bs-priority-desc[data-priority="p1"] {
+  background: #fef2f2;
+  border-color: #b91c1c;
+  color: #7f1d1d;
+}
+.bs-priority-btn[data-priority="p2"][aria-checked="true"],
+.bs-priority-desc[data-priority="p2"] {
+  background: #fff7ed;
+  border-color: #c2410c;
+  color: #7c2d12;
+}
+.bs-priority-btn[data-priority="p3"][aria-checked="true"],
+.bs-priority-desc[data-priority="p3"] {
+  background: #fefce8;
+  border-color: #a16207;
+  color: #713f12;
+}
+.bs-priority-btn[data-priority="p4"][aria-checked="true"],
+.bs-priority-desc[data-priority="p4"] {
+  background: #eff6ff;
+  border-color: #1d4ed8;
+  color: #1e3a8a;
+}
+.bs-priority-btn[data-priority="p5"][aria-checked="true"],
+.bs-priority-desc[data-priority="p5"] {
+  background: #f1f5f9;
+  border-color: #475569;
+  color: #1e293b;
+}
+
+:host([data-theme="dark"]) .bs-priority-btn[data-priority="p1"][aria-checked="true"],
+:host([data-theme="dark"]) .bs-priority-desc[data-priority="p1"] {
+  background: rgba(185, 28, 28, 0.24);
+  border-color: #f87171;
+  color: #fecaca;
+}
+:host([data-theme="dark"]) .bs-priority-btn[data-priority="p2"][aria-checked="true"],
+:host([data-theme="dark"]) .bs-priority-desc[data-priority="p2"] {
+  background: rgba(194, 65, 12, 0.24);
+  border-color: #fb923c;
+  color: #fed7aa;
+}
+:host([data-theme="dark"]) .bs-priority-btn[data-priority="p3"][aria-checked="true"],
+:host([data-theme="dark"]) .bs-priority-desc[data-priority="p3"] {
+  background: rgba(161, 98, 7, 0.24);
+  border-color: #facc15;
+  color: #fef08a;
+}
+:host([data-theme="dark"]) .bs-priority-btn[data-priority="p4"][aria-checked="true"],
+:host([data-theme="dark"]) .bs-priority-desc[data-priority="p4"] {
+  background: rgba(29, 78, 216, 0.26);
+  border-color: #60a5fa;
+  color: #bfdbfe;
+}
+:host([data-theme="dark"]) .bs-priority-btn[data-priority="p5"][aria-checked="true"],
+:host([data-theme="dark"]) .bs-priority-desc[data-priority="p5"] {
+  background: rgba(71, 85, 105, 0.34);
+  border-color: #94a3b8;
+  color: #e2e8f0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :host([data-theme="auto"]) .bs-priority-btn[data-priority="p1"][aria-checked="true"],
+  :host([data-theme="auto"]) .bs-priority-desc[data-priority="p1"] {
+    background: rgba(185, 28, 28, 0.24);
+    border-color: #f87171;
+    color: #fecaca;
+  }
+  :host([data-theme="auto"]) .bs-priority-btn[data-priority="p2"][aria-checked="true"],
+  :host([data-theme="auto"]) .bs-priority-desc[data-priority="p2"] {
+    background: rgba(194, 65, 12, 0.24);
+    border-color: #fb923c;
+    color: #fed7aa;
+  }
+  :host([data-theme="auto"]) .bs-priority-btn[data-priority="p3"][aria-checked="true"],
+  :host([data-theme="auto"]) .bs-priority-desc[data-priority="p3"] {
+    background: rgba(161, 98, 7, 0.24);
+    border-color: #facc15;
+    color: #fef08a;
+  }
+  :host([data-theme="auto"]) .bs-priority-btn[data-priority="p4"][aria-checked="true"],
+  :host([data-theme="auto"]) .bs-priority-desc[data-priority="p4"] {
+    background: rgba(29, 78, 216, 0.26);
+    border-color: #60a5fa;
+    color: #bfdbfe;
+  }
+  :host([data-theme="auto"]) .bs-priority-btn[data-priority="p5"][aria-checked="true"],
+  :host([data-theme="auto"]) .bs-priority-desc[data-priority="p5"] {
+    background: rgba(71, 85, 105, 0.34);
+    border-color: #94a3b8;
+    color: #e2e8f0;
+  }
+}
+
+.bs-priority-desc {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--bs-border-strong);
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.bs-priority-desc strong {
+  font-weight: 700;
+}
+
+@media (forced-colors: active) {
+  .bs-priority-btn[aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .bs-priority-desc {
+    border: 2px solid CanvasText;
+  }
+}
+
+.bs-priority-btn:hover {
+  border-color: var(--bs-accent);
 }
 
 /* Diagnostics Card Toggles */
@@ -969,6 +1292,7 @@ dialog.bs-dialog[open]::backdrop {
   .bs-close-btn,
   .bs-btn,
   .bs-mode-btn,
+  .bs-priority-btn,
   .bs-retake-btn,
   .bs-toggle,
   .bs-input,
@@ -991,8 +1315,8 @@ dialog.bs-dialog[open]::backdrop {
   .bs-select {
     font-size: 16px;
   }
-  .bs-badges {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .bs-priority-name {
+    display: none;
   }
   .bs-footer {
     justify-content: flex-end;
@@ -1016,6 +1340,8 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private triggerLabel = 'Report Bug';
   private parsedHotkey: ParsedHotkey = parseHotkey('Ctrl+Shift+B');
   private captureMode: WidgetCaptureMode = WidgetCaptureMode.FullViewport;
+  private selectedPriority: BugPriority = BugPriority.P3;
+  private hostProfile: HostAppProfile | null = null;
   private captureTarget: CaptureTarget | undefined;
   private previewScreenshot: ScreenshotResult | undefined;
   private previewObjectUrl: string | null = null;
@@ -1024,6 +1350,10 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private triggerBtn!: HTMLButtonElement;
   private triggerTextSpan!: HTMLSpanElement;
   private dialogEl!: HTMLDialogElement;
+  private subtitleEl!: HTMLParagraphElement;
+  private profileStripEl!: HTMLDivElement;
+  private profileSummaryEl!: HTMLSpanElement;
+  private profileChipsEl!: HTMLDivElement;
   private modeButtons = new Map<WidgetCaptureMode, HTMLButtonElement>();
   private modeHint!: HTMLParagraphElement;
   private previewImg!: HTMLImageElement;
@@ -1032,15 +1362,19 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private objectsBadge!: HTMLSpanElement;
   private logsBadge!: HTMLSpanElement;
   private networkBadge!: HTMLSpanElement;
+  private canvasBadge!: HTMLSpanElement;
   private wasmBadge!: HTMLSpanElement;
   private formEl!: HTMLFormElement;
   private titleInput!: HTMLInputElement;
   private descriptionInput!: HTMLTextAreaElement;
-  private severitySelect!: HTMLSelectElement;
-  private severityDot!: HTMLSpanElement;
+  private priorityButtons = new Map<BugPriority, HTMLButtonElement>();
+  private priorityDescEl!: HTMLDivElement;
   private includeScreenshotCheckbox!: HTMLInputElement;
+  private includeCssLabel!: HTMLLabelElement;
+  private includeCssCheckbox!: HTMLInputElement;
   private includeLogsCheckbox!: HTMLInputElement;
   private includeNetworkCheckbox!: HTMLInputElement;
+  private includeWasmLabel!: HTMLLabelElement;
   private includeWasmCheckbox!: HTMLInputElement;
   private statusRegion!: HTMLDivElement;
   private submitBtn!: HTMLButtonElement;
@@ -1102,7 +1436,38 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.triggerBtn.setAttribute('data-corner', this.corner);
     this.triggerTextSpan.textContent = this.triggerLabel;
     this.setAttribute('data-theme', this.theme);
+    this.refreshHostProfile();
     this.refreshBadges();
+  }
+
+  public getHostAppProfile(): HostAppProfile | null {
+    return this.hostProfile;
+  }
+
+  public getPriority(): BugPriority {
+    return this.selectedPriority;
+  }
+
+  public setPriority(priority: BugPriority): void {
+    this.selectedPriority = priority;
+    const meta = BUG_PRIORITY_META[priority];
+    for (const [btnPriority, btn] of this.priorityButtons.entries()) {
+      const checked = btnPriority === priority;
+      btn.setAttribute('aria-checked', checked ? 'true' : 'false');
+      btn.setAttribute('tabindex', checked ? '0' : '-1');
+    }
+    this.priorityDescEl.setAttribute('data-priority', priority);
+    const doc = this.ownerDocument;
+    this.priorityDescEl.replaceChildren();
+    const icon = createPriorityShapeSvg(doc, meta.shape, 15);
+    icon.style.flexShrink = '0';
+    icon.style.marginTop = '1px';
+    const textWrap = doc.createElement('span');
+    const strong = doc.createElement('strong');
+    strong.textContent = `${meta.code} · ${meta.label}: `;
+    const desc = doc.createTextNode(meta.description);
+    textWrap.append(strong, desc);
+    this.priorityDescEl.append(icon, textWrap);
   }
 
   public getClient(): BugSmasherClient | null {
@@ -1133,7 +1498,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     for (const [buttonMode, button] of this.modeButtons.entries()) {
       button.setAttribute('aria-pressed', buttonMode === mode ? 'true' : 'false');
     }
-    this.modeHint.textContent = MODE_HINTS[mode];
+    this.modeHint.textContent = getModeHintForProfile(mode, this.hostProfile) || MODE_HINTS[mode];
     if (mode === WidgetCaptureMode.FullViewport) {
       this.captureTarget = {
         kind: CaptureTargetKind.FullViewport,
@@ -1151,6 +1516,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   public async open(): Promise<void> {
     this.clearToast();
     this.setStatus('', 'progress');
+    this.refreshHostProfile();
     if (typeof this.dialogEl.showModal === 'function') {
       if (!this.dialogEl.open) {
         this.dialogEl.showModal();
@@ -1218,11 +1584,60 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     }
   }
 
+  private refreshHostProfile(): void {
+    if (!this.client) {
+      this.hostProfile = null;
+      return;
+    }
+    const profile = this.client.getHostAppProfile(this.ownerDocument);
+    this.hostProfile = profile;
+    this.subtitleEl.textContent = getSubtitleForProfile(profile);
+    this.profileSummaryEl.textContent = profile.summary;
+
+    const doc = this.ownerDocument;
+    this.profileChipsEl.replaceChildren();
+    for (const chipLabel of getCapabilityChips(profile)) {
+      const chip = doc.createElement('span');
+      chip.className = 'bs-cap-chip';
+      chip.textContent = chipLabel;
+      this.profileChipsEl.appendChild(chip);
+    }
+
+    const hasCss = profile.capabilities.includes(AppCapability.ComputedCss);
+    const hasWasm = profile.capabilities.includes(AppCapability.WasmRuntime);
+    const canvasCount = profile.canvases?.length ?? 0;
+
+    this.includeCssLabel.hidden = !hasCss;
+    if (!hasCss) {
+      this.includeCssCheckbox.checked = false;
+    }
+
+    this.includeWasmLabel.hidden = !hasWasm;
+    this.wasmBadge.hidden = !hasWasm;
+    if (!hasWasm) {
+      this.includeWasmCheckbox.checked = false;
+    } else if (hasWasm && !this.includeWasmCheckbox.dataset['userToggled']) {
+      this.includeWasmCheckbox.checked = true;
+    }
+
+    this.canvasBadge.hidden = canvasCount === 0;
+    if (canvasCount > 0) {
+      const hasWebGl = profile.capabilities.includes(AppCapability.WebGl);
+      const hasWebGpu = profile.capabilities.includes(AppCapability.WebGpu);
+      const label = hasWebGpu ? 'WebGPU' : hasWebGl ? 'WebGL' : 'Canvas';
+      this.canvasBadge.textContent = `${label}: ${canvasCount}`;
+      this.canvasBadge.setAttribute('data-active', 'true');
+    }
+
+    this.modeHint.textContent = getModeHintForProfile(this.captureMode, profile);
+  }
+
   private refreshBadges(): void {
     const objectCount = this.captureTarget?.objects.length ?? 0;
     const logCount = this.client?.getAppLogs().length ?? 0;
     const netCount = this.client?.getNetworkLogs().length ?? 0;
-    const wasmCount = this.client?.getWasmDiagnostics().modules.length ?? 0;
+    const hasWasm = this.hostProfile?.capabilities.includes(AppCapability.WasmRuntime) ?? false;
+    const wasmCount = hasWasm ? (this.client?.getWasmDiagnostics().modules.length ?? 0) : 0;
 
     this.objectsBadge.textContent = `Objects: ${objectCount}`;
     this.objectsBadge.setAttribute('data-active', objectCount > 0 ? 'true' : 'false');
@@ -1230,8 +1645,11 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.logsBadge.setAttribute('data-active', logCount > 0 ? 'true' : 'false');
     this.networkBadge.textContent = `Network: ${netCount}`;
     this.networkBadge.setAttribute('data-active', netCount > 0 ? 'true' : 'false');
-    this.wasmBadge.textContent = `WASM: ${wasmCount}`;
-    this.wasmBadge.setAttribute('data-active', wasmCount > 0 ? 'true' : 'false');
+    this.wasmBadge.hidden = !hasWasm;
+    if (hasWasm) {
+      this.wasmBadge.textContent = `WASM: ${wasmCount}`;
+      this.wasmBadge.setAttribute('data-active', wasmCount > 0 ? 'true' : 'false');
+    }
   }
 
   private async refreshPreview(): Promise<void> {
@@ -1296,8 +1714,10 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.close();
     const pickerMode =
       mode === WidgetCaptureMode.GroupMarquee ? PickerMode.Marquee : PickerMode.Single;
+    const includeCss = !this.includeCssLabel.hidden && this.includeCssCheckbox.checked;
     const target = await this.client.getObjectPicker().start(pickerMode, {
       documentRef: this.ownerDocument,
+      includeComputedStyles: includeCss,
     });
     if (target) {
       this.captureTarget = target;
@@ -1326,7 +1746,9 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       return;
     }
 
-    const severity = this.parseSeverity(this.severitySelect.value);
+    const priority = this.selectedPriority;
+    const severity = priorityToSeverity(priority);
+    const hasWasm = this.hostProfile?.capabilities.includes(AppCapability.WasmRuntime) ?? false;
     this.submitting = true;
     this.submitBtn.disabled = true;
 
@@ -1334,12 +1756,13 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       const result = await this.client.captureAndSubmit({
         title,
         description,
+        priority,
         severity,
         captureTarget: this.captureTarget,
         includeScreenshot: this.includeScreenshotCheckbox.checked,
         includeAppLogs: this.includeLogsCheckbox.checked,
         includeNetworkLogs: this.includeNetworkCheckbox.checked,
-        includeWasmDiagnostics: this.includeWasmCheckbox.checked,
+        includeWasmDiagnostics: hasWasm && this.includeWasmCheckbox.checked,
         screenshot: this.previewScreenshot,
         onProgress: (stage: SubmissionStage, detail?: string): void => {
           if (stage === SubmissionStage.Failed) {
@@ -1355,8 +1778,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       this.setStatus(`Submitted! Bug ID: ${result.bugId}`, 'success');
       this.titleInput.value = '';
       this.descriptionInput.value = '';
-      this.severitySelect.value = BugSeverity.Medium;
-      this.severityDot.setAttribute('data-severity', BugSeverity.Medium);
+      this.setPriority(BugPriority.P3);
       this.setCaptureMode(WidgetCaptureMode.FullViewport);
       this.onSubmitted?.(result);
       this.close();
@@ -1368,19 +1790,6 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       this.submitting = false;
       this.submitBtn.disabled = false;
       this.refreshBadges();
-    }
-  }
-
-  private parseSeverity(value: string): BugSeverity {
-    switch (value) {
-      case BugSeverity.Critical:
-        return BugSeverity.Critical;
-      case BugSeverity.High:
-        return BugSeverity.High;
-      case BugSeverity.Low:
-        return BugSeverity.Low;
-      default:
-        return BugSeverity.Medium;
     }
   }
 
@@ -1462,10 +1871,10 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     heading.id = 'bs-dialog-title';
     heading.className = 'bs-title';
     heading.textContent = 'Report a Bug';
-    const subtitle = doc.createElement('p');
-    subtitle.className = 'bs-subtitle';
-    subtitle.textContent = 'Live screenshot, logs & WASM snapshot';
-    titleWrap.append(heading, subtitle);
+    this.subtitleEl = doc.createElement('p');
+    this.subtitleEl.className = 'bs-subtitle';
+    this.subtitleEl.textContent = 'Live screenshot, logs & diagnostics snapshot';
+    titleWrap.append(heading, this.subtitleEl);
     brand.append(brandMark, titleWrap);
 
     const closeBtn = doc.createElement('button');
@@ -1488,6 +1897,19 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
 
     const body = doc.createElement('div');
     body.className = 'bs-body';
+
+    // 0. Detected App Capability Profile Strip
+    this.profileStripEl = doc.createElement('div');
+    this.profileStripEl.className = 'bs-profile-strip';
+    this.profileStripEl.setAttribute('data-testid', 'bs-profile-strip');
+    this.profileSummaryEl = doc.createElement('span');
+    this.profileSummaryEl.className = 'bs-profile-label';
+    this.profileSummaryEl.textContent = 'Web · Detecting capabilities...';
+    this.profileChipsEl = doc.createElement('div');
+    this.profileChipsEl.style.display = 'flex';
+    this.profileChipsEl.style.flexWrap = 'wrap';
+    this.profileChipsEl.style.gap = '4px';
+    this.profileStripEl.append(this.profileSummaryEl, this.profileChipsEl);
 
     // 1. Capture Mode Section
     const captureSection = doc.createElement('div');
@@ -1579,12 +2001,25 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.networkBadge.setAttribute('data-badge', 'network');
     this.networkBadge.textContent = 'Network: 0';
 
+    this.canvasBadge = doc.createElement('span');
+    this.canvasBadge.className = 'bs-badge';
+    this.canvasBadge.setAttribute('data-badge', 'canvas');
+    this.canvasBadge.textContent = 'Canvas: 0';
+    this.canvasBadge.hidden = true;
+
     this.wasmBadge = doc.createElement('span');
     this.wasmBadge.className = 'bs-badge';
     this.wasmBadge.setAttribute('data-badge', 'wasm');
     this.wasmBadge.textContent = 'WASM: 0';
+    this.wasmBadge.hidden = true;
 
-    badgesRow.append(this.objectsBadge, this.logsBadge, this.networkBadge, this.wasmBadge);
+    badgesRow.append(
+      this.objectsBadge,
+      this.logsBadge,
+      this.networkBadge,
+      this.canvasBadge,
+      this.wasmBadge,
+    );
 
     // 4. Report Fields
     const fields = doc.createElement('div');
@@ -1619,48 +2054,73 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.descriptionInput.placeholder = 'Steps to reproduce, expected vs actual behavior';
     descField.append(descLabel, this.descriptionInput);
 
-    const severityField = doc.createElement('div');
-    severityField.className = 'bs-field';
-    const severityLabel = doc.createElement('label');
-    severityLabel.className = 'bs-label';
-    severityLabel.htmlFor = 'bs-severity-select';
-    severityLabel.textContent = 'Severity';
+    const priorityField = doc.createElement('div');
+    priorityField.className = 'bs-field';
+    const priorityLabel = doc.createElement('span');
+    priorityLabel.id = 'bs-priority-label';
+    priorityLabel.className = 'bs-label';
+    priorityLabel.textContent = 'Priority (P1 Critical – P5 Trivial)';
 
-    const severityWrap = doc.createElement('div');
-    severityWrap.className = 'bs-severity-wrap';
-    this.severityDot = doc.createElement('span');
-    this.severityDot.className = 'bs-severity-dot';
-    this.severityDot.setAttribute('data-severity', BugSeverity.Medium);
-    this.severityDot.setAttribute('aria-hidden', 'true');
+    const priorityGroup = doc.createElement('div');
+    priorityGroup.className = 'bs-priority-group';
+    priorityGroup.setAttribute('role', 'radiogroup');
+    priorityGroup.setAttribute('aria-labelledby', 'bs-priority-label');
 
-    this.severitySelect = doc.createElement('select');
-    this.severitySelect.id = 'bs-severity-select';
-    this.severitySelect.name = 'severity';
-    this.severitySelect.className = 'bs-select';
-
-    const severityOptions: readonly [BugSeverity, string][] = [
-      [BugSeverity.Critical, 'Critical'],
-      [BugSeverity.High, 'High'],
-      [BugSeverity.Medium, 'Medium'],
-      [BugSeverity.Low, 'Low'],
-    ];
-    for (const [val, text] of severityOptions) {
-      const opt = doc.createElement('option');
-      opt.value = val;
-      opt.textContent = text;
-      if (val === BugSeverity.Medium) {
-        opt.selected = true;
-      }
-      this.severitySelect.appendChild(opt);
+    for (const prio of BUG_PRIORITY_ORDER) {
+      const meta = BUG_PRIORITY_META[prio];
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bs-priority-btn';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('data-priority', prio);
+      btn.setAttribute('aria-label', `${meta.code} ${meta.label}: ${meta.description}`);
+      btn.setAttribute('aria-checked', prio === this.selectedPriority ? 'true' : 'false');
+      btn.setAttribute('tabindex', prio === this.selectedPriority ? '0' : '-1');
+      btn.appendChild(createPriorityShapeSvg(doc, meta.shape, 14));
+      const codeSpan = doc.createElement('span');
+      codeSpan.className = 'bs-priority-code';
+      codeSpan.textContent = meta.code;
+      const nameSpan = doc.createElement('span');
+      nameSpan.className = 'bs-priority-name';
+      nameSpan.textContent = meta.shortLabel;
+      btn.append(codeSpan, nameSpan);
+      btn.addEventListener('click', () => {
+        this.setPriority(prio);
+      });
+      btn.addEventListener('keydown', (event: KeyboardEvent) => {
+        const idx = BUG_PRIORITY_ORDER.indexOf(prio);
+        let nextIdx = -1;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+          nextIdx = (idx + 1) % BUG_PRIORITY_ORDER.length;
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+          nextIdx = (idx - 1 + BUG_PRIORITY_ORDER.length) % BUG_PRIORITY_ORDER.length;
+        } else if (event.key === 'Home') {
+          nextIdx = 0;
+        } else if (event.key === 'End') {
+          nextIdx = BUG_PRIORITY_ORDER.length - 1;
+        }
+        if (nextIdx >= 0) {
+          event.preventDefault();
+          const nextPriority = BUG_PRIORITY_ORDER[nextIdx];
+          if (nextPriority) {
+            this.setPriority(nextPriority);
+            this.priorityButtons.get(nextPriority)?.focus();
+          }
+        }
+      });
+      this.priorityButtons.set(prio, btn);
+      priorityGroup.appendChild(btn);
     }
-    this.severitySelect.addEventListener('change', () => {
-      this.severityDot.setAttribute('data-severity', this.parseSeverity(this.severitySelect.value));
-    });
 
-    severityWrap.append(this.severityDot, this.severitySelect);
-    severityField.append(severityLabel, severityWrap);
+    this.priorityDescEl = doc.createElement('div');
+    this.priorityDescEl.className = 'bs-priority-desc';
+    this.priorityDescEl.setAttribute('role', 'note');
+    this.priorityDescEl.setAttribute('aria-live', 'polite');
+    this.setPriority(this.selectedPriority);
 
-    fields.append(titleField, descField, severityField);
+    priorityField.append(priorityLabel, priorityGroup, this.priorityDescEl);
+
+    fields.append(titleField, descField, priorityField);
 
     // 5. Diagnostic Attachments Section
     const diagSection = doc.createElement('div');
@@ -1672,7 +2132,10 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     const togglesGrid = doc.createElement('div');
     togglesGrid.className = 'bs-toggles';
 
-    const makeToggle = (id: string, labelText: string): HTMLInputElement => {
+    const makeToggle = (
+      id: string,
+      labelText: string,
+    ): { wrapper: HTMLLabelElement; checkbox: HTMLInputElement } => {
       const wrapper = doc.createElement('label');
       wrapper.className = 'bs-toggle';
       const checkbox = doc.createElement('input');
@@ -1683,13 +2146,23 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       span.textContent = labelText;
       wrapper.append(checkbox, span);
       togglesGrid.appendChild(wrapper);
-      return checkbox;
+      return { wrapper, checkbox };
     };
 
-    this.includeScreenshotCheckbox = makeToggle('bs-attach-screenshot', 'Screenshot');
-    this.includeLogsCheckbox = makeToggle('bs-attach-logs', 'App Logs');
-    this.includeNetworkCheckbox = makeToggle('bs-attach-network', 'Network Logs');
-    this.includeWasmCheckbox = makeToggle('bs-attach-wasm', 'WASM Diagnostics');
+    this.includeScreenshotCheckbox = makeToggle('bs-attach-screenshot', 'Screenshot').checkbox;
+    const cssToggle = makeToggle('bs-attach-css', 'Computed CSS');
+    this.includeCssLabel = cssToggle.wrapper;
+    this.includeCssCheckbox = cssToggle.checkbox;
+    this.includeLogsCheckbox = makeToggle('bs-attach-logs', 'App Logs').checkbox;
+    this.includeNetworkCheckbox = makeToggle('bs-attach-network', 'Network Logs').checkbox;
+    const wasmToggle = makeToggle('bs-attach-wasm', 'WASM Diagnostics');
+    this.includeWasmLabel = wasmToggle.wrapper;
+    this.includeWasmCheckbox = wasmToggle.checkbox;
+    this.includeWasmCheckbox.addEventListener('change', () => {
+      this.includeWasmCheckbox.dataset['userToggled'] = 'true';
+    });
+    this.includeWasmLabel.hidden = true;
+    this.includeWasmCheckbox.checked = false;
 
     diagSection.append(diagLabel, togglesGrid);
 
@@ -1698,7 +2171,15 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.statusRegion.setAttribute('role', 'status');
     this.statusRegion.setAttribute('aria-live', 'polite');
 
-    body.append(captureSection, previewBox, badgesRow, fields, diagSection, this.statusRegion);
+    body.append(
+      this.profileStripEl,
+      captureSection,
+      previewBox,
+      badgesRow,
+      fields,
+      diagSection,
+      this.statusRegion,
+    );
 
     // Sticky Footer
     const footer = doc.createElement('footer');

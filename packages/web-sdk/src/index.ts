@@ -1,14 +1,34 @@
 export {
+  AppCapability,
+  AppParadigm,
   ArtifactKind,
   ArtifactMimeType,
+  BUG_PRIORITY_META,
+  BUG_PRIORITY_ORDER,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
+  CanvasContextKind,
   CaptureTargetKind,
   LogLevel,
+  PriorityShape,
   WidgetCorner,
   WidgetTheme,
+  getBugPriorityMeta,
+  priorityToSeverity,
+  resolveBugPriority,
+  severityToPriority,
 } from '@bug-smasher/shared';
+
+export type { BugPriorityMeta, CanvasSurfaceInfo, HostAppProfile } from '@bug-smasher/shared';
+
+export {
+  CanvasContextTracker,
+  detectHostAppProfile,
+  probeWebGlRenderer,
+} from './capability-detector.js';
+export type { HostAppDetectionOptions } from './capability-detector.js';
 
 export { RingBuffer } from './ring-buffer.js';
 
@@ -32,9 +52,14 @@ export {
   buildSafeCssSelector,
   computeUnionBoundingBox,
   describeDomElement,
+  extractComputedStyles,
   rectsIntersect,
 } from './object-picker.js';
-export type { CanvasObjectProvider, ObjectPickerStartOptions } from './object-picker.js';
+export type {
+  CanvasObjectProvider,
+  DescribeDomOptions,
+  ObjectPickerStartOptions,
+} from './object-picker.js';
 
 export { captureScreenshot, createFallbackPngBytes } from './screenshot.js';
 export type { ScreenshotCaptureOptions, ScreenshotResult } from './screenshot.js';

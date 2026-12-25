@@ -1,6 +1,7 @@
 import {
   type AppLogEntry,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
   type McpKeySummary,
@@ -122,6 +123,7 @@ export interface BugFilterCriteria {
   platform: BugPlatform | FilterAllOption;
   status: BugStatus | FilterAllOption;
   severity: BugSeverity | FilterAllOption;
+  priority: BugPriority | FilterAllOption;
   wasmFilter: WasmFilterMode;
   query: string;
 }
@@ -151,6 +153,7 @@ export interface UpdateBugTriageInput {
   bugId: string;
   status?: BugStatus;
   severity?: BugSeverity;
+  priority?: BugPriority;
   assignee?: string;
 }
 

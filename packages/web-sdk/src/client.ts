@@ -1,15 +1,20 @@
 import {
+  AppCapability,
+  AppParadigm,
   ArtifactKind,
   ArtifactMimeType,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
   IngestBugResponseSchema,
   LogLevel,
   MAX_ARTIFACT_BYTES,
   MAX_BUG_TOTAL_BYTES,
+  priorityToSeverity,
   redactPii,
   redactUrl,
+  resolveBugPriority,
 } from '@bug-smasher/shared';
 import type {
   AppLogEntry,
@@ -17,10 +22,12 @@ import type {
   CaptureTarget,
   EnvironmentInfo,
   FinalizeBugRequest,
+  HostAppProfile,
   IngestBugRequest,
   NetworkLogEntry,
   WasmDiagnosticsSummary,
 } from '@bug-smasher/shared';
+import { CanvasContextTracker, detectHostAppProfile } from './capability-detector.js';
 import { LogCapture } from './log-capture.js';
 import type { LogAttributes } from './log-capture.js';
 import { NetworkCapture } from './network-capture.js';
@@ -47,10 +54,13 @@ export interface BugSmasherClientConfig {
   projectId?: string;
   appVersion?: string;
   platform?: BugPlatform;
+  appParadigm?: AppParadigm;
+  capabilities?: AppCapability[];
   environmentOverrides?: Partial<EnvironmentInfo>;
   captureConsole?: boolean;
   captureNetwork?: boolean;
   captureWasm?: boolean;
+  captureComputedCss?: boolean;
   maxLogEntries?: number;
   maxNetworkEntries?: number;
   fetchImpl?: typeof fetch;
@@ -60,7 +70,8 @@ export interface BugSmasherClientConfig {
 export interface SubmitBugInput {
   title: string;
   description: string;
-  severity: BugSeverity;
+  severity?: BugSeverity;
+  priority?: BugPriority;
   captureTarget?: CaptureTarget;
   includeScreenshot?: boolean;
   includeAppLogs?: boolean;
@@ -131,6 +142,12 @@ export class BugSmasherClient {
   private readonly projectId?: string;
   private readonly appVersion?: string;
   private readonly platformOverride?: BugPlatform;
+  private readonly appParadigmOverride?: AppParadigm;
+  private readonly capabilitiesOverride?: readonly AppCapability[];
+  private readonly captureConsoleEnabled: boolean;
+  private readonly captureNetworkEnabled: boolean;
+  private readonly captureWasmEnabled: boolean;
+  private readonly captureComputedCssEnabled: boolean;
   private readonly environmentOverrides?: Partial<EnvironmentInfo>;
   private readonly screenshotProvider?: ScreenshotCaptureOptions['customCapture'];
   private readonly transportFetch: typeof fetch;
@@ -138,6 +155,7 @@ export class BugSmasherClient {
   private readonly logCapture: LogCapture;
   private readonly networkCapture: NetworkCapture;
   private readonly wasmCapture: WasmCapture;
+  private readonly canvasTracker: CanvasContextTracker;
   private readonly objectPicker: ObjectPicker;
   private destroyed = false;
 
@@ -154,6 +172,12 @@ export class BugSmasherClient {
     this.projectId = config.projectId;
     this.appVersion = config.appVersion;
     this.platformOverride = config.platform;
+    this.appParadigmOverride = config.appParadigm;
+    this.capabilitiesOverride = config.capabilities;
+    this.captureConsoleEnabled = config.captureConsole ?? true;
+    this.captureNetworkEnabled = config.captureNetwork ?? true;
+    this.captureWasmEnabled = config.captureWasm ?? true;
+    this.captureComputedCssEnabled = config.captureComputedCss ?? true;
     this.environmentOverrides = config.environmentOverrides;
     this.screenshotProvider = config.screenshotProvider;
 
@@ -169,8 +193,8 @@ export class BugSmasherClient {
 
     this.logCapture = new LogCapture({
       maxEntries: config.maxLogEntries ?? 500,
-      captureConsole: config.captureConsole ?? true,
-      captureGlobalErrors: config.captureConsole ?? true,
+      captureConsole: this.captureConsoleEnabled,
+      captureGlobalErrors: this.captureConsoleEnabled,
     });
     this.networkCapture = new NetworkCapture({
       maxEntries: config.maxNetworkEntries ?? 200,
@@ -182,17 +206,23 @@ export class BugSmasherClient {
       ],
     });
     this.wasmCapture = new WasmCapture();
+    this.canvasTracker = new CanvasContextTracker();
     this.objectPicker = new ObjectPicker();
+    this.objectPicker.setCanvasContextLookup((canvas) => {
+      const hasProvider = this.objectPicker.getProviders().some((p) => p.canvas === canvas);
+      return this.canvasTracker.describeCanvas(canvas, hasProvider);
+    });
 
-    if (config.captureConsole ?? true) {
+    if (this.captureConsoleEnabled) {
       this.logCapture.install();
     }
-    if (config.captureNetwork ?? true) {
+    if (this.captureNetworkEnabled) {
       this.networkCapture.install();
     }
-    if (config.captureWasm ?? true) {
+    if (this.captureWasmEnabled) {
       this.wasmCapture.install();
     }
+    this.canvasTracker.install();
   }
 
   public registerObjectProvider(provider: CanvasObjectProvider): () => void {
@@ -229,13 +259,33 @@ export class BugSmasherClient {
     return this.wasmCapture.captureWasmDiagnostics();
   }
 
+  public getHostAppProfile(documentRef?: Document): HostAppProfile {
+    return detectHostAppProfile({
+      documentRef,
+      platformOverride: this.platformOverride,
+      appParadigmOverride: this.appParadigmOverride,
+      capabilitiesOverride: this.capabilitiesOverride,
+      captureConsole: this.captureConsoleEnabled,
+      captureNetwork: this.captureNetworkEnabled,
+      captureWasm: this.captureWasmEnabled,
+      captureComputedCss: this.captureComputedCssEnabled,
+      hasActiveWasm: this.wasmCapture.hasActiveWasm(),
+      canvasProviders: this.objectPicker.getProviders(),
+      canvasTracker: this.canvasTracker,
+    });
+  }
+
+  public getCanvasContextTracker(): CanvasContextTracker {
+    return this.canvasTracker;
+  }
+
   public collectEnvironment(): EnvironmentInfo {
-    const wasmDiag = this.wasmCapture.captureWasmDiagnostics();
-    const detectedPlatform =
-      this.platformOverride ?? (wasmDiag.modules.length > 0 ? BugPlatform.Wasm : BugPlatform.Web);
+    const hostProfile = this.getHostAppProfile();
+    const detectedPlatform = this.platformOverride ?? hostProfile.platform;
 
     const env: EnvironmentInfo = {
       platform: detectedPlatform,
+      hostProfile,
     };
 
     if (this.appVersion) {
@@ -305,9 +355,11 @@ export class BugSmasherClient {
     const description = redactPii(input.description.trim()).slice(0, 32768);
 
     const includeScreenshot = input.includeScreenshot ?? true;
-    const includeAppLogs = input.includeAppLogs ?? true;
-    const includeNetworkLogs = input.includeNetworkLogs ?? true;
-    const includeWasmDiagnostics = input.includeWasmDiagnostics ?? true;
+    const includeAppLogs = input.includeAppLogs ?? this.captureConsoleEnabled;
+    const includeNetworkLogs = input.includeNetworkLogs ?? this.captureNetworkEnabled;
+    const includeWasmDiagnostics = input.includeWasmDiagnostics ?? this.captureWasmEnabled;
+    const priority: BugPriority = resolveBugPriority(input.priority, input.severity);
+    const severity: BugSeverity = input.severity ?? priorityToSeverity(priority);
 
     const notify = (stage: SubmissionStage, detail?: string): void => {
       input.onProgress?.(stage, detail);
@@ -410,7 +462,8 @@ export class BugSmasherClient {
         projectId: this.projectId,
         title,
         description,
-        severity: input.severity,
+        severity,
+        priority,
         platform,
         environment,
         captureTarget: input.captureTarget,
@@ -511,6 +564,7 @@ export class BugSmasherClient {
     }
     this.destroyed = true;
     this.objectPicker.cancel();
+    this.canvasTracker.dispose();
     this.logCapture.dispose();
     this.networkCapture.dispose();
     this.wasmCapture.dispose();

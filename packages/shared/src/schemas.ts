@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import {
+  AppCapability,
+  AppParadigm,
   ArtifactKind,
   ArtifactMimeType,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
+  CanvasContextKind,
   CaptureTargetKind,
   CommentAuthorType,
   LogLevel,
@@ -50,6 +54,25 @@ export const WidgetConfigSchema = z.object({
   allowedOrigins: z.array(z.string().min(1).max(256)).max(50),
 });
 
+export const CanvasSurfaceInfoSchema = z.object({
+  contextType: z.enum(CanvasContextKind),
+  width: z.number().int().nonnegative(),
+  height: z.number().int().nonnegative(),
+  selector: z.string().max(512).optional(),
+  renderer: z.string().max(256).optional(),
+  vendor: z.string().max(256).optional(),
+  hasObjectProvider: z.boolean(),
+});
+
+export const HostAppProfileSchema = z.object({
+  platform: z.enum(BugPlatform),
+  paradigm: z.enum(AppParadigm),
+  capabilities: z.array(z.enum(AppCapability)).max(24),
+  canvases: z.array(CanvasSurfaceInfoSchema).max(32).optional(),
+  touchFriendly: z.boolean(),
+  summary: z.string().min(1).max(256),
+});
+
 export const EnvironmentInfoSchema = z.object({
   platform: z.enum(BugPlatform),
   appVersion: z.string().max(128).optional(),
@@ -65,6 +88,7 @@ export const EnvironmentInfoSchema = z.object({
   gpuRenderer: z.string().max(256).optional(),
   cpuCores: z.number().int().positive().max(1024).optional(),
   memoryMb: z.number().nonnegative().optional(),
+  hostProfile: HostAppProfileSchema.optional(),
 });
 
 export const WasmModuleInfoSchema = z.object({
@@ -93,6 +117,11 @@ export const CapturedObjectDescriptorSchema = z.object({
   tagName: z.string().max(64).optional(),
   boundingBox: BoundingBoxSchema.optional(),
   attributes: z.record(z.string(), z.string().max(1024)),
+  computedStyles: z
+    .record(z.string().max(64), z.string().max(256))
+    .refine((styles) => Object.keys(styles).length <= 64, 'computedStyles supports at most 64 keys')
+    .optional(),
+  canvasContext: CanvasSurfaceInfoSchema.optional(),
 });
 
 export const CaptureTargetSchema = z.object({
@@ -150,6 +179,7 @@ export const BugReportSchema = z.object({
   title: z.string().min(1).max(256),
   description: z.string().max(32768),
   severity: z.enum(BugSeverity),
+  priority: z.enum(BugPriority).optional(),
   status: z.enum(BugStatus),
   platform: z.enum(BugPlatform),
   environment: EnvironmentInfoSchema,
@@ -213,7 +243,8 @@ export const IngestBugRequestSchema = z
     projectId: z.string().min(1).max(128).optional(),
     title: z.string().min(1).max(256),
     description: z.string().max(32768),
-    severity: z.enum(BugSeverity),
+    severity: z.enum(BugSeverity).optional(),
+    priority: z.enum(BugPriority).optional(),
     platform: z.enum(BugPlatform),
     environment: EnvironmentInfoSchema,
     captureTarget: CaptureTargetSchema.optional(),
@@ -223,6 +254,10 @@ export const IngestBugRequestSchema = z
     artifacts: z.array(ArtifactManifestItemSchema).max(20),
     tags: z.array(z.string().min(1).max(64)).max(32).optional(),
     reporterEmail: z.string().email().max(254).optional(),
+  })
+  .refine((req) => req.severity !== undefined || req.priority !== undefined, {
+    message: 'Either priority or severity must be provided',
+    path: ['priority'],
   })
   .refine(
     (req) => {

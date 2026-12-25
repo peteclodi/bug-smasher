@@ -1,5 +1,10 @@
 import { CaptureTargetKind, sanitizeAttributes } from '@bug-smasher/shared';
-import type { BoundingBox, CapturedObjectDescriptor, CaptureTarget } from '@bug-smasher/shared';
+import type {
+  BoundingBox,
+  CanvasSurfaceInfo,
+  CapturedObjectDescriptor,
+  CaptureTarget,
+} from '@bug-smasher/shared';
 
 export enum PickerMode {
   Single = 'single',
@@ -21,7 +26,69 @@ export interface CanvasObjectProvider {
 
 export interface ObjectPickerStartOptions {
   documentRef?: Document;
+  includeComputedStyles?: boolean;
   onSelectionChange?: (selected: readonly CapturedObjectDescriptor[]) => void;
+}
+
+export interface DescribeDomOptions {
+  customId?: string;
+  includeComputedStyles?: boolean;
+  canvasContextLookup?: (canvas: HTMLCanvasElement) => CanvasSurfaceInfo | undefined;
+}
+
+const COMPUTED_STYLE_PROPS: readonly string[] = [
+  'display',
+  'position',
+  'box-sizing',
+  'width',
+  'height',
+  'margin',
+  'padding',
+  'color',
+  'background-color',
+  'font-family',
+  'font-size',
+  'font-weight',
+  'line-height',
+  'border-radius',
+  'opacity',
+  'visibility',
+  'overflow',
+  'z-index',
+  'flex-direction',
+  'justify-content',
+  'align-items',
+  'grid-template-columns',
+  'transform',
+];
+
+export function extractComputedStyles(element: Element): Record<string, string> | undefined {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return undefined;
+  }
+  try {
+    const computed = window.getComputedStyle(element);
+    const raw: Record<string, string> = {};
+    for (const prop of COMPUTED_STYLE_PROPS) {
+      const value = computed.getPropertyValue(prop).trim();
+      if (value.length > 0 && value !== 'none' && value !== 'normal' && value !== 'auto') {
+        raw[prop] = value.slice(0, 256);
+      }
+    }
+    if (Object.keys(raw).length === 0) {
+      return undefined;
+    }
+    const sanitized = sanitizeAttributes(raw);
+    const styles: Record<string, string> = {};
+    for (const [key, val] of Object.entries(sanitized)) {
+      if (typeof val === 'string' && val.length > 0) {
+        styles[key.slice(0, 64)] = val.slice(0, 256);
+      }
+    }
+    return Object.keys(styles).length > 0 ? styles : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const IGNORE_ATTR = 'data-bug-smasher-ignore';
@@ -142,7 +209,14 @@ function toBoundingBox(rect: DOMRect | DOMRectReadOnly): BoundingBox {
   };
 }
 
-export function describeDomElement(element: Element, customId?: string): CapturedObjectDescriptor {
+export function describeDomElement(
+  element: Element,
+  customIdOrOptions?: string | DescribeDomOptions,
+): CapturedObjectDescriptor {
+  const options: DescribeDomOptions =
+    typeof customIdOrOptions === 'string'
+      ? { customId: customIdOrOptions }
+      : (customIdOrOptions ?? {});
   const rawAttrs: Record<string, string> = {};
   for (const attr of Array.from(element.attributes)) {
     const name = attr.name.toLowerCase();
@@ -175,15 +249,22 @@ export function describeDomElement(element: Element, customId?: string): Capture
   const textSnippet = (element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 64);
   const label = (ariaLabel || element.id || textSnippet || tagName).slice(0, 256);
   const rect = element.getBoundingClientRect();
+  const computedStyles =
+    options.includeComputedStyles !== false ? extractComputedStyles(element) : undefined;
+  const isCanvas = typeof HTMLCanvasElement !== 'undefined' && element instanceof HTMLCanvasElement;
+  const canvasContext =
+    isCanvas && options.canvasContextLookup ? options.canvasContextLookup(element) : undefined;
 
   return {
-    id: (customId ?? `dom:${selector}`).slice(0, 128),
+    id: (options.customId ?? `dom:${selector}`).slice(0, 128),
     kind: CaptureTargetKind.DomElement,
     label,
     selector,
     tagName,
     boundingBox: toBoundingBox(rect),
     attributes,
+    ...(computedStyles ? { computedStyles } : {}),
+    ...(canvasContext ? { canvasContext } : {}),
   };
 }
 
@@ -219,8 +300,19 @@ function normalizeRect(x1: number, y1: number, x2: number, y2: number): Bounding
 
 export class ObjectPicker {
   private readonly providers = new Map<string, CanvasObjectProvider>();
+  private canvasContextLookup?: (canvas: HTMLCanvasElement) => CanvasSurfaceInfo | undefined;
   private activeCleanup: (() => void) | null = null;
   private activeResolve: ((result: CaptureTarget | null) => void) | null = null;
+
+  public setCanvasContextLookup(
+    lookup: ((canvas: HTMLCanvasElement) => CanvasSurfaceInfo | undefined) | undefined,
+  ): void {
+    this.canvasContextLookup = lookup;
+  }
+
+  public getProviders(): CanvasObjectProvider[] {
+    return Array.from(this.providers.values());
+  }
 
   public registerObjectProvider(provider: CanvasObjectProvider): () => void {
     const key = provider.id.trim();
@@ -247,6 +339,7 @@ export class ObjectPicker {
     viewportX: number,
     viewportY: number,
     documentRef: Document = document,
+    includeComputedStyles = true,
   ): CapturedObjectDescriptor[] {
     const results: CapturedObjectDescriptor[] = [];
 
@@ -277,7 +370,12 @@ export class ObjectPicker {
     if (typeof documentRef.elementFromPoint === 'function') {
       const target = documentRef.elementFromPoint(viewportX, viewportY);
       if (target && !isIgnoredElement(target)) {
-        results.push(describeDomElement(target));
+        results.push(
+          describeDomElement(target, {
+            includeComputedStyles,
+            canvasContextLookup: this.canvasContextLookup,
+          }),
+        );
       }
     }
 
@@ -287,6 +385,7 @@ export class ObjectPicker {
   public queryMarqueeRect(
     viewportRect: BoundingBox,
     documentRef: Document = document,
+    includeComputedStyles = true,
   ): CapturedObjectDescriptor[] {
     const results: CapturedObjectDescriptor[] = [];
     const seenIds = new Set<string>();
@@ -310,7 +409,10 @@ export class ObjectPicker {
           continue;
         }
         if (rectsIntersect(viewportRect, box)) {
-          const descriptor = describeDomElement(element);
+          const descriptor = describeDomElement(element, {
+            includeComputedStyles,
+            canvasContextLookup: this.canvasContextLookup,
+          });
           if (!seenIds.has(descriptor.id)) {
             seenIds.add(descriptor.id);
             results.push(descriptor);
@@ -536,18 +638,26 @@ export class ObjectPicker {
         };
       };
 
+      const includeComputedStyles = options.includeComputedStyles ?? true;
+
       const resolveEventDescriptor = (event: MouseEvent): CapturedObjectDescriptor | null => {
-        const canvasHits = this.queryPoint(event.clientX, event.clientY, doc).filter(
-          (item) => item.kind === CaptureTargetKind.CanvasObject,
-        );
+        const canvasHits = this.queryPoint(
+          event.clientX,
+          event.clientY,
+          doc,
+          includeComputedStyles,
+        ).filter((item) => item.kind === CaptureTargetKind.CanvasObject);
         if (canvasHits.length > 0 && canvasHits[0]) {
           return canvasHits[0];
         }
         const target = event.target;
         if (target instanceof Element && !isIgnoredElement(target)) {
-          return describeDomElement(target);
+          return describeDomElement(target, {
+            includeComputedStyles,
+            canvasContextLookup: this.canvasContextLookup,
+          });
         }
-        const pointHits = this.queryPoint(event.clientX, event.clientY, doc);
+        const pointHits = this.queryPoint(event.clientX, event.clientY, doc, includeComputedStyles);
         return pointHits[0] ?? null;
       };
 
@@ -597,7 +707,7 @@ export class ObjectPicker {
         dragOrigin = null;
         // Suppress the browser's synthesized trailing click event from light-dismissing reopened <dialog>
         swallowTrailingClick();
-        const objects = this.queryMarqueeRect(rect, doc);
+        const objects = this.queryMarqueeRect(rect, doc, includeComputedStyles);
         finish(buildTargetFromSelected(objects, CaptureTargetKind.MarqueeGroup, rect));
       };
 

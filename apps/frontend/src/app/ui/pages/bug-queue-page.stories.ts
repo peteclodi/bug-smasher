@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/angular';
-import { BugPlatform, BugSeverity, BugStatus } from '@bug-smasher/shared';
+import { BugPlatform, BugPriority, BugStatus } from '@bug-smasher/shared';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { BugQueuePageComponent } from './bug-queue-page.component';
 
@@ -19,12 +19,12 @@ export const DefaultQueueAndTriage: Story = {
       await expect(canvas.getByTestId('bug-count')).toHaveTextContent('4 bugs shown');
     });
 
-    // Filter by WASM platform and Critical severity
+    // Filter by WASM platform and P1 Critical priority
     const platformSelect = canvas.getByTestId('filter-platform') as HTMLSelectElement;
     await userEvent.selectOptions(platformSelect, BugPlatform.Wasm);
 
-    const severitySelect = canvas.getByTestId('filter-severity') as HTMLSelectElement;
-    await userEvent.selectOptions(severitySelect, BugSeverity.Critical);
+    const prioritySelect = canvas.getByTestId('filter-priority') as HTMLSelectElement;
+    await userEvent.selectOptions(prioritySelect, BugPriority.P1);
 
     await waitFor(async () => {
       await expect(canvas.getByTestId('bug-count')).toHaveTextContent('1 bugs shown');

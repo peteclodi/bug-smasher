@@ -9,11 +9,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import {
+  AppCapability,
+  AppParadigm,
   ArtifactKind,
   ArtifactMimeType,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
+  CanvasContextKind,
   CaptureTargetKind,
   LogLevel,
   UserRole,
@@ -825,6 +829,102 @@ describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () =
     } finally {
       await selfApp.close();
     }
+  });
+
+  it('persists P1–P5 priority, hostProfile, computedStyles, and canvasContext and filters by priority', async () => {
+    const { session } = await loginAsAdmin(baseUrl);
+    const projRes = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({ name: 'Adaptive App', platform: BugPlatform.Web }),
+    });
+    const project = (await projRes.json()) as ProjectWithKey;
+
+    const createRes = await fetch(`${baseUrl}/api/v1/ingest/bugs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bug-Smasher-Key': project.ingestKey,
+      },
+      body: JSON.stringify({
+        title: 'Button misalignment on chart card',
+        description: 'Testing P5 priority + computed CSS + canvasContext.',
+        priority: BugPriority.P5,
+        platform: BugPlatform.Web,
+        environment: {
+          platform: BugPlatform.Web,
+          hostProfile: {
+            platform: BugPlatform.Web,
+            paradigm: AppParadigm.WebHybridDataApp,
+            capabilities: [
+              AppCapability.DomInspection,
+              AppCapability.ComputedCss,
+              AppCapability.Canvas2d,
+              AppCapability.WasmRuntime,
+            ],
+            touchFriendly: false,
+            summary: 'Web · DOM + CSS + 2D Canvas + WASM',
+          },
+        },
+        captureTarget: {
+          kind: CaptureTargetKind.DomElement,
+          objects: [
+            {
+              id: 'dom:button#save',
+              kind: CaptureTargetKind.DomElement,
+              label: 'Save',
+              selector: 'button#save',
+              tagName: 'button',
+              attributes: { id: 'save' },
+              computedStyles: { display: 'inline-flex', padding: '8px 12px' },
+              canvasContext: {
+                contextType: CanvasContextKind.Canvas2d,
+                width: 600,
+                height: 300,
+                hasObjectProvider: false,
+              },
+            },
+          ],
+        },
+        artifacts: [],
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as IngestBugResponse;
+
+    const listP5 = await fetch(`${baseUrl}/api/v1/bugs?priority=p5`, {
+      headers: { Cookie: session.cookieHeader },
+    });
+    expect(listP5.status).toBe(200);
+    const p5Body = (await listP5.json()) as { bugs: BugReport[] };
+    expect(p5Body.bugs).toHaveLength(1);
+    expect(p5Body.bugs[0]?.priority).toBe(BugPriority.P5);
+    expect(p5Body.bugs[0]?.severity).toBe(BugSeverity.Low);
+    expect(p5Body.bugs[0]?.environment.hostProfile?.paradigm).toBe(AppParadigm.WebHybridDataApp);
+    expect(p5Body.bugs[0]?.captureTarget?.objects[0]?.computedStyles?.['display']).toBe(
+      'inline-flex',
+    );
+    expect(p5Body.bugs[0]?.captureTarget?.objects[0]?.canvasContext?.contextType).toBe(
+      CanvasContextKind.Canvas2d,
+    );
+
+    const patchRes = await fetch(`${baseUrl}/api/v1/bugs/${created.bugId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({ priority: BugPriority.P1 }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json()) as BugReport;
+    expect(patched.priority).toBe(BugPriority.P1);
+    expect(patched.severity).toBe(BugSeverity.Critical);
   });
 });
 

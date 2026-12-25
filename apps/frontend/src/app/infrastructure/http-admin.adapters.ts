@@ -389,6 +389,9 @@ export class HttpAdminBugsAdapter extends AdminBugsPort {
     if (filters.severity !== FilterAllOption.All) {
       query.set('severity', filters.severity);
     }
+    if (filters.priority !== FilterAllOption.All) {
+      query.set('priority', filters.priority);
+    }
     if (filters.wasmFilter === WasmFilterMode.HasWasmError) {
       query.set('hasWasmError', 'true');
     }

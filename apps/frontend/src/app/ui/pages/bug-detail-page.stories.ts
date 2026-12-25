@@ -39,6 +39,8 @@ export const InteractiveOverlayAndTabs: Story = {
     await expect(canvas.getByTestId('inspector-attributes')).toHaveTextContent(
       'pbr_voxel_instanced_wgsl',
     );
+    await expect(canvas.getByTestId('inspector-canvas-context')).toHaveTextContent('webgpu');
+    await expect(canvas.getByTestId('host-profile-card')).toHaveTextContent('WebGPU 3D');
 
     // Click second captured object bounding-box overlay on screenshot
     const shaderOverlayBox = canvas.getByTestId('overlay-box-obj-shader-panel');
@@ -50,6 +52,7 @@ export const InteractiveOverlayAndTabs: Story = {
       await expect(canvas.getByTestId('inspector-attributes')).toHaveTextContent(
         'greedy_meshing_cs',
       );
+      await expect(canvas.getByTestId('inspector-computed-styles')).toHaveTextContent('flex');
     });
 
     // Switch to App Logs tab

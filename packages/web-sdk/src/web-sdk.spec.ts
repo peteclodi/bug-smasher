@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AppCapability,
+  AppParadigm,
   ArtifactMimeType,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
+  CanvasContextKind,
   CaptureTargetKind,
   LogLevel,
   WidgetCorner,
@@ -14,6 +18,7 @@ import {
 import type { BoundingBox, CapturedObjectDescriptor, IngestBugRequest } from '@bug-smasher/shared';
 import {
   BugSmasherClient,
+  CanvasContextTracker,
   LogCapture,
   NetworkCapture,
   ObjectPicker,
@@ -22,6 +27,8 @@ import {
   WasmCapture,
   WidgetCaptureMode,
   captureScreenshot,
+  describeDomElement,
+  detectHostAppProfile,
   mountBugSmasherWidget,
   sha256Hex,
 } from './index.js';
@@ -431,19 +438,18 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
     expect(statusRegion?.textContent).toContain('enter a short bug title');
     expect(fetchCalls).toHaveLength(0);
 
-    // Fill title, description, severity and submit
+    // Fill title, description, priority and submit
     const titleInput = shadow?.querySelector<HTMLInputElement>('#bs-title-input');
     const descInput = shadow?.querySelector<HTMLTextAreaElement>('#bs-description-input');
-    const severitySelect = shadow?.querySelector<HTMLSelectElement>('#bs-severity-select');
+    const p1Btn = shadow?.querySelector<HTMLButtonElement>('button[data-priority="p1"]');
+    const p2Btn = shadow?.querySelector<HTMLButtonElement>('button[data-priority="p2"]');
+    const descNote = shadow?.querySelector<HTMLElement>('.bs-priority-desc');
 
     if (titleInput) {
       titleInput.value = 'Canvas flickers when zooming';
     }
     if (descInput) {
       descInput.value = 'Zooming past 10x causes flicker';
-    }
-    if (severitySelect) {
-      severitySelect.value = BugSeverity.High;
     }
 
     // Verify right-docked sidepanel styling and top-layer animation rules
@@ -453,22 +459,18 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
     expect(styleText).toContain('@starting-style');
     expect(styleText).toContain('transition-behavior: allow-discrete');
 
-    // Verify retake preview button and reactive severity indicator
+    // Verify retake preview button and accessible P1–P5 priority selector
     const retakeBtn = shadow?.querySelector<HTMLButtonElement>('.bs-retake-btn');
     expect(retakeBtn).not.toBeNull();
     retakeBtn?.click();
 
-    const severityDot = shadow?.querySelector<HTMLSpanElement>('.bs-severity-dot');
-    expect(severityDot?.getAttribute('data-severity')).toBe(BugSeverity.Medium);
-    if (severitySelect) {
-      severitySelect.value = BugSeverity.Critical;
-      severitySelect.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    expect(severityDot?.getAttribute('data-severity')).toBe(BugSeverity.Critical);
-    if (severitySelect) {
-      severitySelect.value = BugSeverity.High;
-      severitySelect.dispatchEvent(new Event('change', { bubbles: true }));
-    }
+    expect(mounted.element.getPriority()).toBe(BugPriority.P3);
+    expect(descNote?.getAttribute('data-priority')).toBe(BugPriority.P3);
+    p1Btn?.click();
+    expect(mounted.element.getPriority()).toBe(BugPriority.P1);
+    expect(descNote?.getAttribute('data-priority')).toBe(BugPriority.P1);
+    p2Btn?.click();
+    expect(mounted.element.getPriority()).toBe(BugPriority.P2);
 
     form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
@@ -481,6 +483,7 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
 
     // Verify 2-step + finalize protocol
     expect(createdRequest?.title).toBe('Canvas flickers when zooming');
+    expect(createdRequest?.priority).toBe(BugPriority.P2);
     expect(createdRequest?.severity).toBe(BugSeverity.High);
     expect(createdRequest?.artifacts.length).toBeGreaterThanOrEqual(2);
 
@@ -667,5 +670,139 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
     expect(result?.kind).toBe(CaptureTargetKind.MarqueeGroup);
     expect(result?.boundingBox).toEqual({ x: 10, y: 10, width: 150, height: 90 });
     expect(result?.objects.some((obj) => obj.id === 'dom:button#mobile-target-btn')).toBe(true);
+  });
+});
+
+describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', () => {
+  it('classifies pure DOM apps as WebDom and hides WASM UI controls', async () => {
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_dom_key',
+      captureConsole: true,
+      captureNetwork: true,
+      captureWasm: false,
+    });
+
+    await mounted.element.open();
+    const profile = mounted.element.getHostAppProfile();
+    expect(profile?.paradigm).toBe(AppParadigm.WebDom);
+    expect(profile?.capabilities).toContain(AppCapability.DomInspection);
+    expect(profile?.capabilities).toContain(AppCapability.ComputedCss);
+    expect(profile?.capabilities).not.toContain(AppCapability.WasmRuntime);
+
+    const wasmBadge = mounted.element.shadowRoot?.querySelector<HTMLElement>('[data-badge="wasm"]');
+    const wasmToggle = mounted.element.shadowRoot
+      ?.querySelector<HTMLInputElement>('#bs-attach-wasm')
+      ?.closest('label');
+    const cssToggle = mounted.element.shadowRoot
+      ?.querySelector<HTMLInputElement>('#bs-attach-css')
+      ?.closest('label');
+    expect(wasmBadge?.hidden).toBe(true);
+    expect(wasmToggle?.hidden).toBe(true);
+    expect(cssToggle?.hidden).toBe(false);
+
+    mounted.destroy();
+  });
+
+  it('detects WebGL 3D + WASM (Gravitation paradigm) and Hybrid 2D Canvas + WASM (Path Logic paradigm)', () => {
+    const canvas = document.createElement('canvas');
+    canvas.id = 'sim-canvas';
+    canvas.width = 1280;
+    canvas.height = 720;
+    document.body.appendChild(canvas);
+
+    const tracker = new CanvasContextTracker();
+    tracker.recordCanvasContext(canvas, CanvasContextKind.WebGl2, 'MockGPU', 'MockVendor');
+
+    const webglProfile = detectHostAppProfile({
+      documentRef: document,
+      hasActiveWasm: true,
+      canvasProviders: [],
+      canvasTracker: tracker,
+    });
+    expect(webglProfile.paradigm).toBe(AppParadigm.WebCanvas3dWasm);
+    expect(webglProfile.capabilities).toContain(AppCapability.WebGl);
+    expect(webglProfile.capabilities).toContain(AppCapability.WasmRuntime);
+    expect(webglProfile.summary).toContain('WebGL2 3D');
+    expect(webglProfile.summary).toContain('WASM');
+
+    tracker.recordCanvasContext(canvas, CanvasContextKind.Canvas2d);
+    const hybridProfile = detectHostAppProfile({
+      documentRef: document,
+      hasActiveWasm: true,
+      canvasProviders: [],
+      canvasTracker: tracker,
+    });
+    expect(hybridProfile.paradigm).toBe(AppParadigm.WebHybridDataApp);
+    expect(hybridProfile.capabilities).toContain(AppCapability.Canvas2d);
+    expect(hybridProfile.capabilities).toContain(AppCapability.WasmRuntime);
+    expect(hybridProfile.summary).toContain('2D Canvas');
+  });
+
+  it('captures computed CSS styles and canvasContext on DOM elements', () => {
+    const card = document.createElement('div');
+    card.id = 'styled-card';
+    card.style.display = 'flex';
+    card.style.color = 'rgb(15, 23, 42)';
+    card.style.padding = '12px';
+    document.body.appendChild(card);
+
+    const desc = describeDomElement(card, { includeComputedStyles: true });
+    expect(desc.computedStyles).toBeDefined();
+    expect(desc.computedStyles?.['display']).toBe('flex');
+    expect(desc.computedStyles?.['padding']).toBe('12px');
+
+    const descNoCss = describeDomElement(card, { includeComputedStyles: false });
+    expect(descNoCss.computedStyles).toBeUndefined();
+
+    const canvas = document.createElement('canvas');
+    canvas.id = 'chart-canvas';
+    canvas.width = 400;
+    canvas.height = 200;
+    document.body.appendChild(canvas);
+
+    const canvasDesc = describeDomElement(canvas, {
+      canvasContextLookup: () => ({
+        contextType: CanvasContextKind.Canvas2d,
+        width: 400,
+        height: 200,
+        hasObjectProvider: false,
+      }),
+    });
+    expect(canvasDesc.canvasContext?.contextType).toBe(CanvasContextKind.Canvas2d);
+    expect(canvasDesc.canvasContext?.width).toBe(400);
+  });
+
+  it('renders accessible P1–P5 radiogroup with descriptions and Arrow-key navigation', async () => {
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_prio_key',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+    });
+
+    await mounted.element.open();
+    const shadow = mounted.element.shadowRoot;
+    const radios = Array.from(shadow?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? []);
+    expect(radios).toHaveLength(5);
+    expect(mounted.element.getPriority()).toBe(BugPriority.P3);
+
+    const p3Btn = shadow?.querySelector<HTMLButtonElement>('[data-priority="p3"]');
+    p3Btn?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(mounted.element.getPriority()).toBe(BugPriority.P2);
+
+    const descNote = shadow?.querySelector<HTMLElement>('.bs-priority-desc');
+    expect(descNote?.textContent).toContain('P2');
+    expect(descNote?.textContent).toContain('Major feature broken');
+
+    const p1Btn = shadow?.querySelector<HTMLButtonElement>('button[data-priority="p1"]');
+    expect(p1Btn).not.toBeNull();
+    p1Btn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(mounted.element.getPriority()).toBe(BugPriority.P1);
+    expect(p1Btn?.getAttribute('aria-checked')).toBe('true');
+    expect(descNote?.textContent).toContain('blocker');
+
+    mounted.destroy();
   });
 });

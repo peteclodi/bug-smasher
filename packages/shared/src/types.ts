@@ -1,9 +1,13 @@
 import type {
+  AppCapability,
+  AppParadigm,
   ArtifactKind,
   ArtifactMimeType,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
+  CanvasContextKind,
   CaptureTargetKind,
   CommentAuthorType,
   LogLevel,
@@ -48,6 +52,25 @@ export interface ProjectWithKey extends Project {
   ingestKey: string;
 }
 
+export interface CanvasSurfaceInfo {
+  contextType: CanvasContextKind;
+  width: number;
+  height: number;
+  selector?: string;
+  renderer?: string;
+  vendor?: string;
+  hasObjectProvider: boolean;
+}
+
+export interface HostAppProfile {
+  platform: BugPlatform;
+  paradigm: AppParadigm;
+  capabilities: AppCapability[];
+  canvases?: CanvasSurfaceInfo[];
+  touchFriendly: boolean;
+  summary: string;
+}
+
 export interface EnvironmentInfo {
   platform: BugPlatform;
   appVersion?: string;
@@ -63,6 +86,7 @@ export interface EnvironmentInfo {
   gpuRenderer?: string;
   cpuCores?: number;
   memoryMb?: number;
+  hostProfile?: HostAppProfile;
 }
 
 export interface WasmModuleInfo {
@@ -91,6 +115,8 @@ export interface CapturedObjectDescriptor {
   tagName?: string;
   boundingBox?: BoundingBox;
   attributes: Record<string, string>;
+  computedStyles?: Record<string, string>;
+  canvasContext?: CanvasSurfaceInfo;
 }
 
 export interface CaptureTarget {
@@ -141,6 +167,7 @@ export interface BugReport {
   title: string;
   description: string;
   severity: BugSeverity;
+  priority?: BugPriority;
   status: BugStatus;
   platform: BugPlatform;
   environment: EnvironmentInfo;
@@ -203,7 +230,8 @@ export interface IngestBugRequest {
   projectId?: string;
   title: string;
   description: string;
-  severity: BugSeverity;
+  severity?: BugSeverity;
+  priority?: BugPriority;
   platform: BugPlatform;
   environment: EnvironmentInfo;
   captureTarget?: CaptureTarget;

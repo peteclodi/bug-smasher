@@ -6,6 +6,7 @@ import type {
   AuditLogEntry,
   BugComment,
   BugPlatform,
+  BugPriority,
   BugReport,
   BugSeverity,
   BugStatus,
@@ -100,6 +101,7 @@ export interface BugSearchFilter {
   platform?: BugPlatform;
   status?: BugStatus;
   severity?: BugSeverity;
+  priority?: BugPriority;
   hasWasmError?: boolean;
   query?: string;
   limit?: number;
@@ -124,6 +126,7 @@ export interface UpdateBugInput {
   description?: string;
   status?: BugStatus;
   severity?: BugSeverity;
+  priority?: BugPriority;
   tags?: string[];
   assignee?: string | null;
 }
@@ -190,6 +193,7 @@ export interface BugRepositoryPort {
         | 'description'
         | 'status'
         | 'severity'
+        | 'priority'
         | 'tags'
         | 'assignee'
         | 'artifacts'

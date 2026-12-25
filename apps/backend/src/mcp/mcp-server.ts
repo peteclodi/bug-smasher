@@ -6,11 +6,13 @@ import { z } from 'zod';
 import {
   ArtifactMimeType,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
   CommentAuthorType,
   McpScope,
   UserRole,
+  resolveBugPriority,
   type BugReport,
   type McpToolInvocationResult,
 } from '@bug-smasher/shared';
@@ -52,12 +54,13 @@ export const MCP_TOOL_CATALOG: readonly McpToolMetadata[] = [
   {
     name: McpToolName.SearchBugs,
     description:
-      'Search and filter bug reports by projectId, platform, status, severity, hasWasmError, or text query.',
+      'Search and filter bug reports by projectId, platform, status, priority (p1..p5), severity, hasWasmError, or text query.',
     requiredScope: McpScope.Read,
     parameters: {
       projectId: 'string (optional)',
       platform: 'BugPlatform enum (optional)',
       status: 'BugStatus enum (optional)',
+      priority: 'BugPriority enum p1..p5 (optional)',
       severity: 'BugSeverity enum (optional)',
       hasWasmError: 'boolean (optional)',
       query: 'string (optional)',
@@ -90,11 +93,13 @@ export const MCP_TOOL_CATALOG: readonly McpToolMetadata[] = [
   },
   {
     name: McpToolName.TriageBug,
-    description: 'Update bug status, severity, tags, or assignee with full audit logging.',
+    description:
+      'Update bug status, priority (p1..p5), severity, tags, or assignee with full audit logging.',
     requiredScope: McpScope.Triage,
     parameters: {
       bugId: 'string (required)',
       status: 'BugStatus enum (optional)',
+      priority: 'BugPriority enum p1..p5 (optional)',
       severity: 'BugSeverity enum (optional)',
       tags: 'string[] (optional)',
       assignee: 'string | null (optional)',
@@ -133,6 +138,7 @@ const SearchBugsArgsSchema = z.object({
   projectId: z.string().min(1).max(128).optional(),
   platform: z.enum(BugPlatform).optional(),
   status: z.enum(BugStatus).optional(),
+  priority: z.enum(BugPriority).optional(),
   severity: z.enum(BugSeverity).optional(),
   hasWasmError: z.boolean().optional(),
   query: z.string().max(256).optional(),
@@ -151,6 +157,7 @@ const GetBugArtifactArgsSchema = z.object({
 const TriageBugArgsSchema = z.object({
   bugId: z.string().min(1).max(128),
   status: z.enum(BugStatus).optional(),
+  priority: z.enum(BugPriority).optional(),
   severity: z.enum(BugSeverity).optional(),
   tags: z.array(z.string().min(1).max(64)).max(32).optional(),
   assignee: z.string().max(128).nullable().optional(),
@@ -222,7 +229,7 @@ function buildBugMarkdownSummary(bug: BugReport, logCount: number, netCount: num
   const lines = [
     `# Bug ${bug.id}: ${bug.title}`,
     `- **Project**: ${bug.projectId}`,
-    `- **Status**: ${bug.status} | **Severity**: ${bug.severity} | **Platform**: ${bug.platform}`,
+    `- **Status**: ${bug.status} | **Priority**: ${resolveBugPriority(bug.priority, bug.severity).toUpperCase()} | **Severity**: ${bug.severity} | **Platform**: ${bug.platform}`,
     `- **Created**: ${bug.createdAt} | **Comments**: ${bug.commentCount}`,
     `- **Artifacts**: ${bug.artifacts.length} (${bug.artifacts.filter((a) => a.verified).length} verified)`,
     `- **Telemetry**: ${logCount} app logs, ${netCount} network requests`,
@@ -274,6 +281,7 @@ async function executeTool(
           projectId: effectiveProjectId,
           platform: args.platform,
           status: args.status,
+          priority: args.priority,
           severity: args.severity,
           hasWasmError: args.hasWasmError,
           query: args.query,
@@ -291,6 +299,7 @@ async function executeTool(
                     projectId: b.projectId,
                     title: b.title,
                     status: b.status,
+                    priority: resolveBugPriority(b.priority, b.severity),
                     severity: b.severity,
                     platform: b.platform,
                     tags: b.tags,
@@ -486,6 +495,7 @@ async function executeTool(
           args.bugId,
           {
             status: args.status,
+            priority: args.priority,
             severity: args.severity,
             tags: args.tags,
             assignee: args.assignee,

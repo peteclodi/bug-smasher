@@ -9,6 +9,7 @@ import { z } from 'zod';
 import {
   ArtifactMimeType,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
   canAccessProject,
@@ -108,6 +109,7 @@ const BugSearchQuerySchema = z.object({
   platform: z.enum(BugPlatform).optional(),
   status: z.enum(BugStatus).optional(),
   severity: z.enum(BugSeverity).optional(),
+  priority: z.enum(BugPriority).optional(),
   hasWasmError: z
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
@@ -122,6 +124,7 @@ const UpdateBugBodySchema = z.object({
   description: z.string().max(32768).optional(),
   status: z.enum(BugStatus).optional(),
   severity: z.enum(BugSeverity).optional(),
+  priority: z.enum(BugPriority).optional(),
   tags: z.array(z.string().min(1).max(64)).max(32).optional(),
   assignee: z.string().max(128).nullable().optional(),
 });

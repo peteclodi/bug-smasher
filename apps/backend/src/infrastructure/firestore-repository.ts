@@ -5,8 +5,9 @@ import {
   type Query,
   type Settings,
 } from '@google-cloud/firestore';
-import type {
-  ArtifactRef,
+import {
+  resolveBugPriority,
+  type ArtifactRef,
   AuditLogEntry,
   BugComment,
   BugReport,
@@ -154,6 +155,9 @@ export class FirestoreBugRepository implements BugRepositoryPort {
     const results = snap.docs
       .map((doc) => doc.data() as BugReport)
       .filter((bug) => {
+        if (filter.priority && resolveBugPriority(bug.priority, bug.severity) !== filter.priority) {
+          return false;
+        }
         if (filter.hasWasmError !== undefined && bugHasWasmError(bug) !== filter.hasWasmError) {
           return false;
         }
@@ -189,6 +193,7 @@ export class FirestoreBugRepository implements BugRepositoryPort {
         | 'description'
         | 'status'
         | 'severity'
+        | 'priority'
         | 'tags'
         | 'assignee'
         | 'artifacts'

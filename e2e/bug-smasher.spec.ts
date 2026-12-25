@@ -7,6 +7,7 @@ import {
   ArtifactKind,
   ArtifactMimeType,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
   UserRole,
@@ -237,7 +238,8 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await page
       .locator('bug-smasher-widget #bs-description-input')
       .fill('Triggered during periapsis pass for pilot@gravitation.space');
-    await page.locator('bug-smasher-widget #bs-severity-select').selectOption(BugSeverity.Critical);
+    await page.locator('bug-smasher-widget button[data-priority="p1"]').click();
+    await expect(page.locator('bug-smasher-widget .bs-priority-desc')).toContainText('P1');
     await page.locator('bug-smasher-widget button[type="submit"]').click();
 
     await expect(dialogLocator).toBeHidden();
@@ -286,7 +288,8 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await page
       .locator('bug-smasher-widget #bs-description-input')
       .fill('Marquee capture covering 3D orbital meshes and thruster DOM controls');
-    await page.locator('bug-smasher-widget #bs-severity-select').selectOption(BugSeverity.High);
+    await page.locator('bug-smasher-widget button[data-priority="p2"]').click();
+    await expect(page.locator('bug-smasher-widget .bs-priority-desc')).toContainText('P2');
     await page.locator('bug-smasher-widget button[type="submit"]').click();
 
     await expect(dialogLocator).toBeHidden();
@@ -383,11 +386,11 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await expect(wasmPanel).toContainText('crates/physics/src/octree.rs:187:13');
     await expect(wasmPanel).toContainText('4096');
 
-    // Triage severity & status
+    // Triage priority & status
     await page.getByTestId('detail-status-select').selectOption(BugStatus.InProgress);
-    await page.getByTestId('detail-severity-select').selectOption(BugSeverity.High);
+    await page.getByTestId('detail-priority-select').selectOption(BugPriority.P2);
     await expect(page.getByTestId('detail-status-select')).toHaveValue(BugStatus.InProgress);
-    await expect(page.getByTestId('detail-severity-select')).toHaveValue(BugSeverity.High);
+    await expect(page.getByTestId('detail-priority-select')).toHaveValue(BugPriority.P2);
 
     // Post a triage comment
     await page.getByTestId('tab-comments').click();
@@ -845,6 +848,10 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     const dialog = page.locator('bug-smasher-widget dialog.bs-dialog');
     await expect(dialog).toBeVisible();
+    await expect(page.locator('bug-smasher-widget [data-testid="bs-profile-strip"]')).toContainText(
+      'DOM + CSS',
+    );
+    await expect(page.locator('bug-smasher-widget [data-badge="wasm"]')).toBeHidden();
 
     await page
       .locator('bug-smasher-widget #bs-title-input')
@@ -852,7 +859,8 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await page
       .locator('bug-smasher-widget #bs-description-input')
       .fill('Submitted directly from Bug Smasher Admin using its own widget.');
-    await page.locator('bug-smasher-widget #bs-severity-select').selectOption(BugSeverity.Low);
+    await page.locator('bug-smasher-widget button[data-priority="p5"]').click();
+    await expect(page.locator('bug-smasher-widget .bs-priority-desc')).toContainText('Trivial');
     await page.locator('bug-smasher-widget button[type="submit"]').click();
 
     await expect(dialog).toBeHidden();

@@ -4,6 +4,7 @@ import {
   type AppLogEntry,
   type BugComment,
   BugPlatform,
+  BugPriority,
   type BugReport,
   BugSeverity,
   BugStatus,
@@ -12,7 +13,9 @@ import {
   type McpKeySummary,
   type McpScope,
   Permission,
+  priorityToSeverity,
   type Project,
+  resolveBugPriority,
   type UserRecord,
   UserRole,
   UserStatus,
@@ -164,6 +167,7 @@ export class AdminStore {
     platform: FilterAllOption.All,
     status: FilterAllOption.All,
     severity: FilterAllOption.All,
+    priority: FilterAllOption.All,
     wasmFilter: WasmFilterMode.All,
     query: '',
   });
@@ -183,6 +187,7 @@ export class AdminStore {
         platform: FilterAllOption.All,
         status: FilterAllOption.All,
         severity: FilterAllOption.All,
+        priority: FilterAllOption.All,
         wasmFilter: WasmFilterMode.All,
         query: '',
       });
@@ -212,6 +217,12 @@ export class AdminStore {
         return false;
       }
       if (criteria.severity !== FilterAllOption.All && bug.severity !== criteria.severity) {
+        return false;
+      }
+      if (
+        criteria.priority !== FilterAllOption.All &&
+        resolveBugPriority(bug.priority, bug.severity) !== criteria.priority
+      ) {
         return false;
       }
       if (criteria.wasmFilter === WasmFilterMode.HasWasmError) {
@@ -539,6 +550,7 @@ export class AdminStore {
       platform: FilterAllOption.All,
       status: FilterAllOption.All,
       severity: FilterAllOption.All,
+      priority: FilterAllOption.All,
       wasmFilter: WasmFilterMode.All,
       query: '',
     });
@@ -571,9 +583,18 @@ export class AdminStore {
 
   async triageBug(
     bugId: string,
-    patch: { status?: BugStatus; severity?: BugSeverity; assignee?: string },
+    patch: {
+      status?: BugStatus;
+      severity?: BugSeverity;
+      priority?: BugPriority;
+      assignee?: string;
+    },
   ): Promise<void> {
-    const updated = await this.bugsPort.updateBugTriage({ bugId, ...patch });
+    const normalizedPatch =
+      patch.priority !== undefined && patch.severity === undefined
+        ? { ...patch, severity: priorityToSeverity(patch.priority) }
+        : patch;
+    const updated = await this.bugsPort.updateBugTriage({ bugId, ...normalizedPatch });
     this.bugsResource.update((list) => list.map((item) => (item.id === bugId ? updated : item)));
     if (this.standaloneBug()?.id === bugId) {
       this.standaloneBug.set(updated);

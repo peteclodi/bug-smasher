@@ -11,12 +11,16 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   type BoundingBox,
-  BugSeverity,
+  BUG_PRIORITY_META,
+  BUG_PRIORITY_ORDER,
+  BugPriority,
+  type BugReport,
   BugStatus,
   CommentAuthorType,
   LogLevel,
   redactHeaders,
   redactUrl,
+  resolveBugPriority,
   sanitizeAttributes,
 } from '@bug-smasher/shared';
 import { AdminStore } from '../../application/admin.store';
@@ -27,6 +31,7 @@ import {
   InspectorTab,
   maskEmailAddress,
 } from '../../domain/view-models';
+import { PriorityBadgeComponent } from '../components/priority-badge.component';
 
 interface OverlayRectPercent {
   left: number;
@@ -42,7 +47,7 @@ interface KeyValuePair {
 
 @Component({
   selector: 'bs-bug-detail-page',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, PriorityBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.selectedBug(); as bug) {
@@ -71,19 +76,23 @@ interface KeyValuePair {
 
         <div class="bs-triage-controls">
           <div class="bs-field">
-            <label class="bs-label" for="detail-severity">Severity</label>
-            <select
-              id="detail-severity"
-              class="bs-select"
-              data-testid="detail-severity-select"
-              [disabled]="!store.canTriageBugs()"
-              [ngModel]="bug.severity"
-              (ngModelChange)="onSeverityChange(bug.id, $event)"
-            >
-              @for (sev of severities; track sev) {
-                <option [value]="sev">{{ sev }}</option>
-              }
-            </select>
+            <label class="bs-label" for="detail-priority">Priority (P1–P5)</label>
+            <div class="bs-row">
+              <bs-priority-badge [priority]="bugPriority(bug)" />
+              <select
+                id="detail-priority"
+                class="bs-select"
+                data-testid="detail-priority-select"
+                [disabled]="!store.canTriageBugs()"
+                [ngModel]="bugPriority(bug)"
+                (ngModelChange)="onPriorityChange(bug.id, $event)"
+              >
+                @for (prio of priorities; track prio) {
+                  <option [value]="prio">{{ priorityOptionLabel(prio) }}</option>
+                }
+              </select>
+            </div>
+            <span class="bs-text-xs bs-muted">{{ priorityDescription(bugPriority(bug)) }}</span>
           </div>
 
           <div class="bs-field">
@@ -237,6 +246,36 @@ interface KeyValuePair {
                   }
                 </dl>
               </div>
+
+              @if (selectedObjectComputedStyles().length > 0) {
+                <div>
+                  <div class="bs-label bs-mb-sm">Computed CSS Styles</div>
+                  <dl class="bs-kv-list" data-testid="inspector-computed-styles">
+                    @for (pair of selectedObjectComputedStyles(); track pair.key) {
+                      <dt>{{ pair.key }}</dt>
+                      <dd class="bs-mono">{{ pair.value }}</dd>
+                    }
+                  </dl>
+                </div>
+              }
+
+              @if (selectedObj.canvasContext; as canvasCtx) {
+                <div>
+                  <div class="bs-label bs-mb-sm">Canvas / WebGL Surface</div>
+                  <dl class="bs-kv-list" data-testid="inspector-canvas-context">
+                    <dt>Context Type</dt>
+                    <dd class="bs-mono">{{ canvasCtx.contextType }}</dd>
+                    <dt>Dimensions</dt>
+                    <dd>{{ canvasCtx.width }}&times;{{ canvasCtx.height }} px</dd>
+                    @if (canvasCtx.renderer) {
+                      <dt>Renderer</dt>
+                      <dd>{{ canvasCtx.renderer }}</dd>
+                    }
+                    <dt>Object Provider</dt>
+                    <dd>{{ canvasCtx.hasObjectProvider ? 'Registered' : 'None' }}</dd>
+                  </dl>
+                </div>
+              }
             </div>
           } @else {
             <p class="bs-muted">No individual DOM or canvas objects attached to this capture.</p>
@@ -304,6 +343,18 @@ interface KeyValuePair {
                     <dt>URL</dt>
                     <dd>{{ safeUrl(bug.environment.url ?? '') || 'n/a' }}</dd>
                   </dl>
+
+                  @if (bug.environment.hostProfile; as hostProfile) {
+                    <div class="bs-stack bs-gap-xs bs-mt-sm" data-testid="host-profile-card">
+                      <h3 class="bs-card-title">Detected Host App Profile</h3>
+                      <div class="bs-text-sm">{{ hostProfile.summary }}</div>
+                      <div class="bs-cap-chip-row">
+                        @for (cap of hostProfile.capabilities; track cap) {
+                          <span class="bs-cap-chip">{{ cap }}</span>
+                        }
+                      </div>
+                    </div>
+                  }
                 </div>
 
                 <div class="bs-stack">
@@ -622,12 +673,7 @@ export class BugDetailPageComponent implements OnInit {
   readonly authorTypes = CommentAuthorType;
   readonly draftComment = signal<string>('');
 
-  readonly severities: readonly BugSeverity[] = [
-    BugSeverity.Critical,
-    BugSeverity.High,
-    BugSeverity.Medium,
-    BugSeverity.Low,
-  ];
+  readonly priorities: readonly BugPriority[] = BUG_PRIORITY_ORDER;
 
   readonly statuses: readonly BugStatus[] = [
     BugStatus.Open,
@@ -666,6 +712,27 @@ export class BugDetailPageComponent implements OnInit {
       value: String(value),
     }));
   });
+
+  readonly selectedObjectComputedStyles = computed<KeyValuePair[]>(() => {
+    const styles = this.store.selectedOverlayObject()?.computedStyles;
+    if (!styles) {
+      return [];
+    }
+    return Object.entries(styles).map(([key, value]) => ({ key, value }));
+  });
+
+  bugPriority(bug: BugReport): BugPriority {
+    return resolveBugPriority(bug.priority, bug.severity);
+  }
+
+  priorityOptionLabel(prio: BugPriority): string {
+    const meta = BUG_PRIORITY_META[prio];
+    return `${meta.code} · ${meta.label}`;
+  }
+
+  priorityDescription(prio: BugPriority): string {
+    return BUG_PRIORITY_META[prio].description;
+  }
 
   ngOnInit(): void {
     const sub = this.route.paramMap.subscribe((params) => {
@@ -757,8 +824,8 @@ export class BugDetailPageComponent implements OnInit {
     targetBtn?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
-  async onSeverityChange(bugId: string, severity: BugSeverity): Promise<void> {
-    await this.store.triageBug(bugId, { severity });
+  async onPriorityChange(bugId: string, priority: BugPriority): Promise<void> {
+    await this.store.triageBug(bugId, { priority });
   }
 
   async onStatusChange(bugId: string, status: BugStatus): Promise<void> {

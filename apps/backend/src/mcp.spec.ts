@@ -9,6 +9,7 @@ import {
   ArtifactKind,
   ArtifactMimeType,
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
   CommentAuthorType,
@@ -444,16 +445,17 @@ describe('Bug Smasher Hosted MCP Server — Auth, RBAC, 8 Tools, 3 Resources & P
       arguments: {
         bugId,
         status: BugStatus.InProgress,
-        severity: BugSeverity.Critical,
+        priority: BugPriority.P1,
         tags: ['wasm', 'oom', 'triaged'],
         assignee: 'ai-agent',
       },
     });
     expect(triageCall.body.result?.isError).toBeFalsy();
     const triaged = JSON.parse(triageCall.body.result?.content?.[0]?.text ?? '{}') as {
-      bug: { status: string; severity: string; assignee: string };
+      bug: { status: string; priority: string; severity: string; assignee: string };
     };
     expect(triaged.bug.status).toBe(BugStatus.InProgress);
+    expect(triaged.bug.priority).toBe(BugPriority.P1);
     expect(triaged.bug.severity).toBe(BugSeverity.Critical);
     expect(triaged.bug.assignee).toBe('ai-agent');
 
