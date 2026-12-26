@@ -21,7 +21,13 @@
       "https://127.0.0.1:4173",
       "https://localhost:4173",
       "http://127.0.0.1:4173",
-      "http://localhost:4173"
+      "http://localhost:4173",
+      "https://three-d-planner-c9d93.web.app",
+      "https://three-d-planner-c9d93.firebaseapp.com",
+      "https://127.0.0.1:4301",
+      "https://localhost:4301",
+      "https://127.0.0.1:4601",
+      "https://localhost:4601"
     ],
     "method": ["PUT", "HEAD", "OPTIONS"],
     "responseHeader": ["Content-Type", "Content-Length", "ETag"],
