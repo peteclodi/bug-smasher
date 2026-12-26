@@ -41,6 +41,7 @@ export const InteractiveOverlayAndTabs: Story = {
     );
     await expect(canvas.getByTestId('inspector-canvas-context')).toHaveTextContent('webgpu');
     await expect(canvas.getByTestId('host-profile-card')).toHaveTextContent('WebGPU 3D');
+    await expect(canvas.getByTestId('detail-report-type-badge')).toHaveTextContent('Bug');
 
     // Click second captured object bounding-box overlay on screenshot
     const shaderOverlayBox = canvas.getByTestId('overlay-box-obj-shader-panel');

@@ -22,9 +22,11 @@ import {
 import {
   createApp,
   InMemoryBugRepository,
+  loadConfig,
   LocalDevAuthVerifier,
   LocalFsArtifactStorage,
   McpToolName,
+  seedLocalDevMcpKey,
   sha256Hex,
   SnippetTarget,
 } from './index.js';
@@ -698,5 +700,40 @@ describe('Bug Smasher Hosted MCP Server — Auth, RBAC, 8 Tools, 3 Resources & P
     );
     expect(bKeyIds).toContain(multiCreated.key.id);
     expect(bKeyIds).toContain(globalCreated.key.id);
+  });
+
+  it('seeds LOCAL_DEV_MCP_KEY only outside production and authenticates live /mcp calls', async () => {
+    const fakeDevKey = `bsmcp_test_local_dev_${crypto.randomBytes(8).toString('hex')}`;
+    const prodConfig = loadConfig({
+      NODE_ENV: 'production',
+      SESSION_SECRET: 'test-prod-session-secret-0123456789abcdef',
+      UPLOAD_TOKEN_SECRET: 'test-prod-upload-secret-0123456789abcdef',
+      FIRESTORE_PROJECT_ID: 'bug-smasher-test-prod',
+      LOCAL_DEV_MCP_KEY: fakeDevKey,
+    });
+    expect(prodConfig.localDevMcpKey).toBeUndefined();
+    expect(await seedLocalDevMcpKey(repository, prodConfig)).toBe(false);
+
+    const devConfig = loadConfig({
+      NODE_ENV: 'development',
+      LOCAL_DEV_MCP_KEY: fakeDevKey,
+    });
+    expect(devConfig.localDevMcpKey).toBe(fakeDevKey);
+    expect(await seedLocalDevMcpKey(repository, devConfig)).toBe(true);
+    // Idempotent when already seeded
+    expect(await seedLocalDevMcpKey(repository, devConfig)).toBe(false);
+
+    const mcpRes = await mcpRpc(`${baseUrl}/mcp`, fakeDevKey, 'tools/call', {
+      name: McpToolName.ListProjects,
+      arguments: {},
+    });
+    expect(mcpRes.status).toBe(200);
+    const projs = (
+      JSON.parse(mcpRes.body.result?.content?.[0]?.text ?? '{}') as {
+        projects: Array<{ id: string }>;
+      }
+    ).projects.map((p) => p.id);
+    expect(projs).toContain(projectA.id);
+    expect(projs).toContain(projectB.id);
   });
 });

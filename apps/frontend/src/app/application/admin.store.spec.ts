@@ -12,9 +12,11 @@ import {
 import { Router } from '@angular/router';
 import {
   BugPlatform,
+  BugPriority,
   BugSeverity,
   BugStatus,
   McpScope,
+  ReportType,
   UserRole,
   UserStatus,
   WidgetCorner,
@@ -45,6 +47,8 @@ import {
 } from '../infrastructure/mock-admin.adapters';
 import { AdminStore } from './admin.store';
 import { SecuritySessionState } from './security-session.state';
+import { CreateReportDialogComponent } from '../ui/components/create-report-dialog.component';
+import { runInInjectionContext } from '@angular/core';
 
 interface FakeRouter {
   navigatedUrls: string[];
@@ -466,5 +470,70 @@ describe('Domain Formatters, PII Masking & Firebase Runtime Config', () => {
     expect(names).toContain('Multi Key');
     expect(names).toContain('Global Key');
     harness.injector.destroy();
+  });
+
+  it('updates project targets and creates ad-hoc reports with reportTarget', async () => {
+    const harness = createTestHarness();
+    try {
+      await harness.store.initializeSession();
+      await flushMicrotasks();
+
+      const updated = await harness.store.updateProjectTargets('proj-voxel-engine', [
+        'Admin App',
+        'Bug Smasher Widget',
+      ]);
+      expect(updated.targets).toEqual(['Admin App', 'Bug Smasher Widget']);
+      expect(harness.store.projectSaveNotice()).toBe('Project report targets saved.');
+
+      const created = await harness.store.createAdHocReport({
+        projectId: 'proj-voxel-engine',
+        reportType: ReportType.Bug,
+        reportTarget: 'Bug Smasher Widget',
+        title: 'Widget target bug',
+        description: 'Filed against Bug Smasher Widget',
+        priority: BugPriority.P2,
+      });
+      expect(created?.reportTarget).toBe('Bug Smasher Widget');
+    } finally {
+      harness.injector.destroy();
+    }
+  });
+
+  it('reactively updates availableTargets in CreateReportDialogComponent when switching projects', async () => {
+    const harness = createTestHarness();
+    try {
+      await harness.store.initializeSession();
+      await flushMicrotasks();
+
+      await harness.store.createProject({
+        name: 'No Targets App',
+        slug: 'no-targets-app',
+        platform: BugPlatform.Web,
+        allowedOrigins: ['http://127.0.0.1:4200'],
+      });
+
+      const dialog = runInInjectionContext(
+        harness.injector,
+        () => new CreateReportDialogComponent(),
+      );
+      dialog.onProjectChange('proj-voxel-engine');
+      expect(dialog.availableTargets()).toContain('Bug Smasher Widget');
+
+      dialog.reportTarget.set('Bug Smasher Widget');
+      expect(dialog.reportTarget()).toBe('Bug Smasher Widget');
+
+      // Switching to another project with different targets clears incompatible selection
+      dialog.onProjectChange('proj-native-cad');
+      expect(dialog.availableTargets()).toContain('Windows Native');
+      expect(dialog.availableTargets()).not.toContain('Bug Smasher Widget');
+      expect(dialog.reportTarget()).toBe('');
+
+      // Switching to a project without configured targets hides selector (empty array)
+      dialog.onProjectChange('proj-no-targets-app');
+      expect(dialog.availableTargets()).toEqual([]);
+      expect(dialog.reportTarget()).toBe('');
+    } finally {
+      harness.injector.destroy();
+    }
   });
 });

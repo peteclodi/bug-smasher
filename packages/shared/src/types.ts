@@ -48,6 +48,7 @@ export interface Project {
   updatedAt: string;
   widgetConfig: WidgetConfig;
   ingestKeyPrefix: string;
+  targets?: string[];
 }
 
 export interface ProjectWithKey extends Project {
@@ -168,6 +169,7 @@ export interface BugReport {
   projectId: string;
   reportType?: ReportType;
   reportSource?: ReportSource;
+  reportTarget?: string;
   title: string;
   description: string;
   severity: BugSeverity;
@@ -235,6 +237,7 @@ export interface IngestBugRequest {
   projectId?: string;
   reportType?: ReportType;
   reportSource?: ReportSource;
+  reportTarget?: string;
   title: string;
   description: string;
   severity?: BugSeverity;
@@ -268,6 +271,7 @@ export interface IngestBugResponse {
 export interface AdminCreateReportRequest {
   projectId: string;
   reportType?: ReportType;
+  reportTarget?: string;
   title: string;
   description?: string;
   priority?: BugPriority;

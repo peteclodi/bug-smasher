@@ -1,4 +1,4 @@
-import { CaptureTargetKind, sanitizeAttributes } from '@bug-smasher/shared';
+import { CaptureTargetKind, redactPii, sanitizeAttributes } from '@bug-smasher/shared';
 import type {
   BoundingBox,
   CanvasSurfaceInfo,
@@ -35,6 +35,12 @@ export interface DescribeDomOptions {
   includeComputedStyles?: boolean;
   canvasContextLookup?: (canvas: HTMLCanvasElement) => CanvasSurfaceInfo | undefined;
 }
+
+export interface DescribeFullPageOptions extends DescribeDomOptions {
+  label?: string;
+}
+
+export const FULL_PAGE_OBJECT_ID = 'full_page:document';
 
 const COMPUTED_STYLE_PROPS: readonly string[] = [
   'display',
@@ -94,6 +100,33 @@ export function extractComputedStyles(element: Element): Record<string, string> 
 const IGNORE_ATTR = 'data-bug-smasher-ignore';
 const WIDGET_TAG_NAME = 'BUG-SMASHER-WIDGET';
 const MAX_CAPTURE_OBJECTS = 200;
+const SENSITIVE_DATA_ATTR_SUFFIXES = new Set<string>([
+  'token',
+  'apitoken',
+  'api_token',
+  'key',
+  'apikey',
+  'api_key',
+  'secret',
+  'password',
+  'passwd',
+  'auth',
+  'authorization',
+  'session',
+  'cookie',
+]);
+
+function isSensitiveDataAttrName(attrName: string): boolean {
+  if (!attrName.startsWith('data-')) {
+    return false;
+  }
+  const suffix = attrName.slice(5).toLowerCase();
+  return (
+    SENSITIVE_DATA_ATTR_SUFFIXES.has(suffix) ||
+    SENSITIVE_DATA_ATTR_SUFFIXES.has(suffix.replace(/-/g, '_')) ||
+    SENSITIVE_DATA_ATTR_SUFFIXES.has(suffix.replace(/-/g, ''))
+  );
+}
 
 export function rectsIntersect(a: BoundingBox, b: BoundingBox): boolean {
   if (a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) {
@@ -226,10 +259,12 @@ export function describeDomElement(
       name === 'role' ||
       name === 'name' ||
       name === 'type' ||
+      name === 'lang' ||
+      name === 'dir' ||
       name.startsWith('aria-') ||
       name.startsWith('data-');
     if (keep && attr.value.length > 0) {
-      rawAttrs[name] = attr.value.slice(0, 1024);
+      rawAttrs[name] = isSensitiveDataAttrName(name) ? '[REDACTED]' : attr.value.slice(0, 1024);
     }
   }
 
@@ -265,6 +300,52 @@ export function describeDomElement(
     attributes,
     ...(computedStyles ? { computedStyles } : {}),
     ...(canvasContext ? { canvasContext } : {}),
+  };
+}
+
+export function describeFullPageElement(
+  documentRef: Document = document,
+  options: DescribeFullPageOptions = {},
+): CapturedObjectDescriptor | null {
+  const root = documentRef.documentElement ?? documentRef.body;
+  if (!root) {
+    return null;
+  }
+
+  const domDescriptor = describeDomElement(root, {
+    customId: options.customId ?? FULL_PAGE_OBJECT_ID,
+    includeComputedStyles: options.includeComputedStyles ?? true,
+    canvasContextLookup: options.canvasContextLookup,
+  });
+
+  const win = documentRef.defaultView;
+  const rectBox = domDescriptor.boundingBox ?? { x: 0, y: 0, width: 0, height: 0 };
+  const fallbackWidth = Math.max(
+    0,
+    Math.round((root.scrollWidth || win?.innerWidth || 0) * 100) / 100,
+  );
+  const fallbackHeight = Math.max(
+    0,
+    Math.round((root.scrollHeight || win?.innerHeight || 0) * 100) / 100,
+  );
+  const boundingBox: BoundingBox = {
+    x: rectBox.x,
+    y: rectBox.y,
+    width: rectBox.width > 0 ? rectBox.width : fallbackWidth,
+    height: rectBox.height > 0 ? rectBox.height : fallbackHeight,
+  };
+
+  const baseLabel = (options.label ?? 'Full Page').trim() || 'Full Page';
+  const rawTitle = (documentRef.title ?? '').trim().replace(/\s+/g, ' ');
+  const safeTitle = rawTitle ? redactPii(rawTitle).slice(0, 120) : '';
+  const label = (safeTitle ? `${baseLabel} · ${safeTitle}` : baseLabel).slice(0, 256);
+
+  return {
+    ...domDescriptor,
+    id: (options.customId ?? FULL_PAGE_OBJECT_ID).slice(0, 128),
+    kind: CaptureTargetKind.FullViewport,
+    label,
+    boundingBox,
   };
 }
 
@@ -471,6 +552,18 @@ export class ObjectPicker {
 
   public pickMarquee(options?: ObjectPickerStartOptions): Promise<CaptureTarget | null> {
     return this.start(PickerMode.Marquee, options);
+  }
+
+  public captureFullPage(
+    documentRef: Document = document,
+    includeComputedStyles = true,
+    label?: string,
+  ): CapturedObjectDescriptor | null {
+    return describeFullPageElement(documentRef, {
+      includeComputedStyles,
+      canvasContextLookup: this.canvasContextLookup,
+      label,
+    });
   }
 
   public cancel(): void {

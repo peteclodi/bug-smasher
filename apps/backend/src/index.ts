@@ -1,11 +1,14 @@
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { BugPlatform, CommentAuthorType } from '@bug-smasher/shared';
+import { BugPlatform, CommentAuthorType, McpScope } from '@bug-smasher/shared';
 import { createApp, API_VERSION } from './server.js';
-import { loadConfig, RepositoryMode } from './infrastructure/config.js';
+import { type ApiConfig, loadConfig, RepositoryMode } from './infrastructure/config.js';
 import { InMemoryBugRepository } from './infrastructure/in-memory-repository.js';
 import { LocalFsArtifactStorage } from './infrastructure/local-fs-storage.js';
 import { BugService } from './application/bug-service.js';
+import type { ArtifactStoragePort, BugRepositoryPort, StoredMcpKey } from './domain/ports.js';
+import { sha256Hex } from './security/cookies-and-csrf.js';
 
 export { API_VERSION, createApp, type CreateAppOptions } from './server.js';
 export {
@@ -40,6 +43,7 @@ export {
 export {
   InMemoryBugRepository,
   type DemoSeedOptions,
+  type InMemoryRepositoryOptions,
 } from './infrastructure/in-memory-repository.js';
 export { FirestoreBugRepository } from './infrastructure/firestore-repository.js';
 export {
@@ -101,6 +105,124 @@ export {
   verifySignedSessionId,
 } from './security/cookies-and-csrf.js';
 
+const LOCAL_DEV_SEED_PORTS: readonly number[] = [4200, 4300, 4600, 5173, 4173];
+
+export const LOCAL_DEV_ALLOWED_ORIGINS: readonly string[] = ['http', 'https'].flatMap((proto) =>
+  ['127.0.0.1', 'localhost'].flatMap((host) =>
+    LOCAL_DEV_SEED_PORTS.map((port) => `${proto}://${host}:${port}`),
+  ),
+);
+
+export interface LocalDevProjectSeed {
+  readonly name: string;
+  readonly slug: string;
+  readonly platform: BugPlatform;
+  readonly targets: readonly string[];
+}
+
+export const LOCAL_DEV_SEED_PROJECTS: readonly LocalDevProjectSeed[] = [
+  {
+    name: 'Bug Smasher Admin',
+    slug: 'bug-smasher-admin',
+    platform: BugPlatform.Web,
+    targets: ['Admin App', 'Bug Smasher Widget', 'Backend API', 'MCP Server'],
+  },
+  {
+    name: 'Gravitation Web',
+    slug: 'gravitation-web',
+    platform: BugPlatform.Wasm,
+    targets: ['Web App', 'WASM Engine', 'Windows Native', 'Android Native'],
+  },
+  {
+    name: 'Path Logic',
+    slug: 'path-logic',
+    platform: BugPlatform.Web,
+    targets: ['Web App', 'Simulation Engine', 'UI / Controls'],
+  },
+  {
+    name: '3D Planner',
+    slug: '3d-planner',
+    platform: BugPlatform.Web,
+    targets: ['Web App', '3D Viewport', 'Floorplan Editor'],
+  },
+];
+
+export async function seedLocalDevProjects(
+  repository: BugRepositoryPort,
+  storage: ArtifactStoragePort,
+  config: ApiConfig,
+): Promise<ApiConfig> {
+  if (config.isProduction || config.repositoryMode !== RepositoryMode.InMemory) {
+    return config;
+  }
+
+  let nextConfig = config;
+  const bootstrapService = new BugService(repository, storage);
+  const allowedOrigins = Array.from(
+    new Set([...LOCAL_DEV_ALLOWED_ORIGINS, ...config.adminAllowedOrigins]),
+  );
+
+  for (const def of LOCAL_DEV_SEED_PROJECTS) {
+    const existing = await repository.getProjectBySlug(def.slug);
+    if (existing) {
+      continue;
+    }
+
+    const created = await bootstrapService.createProject(
+      {
+        name: def.name,
+        slug: def.slug,
+        platform: def.platform,
+        targets: [...def.targets],
+        widgetConfig: {
+          allowedOrigins,
+        },
+      },
+      {
+        id: 'system-local-dev-seed',
+        name: 'Local Dev Project Seeder',
+        type: CommentAuthorType.System,
+      },
+    );
+
+    if (def.slug === 'bug-smasher-admin' && !nextConfig.selfWidgetProjectId) {
+      nextConfig = {
+        ...nextConfig,
+        selfWidgetProjectId: created.id,
+        selfWidgetIngestKey: created.ingestKey,
+      };
+    }
+  }
+
+  return nextConfig;
+}
+
+export async function seedLocalDevMcpKey(
+  repository: BugRepositoryPort,
+  config: ApiConfig,
+): Promise<boolean> {
+  if (config.isProduction || !config.localDevMcpKey) {
+    return false;
+  }
+  const keyHash = sha256Hex(config.localDevMcpKey);
+  if (await repository.getMcpKeyByHash(keyHash)) {
+    return false;
+  }
+  const stored: StoredMcpKey = {
+    id: 'mcpk_local_dev_seeded',
+    projectId: '*',
+    projectIds: null,
+    name: 'Local Dev MCP Key',
+    keyPrefix: config.localDevMcpKey.slice(0, 14),
+    scopes: [McpScope.Read, McpScope.Triage, McpScope.Admin],
+    createdBy: 'system-local-dev',
+    createdAt: new Date().toISOString(),
+    keyHash,
+  };
+  await repository.createMcpKey(stored);
+  return true;
+}
+
 function isDirectCliExecution(): boolean {
   const entryArg = process.argv[1];
   if (!entryArg) {
@@ -110,42 +232,27 @@ function isDirectCliExecution(): boolean {
 }
 
 async function startCli(): Promise<void> {
+  if (process.env.NODE_ENV !== 'production') {
+    const envLocalPath = path.join(process.cwd(), '.env.local');
+    if (fs.existsSync(envLocalPath) && typeof process.loadEnvFile === 'function') {
+      process.loadEnvFile(envLocalPath);
+    }
+  }
   const loadedConfig = loadConfig();
   let config = loadedConfig;
   let repository: InMemoryBugRepository | undefined;
   let storage: LocalFsArtifactStorage | undefined;
 
-  if (
-    !loadedConfig.isProduction &&
-    loadedConfig.repositoryMode === RepositoryMode.InMemory &&
-    !loadedConfig.selfWidgetProjectId
-  ) {
-    repository = new InMemoryBugRepository();
+  if (!loadedConfig.isProduction && loadedConfig.repositoryMode === RepositoryMode.InMemory) {
+    repository = new InMemoryBugRepository({
+      snapshotFilePath: path.join(loadedConfig.localStorageDir, 'local-dev-db.json'),
+    });
     storage = new LocalFsArtifactStorage({
       sandboxDir: loadedConfig.localStorageDir,
       uploadTokenSecret: loadedConfig.uploadTokenSecret,
     });
-    const bootstrapService = new BugService(repository, storage);
-    const selfProject = await bootstrapService.createProject(
-      {
-        name: 'Bug Smasher Admin',
-        slug: 'bug-smasher-admin',
-        platform: BugPlatform.Web,
-        widgetConfig: {
-          allowedOrigins: loadedConfig.adminAllowedOrigins,
-        },
-      },
-      {
-        id: 'system-self-widget',
-        name: 'Self-Widget Bootstrap',
-        type: CommentAuthorType.System,
-      },
-    );
-    config = {
-      ...loadedConfig,
-      selfWidgetProjectId: selfProject.id,
-      selfWidgetIngestKey: selfProject.ingestKey,
-    };
+    config = await seedLocalDevProjects(repository, storage, loadedConfig);
+    await seedLocalDevMcpKey(repository, config);
   }
 
   const app = await createApp({

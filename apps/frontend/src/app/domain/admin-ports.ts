@@ -48,6 +48,7 @@ export abstract class AdminProjectsPort {
   abstract listProjects(): Promise<Project[]>;
   abstract createProject(input: CreateProjectInput): Promise<ProjectWithKey>;
   abstract updateWidgetConfig(projectId: string, widgetConfig: WidgetConfig): Promise<Project>;
+  abstract updateProjectTargets(projectId: string, targets: string[]): Promise<Project>;
   abstract rotateIngestKey(projectId: string): Promise<ProjectWithKey>;
 }
 

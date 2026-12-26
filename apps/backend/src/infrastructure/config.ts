@@ -43,6 +43,7 @@ export interface ApiConfig {
   rateLimitWindowMs: number;
   seedDemoProject: boolean;
   demoIngestKey?: string;
+  localDevMcpKey?: string;
   selfWidgetProjectId?: string;
   selfWidgetIngestKey?: string;
 }
@@ -204,6 +205,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 
   const seedDemoProject = !isProduction && env.SEED_DEMO_PROJECT === 'true';
   const demoIngestKey = !isProduction ? env.DEMO_INGEST_KEY?.trim() : undefined;
+  const localDevMcpKey = !isProduction ? env.LOCAL_DEV_MCP_KEY?.trim() || undefined : undefined;
   const selfWidgetProjectId = env.SELF_WIDGET_PROJECT_ID?.trim() || undefined;
   const selfWidgetIngestKey = env.SELF_WIDGET_INGEST_KEY?.trim() || undefined;
 
@@ -233,6 +235,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     rateLimitWindowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 60_000),
     seedDemoProject,
     demoIngestKey,
+    localDevMcpKey,
     selfWidgetProjectId,
     selfWidgetIngestKey,
   };

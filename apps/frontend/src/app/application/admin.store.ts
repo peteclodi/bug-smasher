@@ -770,6 +770,18 @@ export class AdminStore {
     this.projectSaveNotice.set('Widget configuration & allowed origins saved.');
   }
 
+  async updateProjectTargets(projectId: string, targets: string[]): Promise<Project> {
+    const updated = await this.projectsPort.updateProjectTargets(projectId, targets);
+    this.projects.update((list) => list.map((item) => (item.id === updated.id ? updated : item)));
+    this.projectSaveNotice.set('Project report targets saved.');
+    this.localDiagnostics.log(
+      LogLevel.Info,
+      'projects',
+      `Updated report targets for project ${updated.id} (${updated.targets?.length ?? 0} targets).`,
+    );
+    return updated;
+  }
+
   async rotateActiveProjectIngestKey(): Promise<void> {
     const project = this.activeProject();
     if (!project) {

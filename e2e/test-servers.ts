@@ -168,7 +168,9 @@ export async function startLiveE2eCluster(): Promise<LiveE2eCluster> {
         pathname.startsWith('/api/') ||
         pathname === '/api' ||
         pathname === '/mcp' ||
-        pathname.startsWith('/mcp/')
+        pathname.startsWith('/mcp/') ||
+        pathname === '/sdk/bug-smasher-widget.mjs' ||
+        pathname.startsWith('/sdk/')
       ) {
         proxyRequestToApi(req, res, apiPort);
         return;
@@ -280,6 +282,7 @@ export async function startLiveE2eCluster(): Promise<LiveE2eCluster> {
       name: 'Bug Smasher Admin',
       slug: 'bug-smasher-admin',
       platform: BugPlatform.Web,
+      targets: ['Admin App', 'Bug Smasher Widget', 'Backend API', 'MCP Server'],
       widgetConfig: {
         allowedOrigins: [adminUrl, demoUrl],
       },

@@ -12,7 +12,12 @@ import {
   WidgetTheme,
   priorityToSeverity,
 } from '@bug-smasher/shared';
-import type { CaptureTarget, HostAppProfile } from '@bug-smasher/shared';
+import type {
+  BoundingBox,
+  CapturedObjectDescriptor,
+  CaptureTarget,
+  HostAppProfile,
+} from '@bug-smasher/shared';
 import {
   BugSmasherClient,
   MAX_ATTACHED_IMAGES,
@@ -26,7 +31,12 @@ import type {
   ResolvedDashboardLinks,
   SubmitBugResult,
 } from './client.js';
-import { PickerMode } from './object-picker.js';
+import {
+  FULL_PAGE_OBJECT_ID,
+  PickerMode,
+  computeUnionBoundingBox,
+  describeFullPageElement,
+} from './object-picker.js';
 import type { ScreenshotResult } from './screenshot.js';
 
 export const BUG_SMASHER_WIDGET_TAG = 'bug-smasher-widget';
@@ -69,6 +79,15 @@ export interface CaptureModeSpec {
   ariaLabel: string;
   visible: boolean;
 }
+
+export interface SelectedRegionEntry {
+  id: string;
+  label: string;
+  boundingBox: BoundingBox;
+  objects: CapturedObjectDescriptor[];
+}
+
+const MAX_WIDGET_CAPTURE_OBJECTS = 200;
 
 interface AriaNotifyTarget {
   ariaNotify?: (message: string, options?: { priority?: 'normal' | 'high' }) => void;
@@ -393,41 +412,49 @@ export function getCaptureModeSpecs(profile: HostAppProfile | null): CaptureMode
   }
 }
 
-function getModeHintForProfile(mode: WidgetCaptureMode, profile: HostAppProfile | null): string {
+function getModeHintForProfile(
+  mode: WidgetCaptureMode | null,
+  profile: HostAppProfile | null,
+): string {
   const hasWebGl =
     profile?.capabilities.includes(AppCapability.WebGl) ||
     profile?.capabilities.includes(AppCapability.WebGpu);
   const hasCanvas2d = profile?.capabilities.includes(AppCapability.Canvas2d);
-  const hasWasm = profile?.capabilities.includes(AppCapability.WasmRuntime);
+  const isNative =
+    profile?.paradigm === AppParadigm.NativeWindowsEgui ||
+    profile?.paradigm === AppParadigm.NativeAndroidEgui;
+
+  if (mode === null) {
+    if (isNative) {
+      return 'Optional: capture the full window context, or submit directly with screenshot & logs.';
+    }
+    if (hasWebGl) {
+      return 'Optional: select Full Frame, pick multiple 3D/HUD items, or drag multiple regions.';
+    }
+    return 'Optional: select Full Page, pick multiple elements, or drag multiple regions.';
+  }
 
   if (mode === WidgetCaptureMode.FullViewport) {
-    const parts: string[] = ['full-frame screenshot'];
-    if (profile?.capabilities.includes(AppCapability.ConsoleLogs) !== false) {
-      parts.push('app logs');
+    if (isNative) {
+      return 'Attaches full-frame capture context alongside screenshot and diagnostics.';
     }
-    if (profile?.capabilities.includes(AppCapability.NetworkLogs) !== false) {
-      parts.push('network spans');
-    }
-    if (hasWasm) {
-      parts.push('WASM diagnostics');
-    }
-    return `Automatically attaches ${parts.join(', ')} — visible in the dashboard.`;
+    return 'Captures <html> DOM selector, attributes & computed CSS (at most one Full Page entry).';
   }
 
   if (mode === WidgetCaptureMode.PickObject) {
     if (hasWebGl) {
-      return 'Click any HUD DOM element (with computed CSS) or 3D WebGL/WebGPU scene object.';
+      return 'Pick one or more HUD DOM elements (with computed CSS) or 3D WebGL/WebGPU scene objects.';
     }
     if (hasCanvas2d) {
-      return 'Click any DOM element (with computed CSS) or 2D chart canvas to capture its metadata.';
+      return 'Pick one or more DOM elements (with computed CSS) or 2D chart canvases.';
     }
-    return 'Click any UI element to capture its DOM selector, attributes, and computed CSS.';
+    return 'Pick one or more UI elements to capture their DOM selector, attributes, and computed CSS.';
   }
 
   if (hasWebGl) {
-    return 'Drag a selection box across multiple DOM controls or 3D scene objects to group them.';
+    return 'Drag one or more selection boxes across DOM controls or 3D scene objects.';
   }
-  return 'Drag a selection box across multiple UI elements to capture them together with CSS.';
+  return 'Drag one or more selection boxes across UI elements to capture them together with CSS.';
 }
 
 async function readFileBytes(file: File): Promise<Uint8Array> {
@@ -1020,11 +1047,11 @@ dialog.bs-dialog[open]::backdrop {
   overscroll-behavior: contain;
   scroll-padding-block: 1rem;
   scrollbar-width: thin;
-  padding: 1rem max(1.25rem, env(safe-area-inset-right, 0px)) 1rem
+  padding: 0.875rem max(1.25rem, env(safe-area-inset-right, 0px)) 1rem
     max(1.25rem, env(safe-area-inset-left, 0px));
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
 .bs-section {
@@ -1565,6 +1592,27 @@ dialog.bs-dialog[open]::backdrop {
   background: var(--bs-accent-soft);
 }
 
+.bs-item-chip[data-selection-kind="full_page"] {
+  border-color: var(--bs-accent);
+  background: var(--bs-accent-soft);
+}
+
+.bs-item-chip[data-selection-kind="region"] {
+  border-style: dashed;
+  border-color: var(--bs-accent-border);
+  background: var(--bs-accent-soft);
+}
+
+.bs-item-chip[data-highlighted="true"] {
+  box-shadow: 0 0 0 2px var(--bs-ring);
+  border-color: var(--bs-accent);
+}
+
+.bs-item-chip:focus-visible {
+  outline: 2px solid var(--bs-accent);
+  outline-offset: 2px;
+}
+
 .bs-item-chip[data-kind="image"] {
   border-color: var(--bs-border-strong);
   background: var(--bs-surface);
@@ -2023,7 +2071,13 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private parsedHotkey: ParsedHotkey = parseHotkey('Ctrl+Shift+B');
   private toastDurationMs = DEFAULT_TOAST_DURATION_MS;
   private reportType: ReportType = ReportType.Bug;
-  private captureMode: WidgetCaptureMode = WidgetCaptureMode.FullViewport;
+  private captureMode: WidgetCaptureMode | null = null;
+  private selectedFullPage = false;
+  private fullPageDescriptor: CapturedObjectDescriptor | null = null;
+  private selectedElements: CapturedObjectDescriptor[] = [];
+  private selectedRegions: SelectedRegionEntry[] = [];
+  private regionCounter = 0;
+  private highlightTimer: ReturnType<typeof setTimeout> | null = null;
   private selectedPriority: BugPriority = BugPriority.P3;
   private hostProfile: HostAppProfile | null = null;
   private captureTarget: CaptureTarget | undefined;
@@ -2118,6 +2172,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.handleGlobalKeydown);
     }
+    this.clearHighlightTimer();
     this.clearToast();
   }
 
@@ -2199,24 +2254,120 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   }
 
   public removeCapturedObject(objectId: string): void {
-    if (!this.captureTarget) {
+    let changed = false;
+    if (this.selectedFullPage && this.fullPageDescriptor?.id === objectId) {
+      this.selectedFullPage = false;
+      this.fullPageDescriptor = null;
+      changed = true;
+    }
+
+    const nextElements = this.selectedElements.filter((obj) => obj.id !== objectId);
+    if (nextElements.length !== this.selectedElements.length) {
+      this.selectedElements = nextElements;
+      changed = true;
+    }
+
+    const nextRegions = this.selectedRegions.filter((region) => region.id !== objectId);
+    if (nextRegions.length !== this.selectedRegions.length) {
+      this.selectedRegions = nextRegions;
+      changed = true;
+    } else {
+      for (const region of this.selectedRegions) {
+        const filtered = region.objects.filter((obj) => obj.id !== objectId);
+        if (filtered.length !== region.objects.length) {
+          region.objects = filtered;
+          changed = true;
+        }
+      }
+    }
+
+    if (!changed) {
       return;
     }
-    const remaining = this.captureTarget.objects.filter((obj) => obj.id !== objectId);
-    if (remaining.length === 0) {
-      this.captureTarget = {
-        kind: CaptureTargetKind.FullViewport,
-        objects: [],
-      };
-      this.setCaptureMode(WidgetCaptureMode.FullViewport);
-    } else {
-      this.captureTarget = {
-        ...this.captureTarget,
-        objects: remaining,
-      };
+
+    if (
+      (this.captureMode === WidgetCaptureMode.FullViewport && !this.selectedFullPage) ||
+      (this.captureMode === WidgetCaptureMode.PickObject && this.selectedElements.length === 0) ||
+      (this.captureMode === WidgetCaptureMode.GroupMarquee && this.selectedRegions.length === 0)
+    ) {
+      if (this.selectedElements.length > 0) {
+        this.captureMode = WidgetCaptureMode.PickObject;
+      } else if (this.selectedRegions.length > 0) {
+        this.captureMode = WidgetCaptureMode.GroupMarquee;
+      } else if (this.selectedFullPage) {
+        this.captureMode = WidgetCaptureMode.FullViewport;
+      } else {
+        this.captureMode = null;
+      }
     }
-    this.renderCapturedItems();
+
+    this.rebuildCaptureTarget();
+    this.syncModeButtons();
     this.refreshBadges();
+  }
+
+  public clearSelections(): void {
+    this.selectedFullPage = false;
+    this.fullPageDescriptor = null;
+    this.selectedElements = [];
+    this.selectedRegions = [];
+    this.regionCounter = 0;
+    this.captureMode = null;
+    this.captureTarget = undefined;
+    this.clearHighlightTimer();
+    this.syncModeButtons();
+    this.refreshBadges();
+  }
+
+  public isFullPageSelected(): boolean {
+    return this.selectedFullPage;
+  }
+
+  public getSelectedRegions(): readonly SelectedRegionEntry[] {
+    return this.selectedRegions.map((region) => ({
+      ...region,
+      objects: [...region.objects],
+    }));
+  }
+
+  public selectFullPage(): CapturedObjectDescriptor | null {
+    const specs = getCaptureModeSpecs(this.hostProfile);
+    const fullSpec = specs.find((spec) => spec.mode === WidgetCaptureMode.FullViewport);
+    const fullLabel = fullSpec?.label ?? 'Full Page';
+    const includeCss = this.hostProfile?.capabilities.includes(AppCapability.ComputedCss) ?? true;
+    const isNative =
+      this.hostProfile?.paradigm === AppParadigm.NativeWindowsEgui ||
+      this.hostProfile?.paradigm === AppParadigm.NativeAndroidEgui;
+
+    const captured = isNative
+      ? null
+      : this.client
+        ? this.client.getObjectPicker().captureFullPage(this.ownerDocument, includeCss, fullLabel)
+        : describeFullPageElement(this.ownerDocument, {
+            includeComputedStyles: includeCss,
+            label: fullLabel,
+          });
+
+    const descriptor: CapturedObjectDescriptor = captured ?? {
+      id: FULL_PAGE_OBJECT_ID,
+      kind: CaptureTargetKind.FullViewport,
+      label: fullLabel,
+      attributes: {},
+    };
+
+    const wasAlreadySelected = this.selectedFullPage;
+    this.selectedFullPage = true;
+    this.fullPageDescriptor = descriptor;
+    this.captureMode = WidgetCaptureMode.FullViewport;
+    this.rebuildCaptureTarget();
+    this.syncModeButtons();
+    this.refreshBadges();
+
+    if (wasAlreadySelected) {
+      this.focusFullPageChip();
+    }
+
+    return descriptor;
   }
 
   public setPriority(priority: BugPriority): void {
@@ -2248,7 +2399,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     return this.client;
   }
 
-  public getCaptureMode(): WidgetCaptureMode {
+  public getCaptureMode(): WidgetCaptureMode | null {
     return this.captureMode;
   }
 
@@ -2262,25 +2413,43 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   }
 
   public setCaptureTarget(target: CaptureTarget | undefined): void {
-    this.captureTarget = target;
-    this.renderCapturedItems();
+    this.selectedRegions = [];
+    this.regionCounter = 0;
+
+    if (!target || target.objects.length === 0) {
+      this.selectedFullPage = false;
+      this.fullPageDescriptor = null;
+      this.selectedElements = [];
+      this.captureTarget = target;
+    } else {
+      let fullPage: CapturedObjectDescriptor | null = null;
+      const elements: CapturedObjectDescriptor[] = [];
+      for (const obj of target.objects) {
+        if (obj.kind === CaptureTargetKind.FullViewport) {
+          if (!fullPage) {
+            fullPage = obj;
+          }
+        } else {
+          elements.push(obj);
+        }
+      }
+      this.selectedFullPage = fullPage !== null;
+      this.fullPageDescriptor = fullPage;
+      this.selectedElements = elements;
+      this.captureTarget = target;
+    }
+
+    this.syncModeButtons();
     this.refreshBadges();
   }
 
-  public setCaptureMode(mode: WidgetCaptureMode): void {
-    this.captureMode = mode;
-    for (const [buttonMode, button] of this.modeButtons.entries()) {
-      button.setAttribute('aria-pressed', buttonMode === mode ? 'true' : 'false');
-    }
-    this.modeHint.textContent = getModeHintForProfile(mode, this.hostProfile);
+  public setCaptureMode(mode: WidgetCaptureMode | null): void {
     if (mode === WidgetCaptureMode.FullViewport) {
-      this.captureTarget = {
-        kind: CaptureTargetKind.FullViewport,
-        objects: [],
-      };
-      this.renderCapturedItems();
-      this.refreshBadges();
+      this.selectFullPage();
+      return;
     }
+    this.captureMode = mode;
+    this.syncModeButtons();
   }
 
   public isDialogOpen(): boolean {
@@ -2318,6 +2487,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
 
   public destroy(): void {
     this.close();
+    this.clearHighlightTimer();
     this.clearToast();
     if (this.ownsClient && this.client) {
       this.client.destroy();
@@ -2325,6 +2495,149 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.client = null;
     this.ownsClient = false;
     this.remove();
+  }
+
+  private clearHighlightTimer(): void {
+    if (this.highlightTimer !== null) {
+      clearTimeout(this.highlightTimer);
+      this.highlightTimer = null;
+    }
+  }
+
+  private focusFullPageChip(): void {
+    const chip = this.capturedItemsEl?.querySelector<HTMLElement>(
+      '[data-selection-kind="full_page"]',
+    );
+    if (!chip) {
+      return;
+    }
+    this.clearHighlightTimer();
+    chip.setAttribute('data-highlighted', 'true');
+    if (typeof chip.scrollIntoView === 'function') {
+      chip.scrollIntoView({ block: 'nearest' });
+    }
+    chip.focus();
+    this.highlightTimer = setTimeout(() => {
+      chip.removeAttribute('data-highlighted');
+      this.highlightTimer = null;
+    }, 900);
+  }
+
+  private syncModeButtons(): void {
+    for (const [buttonMode, button] of this.modeButtons.entries()) {
+      let pressed = false;
+      if (buttonMode === WidgetCaptureMode.FullViewport) {
+        pressed = this.selectedFullPage;
+      } else if (buttonMode === WidgetCaptureMode.PickObject) {
+        pressed =
+          this.selectedElements.length > 0 || this.captureMode === WidgetCaptureMode.PickObject;
+      } else if (buttonMode === WidgetCaptureMode.GroupMarquee) {
+        pressed =
+          this.selectedRegions.length > 0 || this.captureMode === WidgetCaptureMode.GroupMarquee;
+      }
+      button.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+    }
+    if (this.modeHint) {
+      this.modeHint.textContent = getModeHintForProfile(this.captureMode, this.hostProfile);
+    }
+  }
+
+  private rebuildCaptureTarget(): void {
+    const hasAny =
+      this.selectedFullPage || this.selectedElements.length > 0 || this.selectedRegions.length > 0;
+    if (!hasAny) {
+      this.captureTarget = undefined;
+      return;
+    }
+
+    const objects: CapturedObjectDescriptor[] = [];
+    const seenIds = new Set<string>();
+
+    const pushUnique = (descriptor: CapturedObjectDescriptor): void => {
+      if (objects.length >= MAX_WIDGET_CAPTURE_OBJECTS || seenIds.has(descriptor.id)) {
+        return;
+      }
+      seenIds.add(descriptor.id);
+      objects.push(descriptor);
+    };
+
+    if (this.selectedFullPage && this.fullPageDescriptor) {
+      pushUnique(this.fullPageDescriptor);
+    }
+
+    for (const element of this.selectedElements) {
+      pushUnique(element);
+    }
+
+    for (const region of this.selectedRegions) {
+      if (region.objects.length > 0) {
+        for (const obj of region.objects) {
+          pushUnique(obj);
+        }
+      } else {
+        pushUnique({
+          id: region.id,
+          kind: CaptureTargetKind.MarqueeGroup,
+          label: region.label,
+          boundingBox: region.boundingBox,
+          attributes: {
+            regionWidth: String(Math.round(region.boundingBox.width)),
+            regionHeight: String(Math.round(region.boundingBox.height)),
+          },
+        });
+      }
+    }
+
+    if (
+      this.selectedFullPage &&
+      this.selectedElements.length === 0 &&
+      this.selectedRegions.length === 0
+    ) {
+      this.captureTarget = {
+        kind: CaptureTargetKind.FullViewport,
+        ...(this.fullPageDescriptor?.boundingBox
+          ? { boundingBox: this.fullPageDescriptor.boundingBox }
+          : {}),
+        objects,
+      };
+      return;
+    }
+
+    if (
+      !this.selectedFullPage &&
+      this.selectedElements.length === 1 &&
+      this.selectedRegions.length === 0
+    ) {
+      const only = this.selectedElements[0];
+      if (only) {
+        this.captureTarget = {
+          kind: only.kind,
+          ...(only.boundingBox ? { boundingBox: only.boundingBox } : {}),
+          objects,
+        };
+        return;
+      }
+    }
+
+    const boxes: BoundingBox[] = [];
+    for (const region of this.selectedRegions) {
+      boxes.push(region.boundingBox);
+    }
+    for (const element of this.selectedElements) {
+      if (element.boundingBox) {
+        boxes.push(element.boundingBox);
+      }
+    }
+    if (this.selectedFullPage && this.fullPageDescriptor?.boundingBox) {
+      boxes.push(this.fullPageDescriptor.boundingBox);
+    }
+    const unionBox = computeUnionBoundingBox(boxes);
+
+    this.captureTarget = {
+      kind: CaptureTargetKind.MarqueeGroup,
+      ...(unionBox ? { boundingBox: unionBox } : {}),
+      objects,
+    };
   }
 
   private setStatus(message: string, kind: 'error' | 'success' | 'progress'): void {
@@ -2526,7 +2839,8 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       }
     }
     if (!activeModeVisible) {
-      this.setCaptureMode(WidgetCaptureMode.FullViewport);
+      this.captureMode = null;
+      this.syncModeButtons();
     }
 
     const hasWasm = profile.capabilities.includes(AppCapability.WasmRuntime);
@@ -2580,14 +2894,67 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       return;
     }
     const doc = this.ownerDocument;
-    const objects = this.captureTarget?.objects ?? [];
     this.capturedItemsEl.replaceChildren();
-    this.capturedItemsEl.hidden = objects.length === 0 && this.attachedImages.length === 0;
 
-    for (const obj of objects) {
+    const hasSelections =
+      (this.selectedFullPage && this.fullPageDescriptor !== null) ||
+      this.selectedElements.length > 0 ||
+      this.selectedRegions.length > 0;
+    this.capturedItemsEl.hidden = !hasSelections && this.attachedImages.length === 0;
+
+    if (this.selectedFullPage && this.fullPageDescriptor) {
+      const fullObj = this.fullPageDescriptor;
       const chip = doc.createElement('div');
       chip.className = 'bs-item-chip';
+      chip.setAttribute('role', 'listitem');
+      chip.setAttribute('tabindex', '-1');
       chip.setAttribute('data-kind', 'object');
+      chip.setAttribute('data-selection-kind', 'full_page');
+      chip.setAttribute('data-item-id', fullObj.id);
+      chip.setAttribute('data-testid', 'bs-selected-object-chip');
+
+      const meta = doc.createElement('span');
+      meta.className = 'bs-attachment-meta';
+      const kindPill = doc.createElement('span');
+      kindPill.className = 'bs-item-kind-pill';
+      kindPill.textContent = 'Full Page';
+      const name = doc.createElement('span');
+      name.className = 'bs-attachment-name';
+      const displayLabel = fullObj.label || 'Full Page';
+      const strippedLabel = displayLabel.replace(
+        /^(?:Full Page|Full Frame|Full View|Full Window|Full Screen)\s*·\s*/i,
+        '',
+      );
+      name.textContent = strippedLabel || displayLabel;
+      meta.append(kindPill, name);
+      if (fullObj.tagName) {
+        const tagMeta = doc.createElement('span');
+        tagMeta.className = 'bs-attachment-size';
+        tagMeta.textContent = `<${fullObj.tagName}>`;
+        meta.appendChild(tagMeta);
+      }
+
+      const removeBtn = doc.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'bs-chip-remove';
+      removeBtn.setAttribute('data-testid', 'bs-remove-object-btn');
+      removeBtn.setAttribute('aria-label', `Remove selected item ${displayLabel}`);
+      removeBtn.appendChild(createCloseSvgIcon(doc, 13));
+      removeBtn.addEventListener('click', () => {
+        this.removeCapturedObject(fullObj.id);
+      });
+
+      chip.append(meta, removeBtn);
+      this.capturedItemsEl.appendChild(chip);
+    }
+
+    for (const obj of this.selectedElements) {
+      const chip = doc.createElement('div');
+      chip.className = 'bs-item-chip';
+      chip.setAttribute('role', 'listitem');
+      chip.setAttribute('data-kind', 'object');
+      chip.setAttribute('data-selection-kind', 'element');
+      chip.setAttribute('data-item-id', obj.id);
       chip.setAttribute('data-testid', 'bs-selected-object-chip');
 
       const meta = doc.createElement('span');
@@ -2615,9 +2982,43 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       this.capturedItemsEl.appendChild(chip);
     }
 
+    for (const region of this.selectedRegions) {
+      const chip = doc.createElement('div');
+      chip.className = 'bs-item-chip';
+      chip.setAttribute('role', 'listitem');
+      chip.setAttribute('data-kind', 'object');
+      chip.setAttribute('data-selection-kind', 'region');
+      chip.setAttribute('data-item-id', region.id);
+      chip.setAttribute('data-testid', 'bs-selected-object-chip');
+
+      const meta = doc.createElement('span');
+      meta.className = 'bs-attachment-meta';
+      const kindPill = doc.createElement('span');
+      kindPill.className = 'bs-item-kind-pill';
+      kindPill.textContent = 'Region';
+      const name = doc.createElement('span');
+      name.className = 'bs-attachment-name';
+      name.textContent = region.label;
+      meta.append(kindPill, name);
+
+      const removeBtn = doc.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'bs-chip-remove';
+      removeBtn.setAttribute('data-testid', 'bs-remove-object-btn');
+      removeBtn.setAttribute('aria-label', `Remove selected region ${region.label}`);
+      removeBtn.appendChild(createCloseSvgIcon(doc, 13));
+      removeBtn.addEventListener('click', () => {
+        this.removeCapturedObject(region.id);
+      });
+
+      chip.append(meta, removeBtn);
+      this.capturedItemsEl.appendChild(chip);
+    }
+
     this.attachedImages.forEach((img, index) => {
       const chip = doc.createElement('div');
       chip.className = 'bs-item-chip';
+      chip.setAttribute('role', 'listitem');
       chip.setAttribute('data-kind', 'image');
       chip.setAttribute('data-testid', 'bs-attachment-chip');
 
@@ -2712,11 +3113,17 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   }
 
   private async triggerInteractivePick(mode: WidgetCaptureMode): Promise<void> {
-    this.setCaptureMode(mode);
-    if (!this.client || mode === WidgetCaptureMode.FullViewport) {
+    if (mode === WidgetCaptureMode.FullViewport) {
+      this.selectFullPage();
       return;
     }
 
+    if (!this.client) {
+      this.setCaptureMode(mode);
+      return;
+    }
+
+    const previousMode = this.captureMode;
     this.close();
     const pickerMode =
       mode === WidgetCaptureMode.GroupMarquee ? PickerMode.Marquee : PickerMode.Single;
@@ -2725,9 +3132,47 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       documentRef: this.ownerDocument,
       includeComputedStyles: includeCss,
     });
+
     if (target) {
-      this.captureTarget = target;
+      if (mode === WidgetCaptureMode.GroupMarquee) {
+        const box = target.boundingBox ??
+          computeUnionBoundingBox(
+            target.objects
+              .map((obj) => obj.boundingBox)
+              .filter((item): item is BoundingBox => item !== undefined),
+          ) ?? { x: 0, y: 0, width: 0, height: 0 };
+        this.regionCounter += 1;
+        const width = Math.round(box.width);
+        const height = Math.round(box.height);
+        const countSuffix =
+          target.objects.length > 0
+            ? ` (${target.objects.length} ${target.objects.length === 1 ? 'item' : 'items'})`
+            : '';
+        this.selectedRegions.push({
+          id: `region:${this.regionCounter}`,
+          label: `Region #${this.regionCounter} · ${width}×${height}${countSuffix}`,
+          boundingBox: box,
+          objects: target.objects,
+        });
+        this.captureMode = WidgetCaptureMode.GroupMarquee;
+        this.rebuildCaptureTarget();
+      } else if (target.objects.length > 0) {
+        for (const obj of target.objects) {
+          const existingIndex = this.selectedElements.findIndex((item) => item.id === obj.id);
+          if (existingIndex >= 0) {
+            this.selectedElements[existingIndex] = obj;
+          } else if (this.selectedElements.length < MAX_WIDGET_CAPTURE_OBJECTS) {
+            this.selectedElements.push(obj);
+          }
+        }
+        this.captureMode = WidgetCaptureMode.PickObject;
+        this.rebuildCaptureTarget();
+      }
+    } else {
+      this.captureMode = previousMode;
     }
+
+    this.syncModeButtons();
     await new Promise<void>((resolve) => {
       setTimeout(resolve, 0);
     });
@@ -2811,7 +3256,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       this.capturedScreenshot = undefined;
       this.setPriority(BugPriority.P3);
       this.setReportType(ReportType.Bug);
-      this.setCaptureMode(WidgetCaptureMode.FullViewport);
+      this.clearSelections();
       this.onSubmitted?.(result);
       this.close();
       this.showToast(result.bugId, resolvedLinks);
@@ -3073,7 +3518,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       btn.className = 'bs-mode-btn';
       btn.setAttribute('data-mode', spec.mode);
       btn.setAttribute('aria-label', spec.ariaLabel);
-      btn.setAttribute('aria-pressed', spec.mode === this.captureMode ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', 'false');
       btn.appendChild(createModeSvgIcon(doc, spec.mode));
       const text = doc.createElement('span');
       text.textContent = spec.label;
@@ -3087,7 +3532,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
 
     this.modeHint = doc.createElement('p');
     this.modeHint.className = 'bs-mode-hint';
-    this.modeHint.textContent = getModeHintForProfile(this.captureMode, null);
+    this.modeHint.textContent = getModeHintForProfile(null, null);
 
     // Compact image dropzone directly beneath capture mode buttons
     const dropzoneSection = doc.createElement('div');
@@ -3187,7 +3632,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       this.imagesBadge,
     );
 
-    captureSection.append(modeBar, dropzoneSection, this.capturedItemsEl, badgesRow, this.modeHint);
+    captureSection.append(modeBar, dropzoneSection, this.capturedItemsEl, this.modeHint);
 
     // 3. Prominent Primary Authoring Area: P1–P5 (no visible heading!) + Title + Description
     const fields = doc.createElement('div');
@@ -3304,7 +3749,14 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.statusRegion.setAttribute('role', 'status');
     this.statusRegion.setAttribute('aria-live', 'polite');
 
-    body.append(typeToggle, fields, captureSection, this.profileStripEl, this.statusRegion);
+    body.append(
+      this.profileStripEl,
+      typeToggle,
+      captureSection,
+      fields,
+      badgesRow,
+      this.statusRegion,
+    );
 
     // Sticky Footer
     const footer = doc.createElement('footer');

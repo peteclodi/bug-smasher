@@ -1,3 +1,22 @@
+declare const __BUG_SMASHER_WIDGET_VERSION__: string | undefined;
+declare const __BUG_SMASHER_BUILD_SHA__: string | undefined;
+
+function readEnvBuildSha(): string {
+  const maybeProcess = (globalThis as { process?: { env?: Record<string, string | undefined> } })
+    .process;
+  return maybeProcess?.env?.['BUG_SMASHER_BUILD_SHA'] || maybeProcess?.env?.['GITHUB_SHA'] || 'dev';
+}
+
+export const WIDGET_SDK_VERSION: string =
+  typeof __BUG_SMASHER_WIDGET_VERSION__ === 'string' && __BUG_SMASHER_WIDGET_VERSION__.length > 0
+    ? __BUG_SMASHER_WIDGET_VERSION__
+    : '0.1.0';
+
+export const BUILD_SHA: string =
+  typeof __BUG_SMASHER_BUILD_SHA__ === 'string' && __BUG_SMASHER_BUILD_SHA__.length > 0
+    ? __BUG_SMASHER_BUILD_SHA__
+    : readEnvBuildSha();
+
 export {
   AppCapability,
   AppParadigm,

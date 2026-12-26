@@ -16,6 +16,7 @@ import {
   type BugReport,
   getPriorityMeta,
   PriorityShape,
+  type Project,
   ReportType,
 } from '@bug-smasher/shared';
 import {
@@ -147,6 +148,26 @@ function formatByteSize(bytes: number): string {
             }
           </select>
         </div>
+
+        <!-- Project-Aware Target Selector (rendered strictly from selected project's targets) -->
+        @if (availableTargets().length > 0) {
+          <div class="bs-field" data-testid="adhoc-target-field">
+            <label class="bs-label" for="adhoc-target">Target</label>
+            <select
+              id="adhoc-target"
+              name="reportTarget"
+              class="bs-select"
+              data-testid="adhoc-target-select"
+              [ngModel]="reportTarget()"
+              (ngModelChange)="reportTarget.set($event)"
+            >
+              <option value="">General / Unspecified</option>
+              @for (target of availableTargets(); track target) {
+                <option [value]="target">{{ target }}</option>
+              }
+            </select>
+          </div>
+        }
 
         <!-- Prominent Type-Aware P1–P5 Priority Buttons (no visible heading!) -->
         <div class="bs-field bs-gap-xs">
@@ -382,6 +403,7 @@ export class CreateReportDialogComponent {
 
   readonly reportType = signal<ReportType>(ReportType.Bug);
   readonly projectId = signal<string>('');
+  readonly reportTarget = signal<string>('');
   readonly priority = signal<BugPriority>(BugPriority.P3);
   readonly title = signal<string>('');
   readonly description = signal<string>('');
@@ -391,6 +413,14 @@ export class CreateReportDialogComponent {
   readonly titleError = signal<boolean>(false);
   readonly dragActive = signal<boolean>(false);
   private dragDepth = 0;
+
+  readonly selectedProject = computed<Project | null>(
+    () => this.store.projects().find((p) => p.id === this.projectId()) ?? null,
+  );
+
+  readonly availableTargets = computed<readonly string[]>(
+    () => this.selectedProject()?.targets ?? [],
+  );
 
   readonly activePriorityMeta = computed(() => getPriorityMeta(this.priority(), this.reportType()));
 
@@ -412,6 +442,7 @@ export class CreateReportDialogComponent {
       projects[0]?.id ??
       '';
     this.projectId.set(chosen);
+    this.reportTarget.set('');
     this.reportType.set(ReportType.Bug);
     this.priority.set(BugPriority.P3);
     this.title.set('');
@@ -446,6 +477,10 @@ export class CreateReportDialogComponent {
 
   onProjectChange(id: string): void {
     this.projectId.set(id);
+    const nextTargets = this.store.projects().find((p) => p.id === id)?.targets ?? [];
+    if (!nextTargets.includes(this.reportTarget())) {
+      this.reportTarget.set('');
+    }
   }
 
   onTitleChange(val: string): void {
@@ -625,9 +660,11 @@ export class CreateReportDialogComponent {
       .filter((t) => t.length > 0)
       .slice(0, 32);
 
+    const selectedTarget = this.reportTarget().trim();
     const created = await this.store.createAdHocReport({
       projectId,
       reportType: this.reportType(),
+      ...(selectedTarget ? { reportTarget: selectedTarget } : {}),
       title: trimmedTitle,
       description: this.description().trim(),
       priority: this.priority(),

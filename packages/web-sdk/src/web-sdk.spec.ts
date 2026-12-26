@@ -10,6 +10,8 @@ import {
   BugStatus,
   CanvasContextKind,
   CaptureTargetKind,
+  CaptureTargetSchema,
+  CapturedObjectDescriptorSchema,
   LogLevel,
   ReportSource,
   ReportType,
@@ -39,6 +41,7 @@ import {
   sha256Hex,
   validateAttachedImage,
 } from './index.js';
+import { FULL_PAGE_OBJECT_ID, describeFullPageElement } from './object-picker.js';
 
 function mockElementRect(element: Element, rect: BoundingBox): void {
   const domRect: DOMRect = {
@@ -469,7 +472,7 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
     expect(shadow?.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
 
     // Verify P1–P5 radiogroup appears ABOVE Title input in DOM order
-    const priorityGroupEl = shadow?.querySelector('[role="radiogroup"]');
+    const priorityGroupEl = shadow?.querySelector('.bs-priority-group[role="radiogroup"]');
     expect(priorityGroupEl).not.toBeNull();
     expect(titleInput).not.toBeNull();
     expect(
@@ -1306,7 +1309,9 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
       expect(shadow.querySelectorAll('[data-testid="bs-selected-object-chip"]')).toHaveLength(1);
       shadow.querySelector<HTMLButtonElement>('[data-testid="bs-remove-object-btn"]')!.click();
       expect(shadow.querySelectorAll('[data-testid="bs-selected-object-chip"]')).toHaveLength(0);
-      expect(mounted.element.getCaptureMode()).toBe(WidgetCaptureMode.FullViewport);
+      expect(mounted.element.getCaptureMode()).toBeNull();
+      expect(mounted.element.getCaptureTarget()).toBeUndefined();
+      expect(mounted.element.isFullPageSelected()).toBe(false);
 
       // Switch to Feature mode -> P1–P5 labels update and log/network badges hide
       shadow.querySelector<HTMLButtonElement>('[data-testid="bs-type-feature"]')!.click();
@@ -1381,6 +1386,329 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
     } finally {
       capture.dispose();
       console.info = originalInfo;
+    }
+  });
+
+  it('orders widget layout: header -> capability strip -> Bug/Feature toggle -> item selection -> P1–P5 -> Title -> Description -> telemetry badges -> footer', async () => {
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_layout_key',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+    });
+
+    try {
+      await mounted.element.open();
+      const shadow = mounted.element.shadowRoot!;
+
+      const orderedNodes: Array<{ name: string; el: Element | null }> = [
+        { name: 'header', el: shadow.querySelector('header.bs-header') },
+        { name: 'profileStrip', el: shadow.querySelector('[data-testid="bs-profile-strip"]') },
+        { name: 'typeToggle', el: shadow.querySelector('.bs-type-toggle') },
+        { name: 'modeBar', el: shadow.querySelector('.bs-modes') },
+        { name: 'dropzone', el: shadow.querySelector('[data-testid="bs-image-dropzone"]') },
+        { name: 'capturedItems', el: shadow.querySelector('[data-testid="bs-captured-items"]') },
+        {
+          name: 'priorityGroup',
+          el: shadow.querySelector('.bs-priority-group[role="radiogroup"]'),
+        },
+        { name: 'priorityDesc', el: shadow.querySelector('.bs-priority-desc') },
+        { name: 'titleInput', el: shadow.querySelector('#bs-title-input') },
+        { name: 'descInput', el: shadow.querySelector('#bs-description-input') },
+        { name: 'telemetryBadges', el: shadow.querySelector('.bs-badges') },
+        { name: 'footer', el: shadow.querySelector('footer.bs-footer') },
+      ];
+
+      for (const item of orderedNodes) {
+        expect(item.el, `${item.name} should exist`).not.toBeNull();
+      }
+
+      for (let i = 0; i < orderedNodes.length - 1; i += 1) {
+        const current = orderedNodes[i]!;
+        const next = orderedNodes[i + 1]!;
+        const follows = Boolean(
+          current.el!.compareDocumentPosition(next.el!) & Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+        expect(follows, `${current.name} must precede ${next.name}`).toBe(true);
+      }
+
+      // Priority section has no visible heading but retains accessible aria-label
+      expect(shadow.querySelector('#bs-priority-label')).toBeNull();
+      expect(shadow.querySelector('.bs-priority-group')?.getAttribute('aria-label')).toBe(
+        'Priority level',
+      );
+    } finally {
+      mounted.destroy();
+    }
+  });
+
+  it('starts with zero default selection, supports multiple picked elements + multiple regions + single Full Page invariant, and submits cleanly when empty or populated', async () => {
+    const submittedPayloads: IngestBugRequest[] = [];
+    const mockFetch = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/ingest/bugs')) {
+        submittedPayloads.push(JSON.parse(String(init?.body)) as IngestBugRequest);
+        return new Response(
+          JSON.stringify({
+            bugId: `bug_multi_${submittedPayloads.length}`,
+            status: BugStatus.Open,
+            createdAt: '2026-12-26T00:00:00.000Z',
+            uploadGrants: [],
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const btnOne = document.createElement('button');
+    btnOne.id = 'pick-one';
+    btnOne.textContent = 'First Action';
+    mockElementRect(btnOne, { x: 10, y: 10, width: 90, height: 32 });
+
+    const btnTwo = document.createElement('button');
+    btnTwo.id = 'pick-two';
+    btnTwo.textContent = 'Second Action';
+    mockElementRect(btnTwo, { x: 120, y: 10, width: 90, height: 32 });
+
+    const cardRegionA = document.createElement('section');
+    cardRegionA.id = 'region-card-a';
+    cardRegionA.textContent = 'Card A';
+    mockElementRect(cardRegionA, { x: 10, y: 100, width: 100, height: 60 });
+
+    const cardRegionB = document.createElement('section');
+    cardRegionB.id = 'region-card-b';
+    cardRegionB.textContent = 'Card B';
+    mockElementRect(cardRegionB, { x: 200, y: 100, width: 100, height: 60 });
+
+    document.body.append(btnOne, btnTwo, cardRegionA, cardRegionB);
+
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_zero_default_key',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+      fetchImpl: mockFetch,
+    });
+
+    try {
+      await mounted.element.open();
+      const shadow = mounted.element.shadowRoot!;
+
+      // 1. Zero default selection on open
+      expect(mounted.element.isFullPageSelected()).toBe(false);
+      expect(mounted.element.getCaptureMode()).toBeNull();
+      expect(mounted.element.getCaptureTarget()).toBeUndefined();
+      expect(shadow.querySelector<HTMLElement>('[data-testid="bs-captured-items"]')?.hidden).toBe(
+        true,
+      );
+      expect(shadow.querySelector('[data-badge="objects"]')?.textContent).toBe('Objects: 0');
+      const modeButtons = Array.from(shadow.querySelectorAll<HTMLButtonElement>('.bs-mode-btn'));
+      expect(modeButtons.length).toBe(3);
+      for (const btn of modeButtons) {
+        expect(btn.getAttribute('aria-pressed')).toBe('false');
+      }
+
+      // 2. Submitting with empty selection succeeds with captureTarget undefined
+      const titleInput = shadow.querySelector<HTMLInputElement>('#bs-title-input')!;
+      titleInput.value = 'Optional context report';
+      shadow
+        .querySelector<HTMLFormElement>('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await vi.waitFor(() => {
+        expect(submittedPayloads).toHaveLength(1);
+      });
+      expect(submittedPayloads[0]?.captureTarget).toBeUndefined();
+
+      // 3. Reopen -> still zero default selection
+      await mounted.element.open();
+      expect(mounted.element.isFullPageSelected()).toBe(false);
+      expect(mounted.element.getCaptureTarget()).toBeUndefined();
+
+      // 4. Add Full Page once, then click Full Page again -> strictly 1 Full Page entry (no duplicate)
+      const fullBtn = shadow.querySelector<HTMLButtonElement>(
+        `[data-mode="${WidgetCaptureMode.FullViewport}"]`,
+      )!;
+      fullBtn.click();
+      expect(mounted.element.isFullPageSelected()).toBe(true);
+      expect(fullBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(shadow.querySelectorAll('[data-selection-kind="full_page"]')).toHaveLength(1);
+
+      fullBtn.click();
+      expect(shadow.querySelectorAll('[data-selection-kind="full_page"]')).toHaveLength(1);
+      const fullChip = shadow.querySelector<HTMLElement>('[data-selection-kind="full_page"]')!;
+      expect(fullChip.getAttribute('data-highlighted')).toBe('true');
+
+      // 5. Pick two separate elements -> both coexist with Full Page
+      const pickBtn = shadow.querySelector<HTMLButtonElement>(
+        `[data-mode="${WidgetCaptureMode.PickObject}"]`,
+      )!;
+      pickBtn.click();
+      btnOne.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 25, clientY: 20 }));
+      await vi.waitFor(() => {
+        expect(mounted.element.isDialogOpen()).toBe(true);
+      });
+
+      pickBtn.click();
+      btnTwo.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 140, clientY: 20 }));
+      await vi.waitFor(() => {
+        expect(mounted.element.isDialogOpen()).toBe(true);
+      });
+
+      expect(shadow.querySelectorAll('[data-selection-kind="element"]')).toHaveLength(2);
+      expect(shadow.querySelectorAll('[data-selection-kind="full_page"]')).toHaveLength(1);
+
+      // 6. Drag two separate box-select regions -> both regions coexist alongside Full Page & elements
+      const regionBtn = shadow.querySelector<HTMLButtonElement>(
+        `[data-mode="${WidgetCaptureMode.GroupMarquee}"]`,
+      )!;
+      regionBtn.click();
+      document.dispatchEvent(
+        new MouseEvent('mousedown', { bubbles: true, clientX: 5, clientY: 95 }),
+      );
+      document.dispatchEvent(
+        new MouseEvent('mouseup', { bubbles: true, clientX: 115, clientY: 165 }),
+      );
+      await vi.waitFor(() => {
+        expect(mounted.element.isDialogOpen()).toBe(true);
+      });
+
+      regionBtn.click();
+      document.dispatchEvent(
+        new MouseEvent('mousedown', { bubbles: true, clientX: 195, clientY: 95 }),
+      );
+      document.dispatchEvent(
+        new MouseEvent('mouseup', { bubbles: true, clientX: 305, clientY: 165 }),
+      );
+      await vi.waitFor(() => {
+        expect(mounted.element.isDialogOpen()).toBe(true);
+      });
+
+      expect(mounted.element.getSelectedRegions()).toHaveLength(2);
+      expect(shadow.querySelectorAll('[data-selection-kind="region"]')).toHaveLength(2);
+      expect(shadow.querySelectorAll('[data-testid="bs-selected-object-chip"]')).toHaveLength(5);
+
+      const combinedTarget = mounted.element.getCaptureTarget();
+      expect(combinedTarget).toBeDefined();
+      expect(CaptureTargetSchema.safeParse(combinedTarget).success).toBe(true);
+      const objectIds = combinedTarget?.objects.map((o) => o.id) ?? [];
+      expect(objectIds).toContain(FULL_PAGE_OBJECT_ID);
+      expect(objectIds).toContain('dom:button#pick-one');
+      expect(objectIds).toContain('dom:button#pick-two');
+      expect(objectIds).toContain('dom:section#region-card-a');
+      expect(objectIds).toContain('dom:section#region-card-b');
+
+      // 7. Clicking Full Page again while elements & regions exist keeps single Full Page + all others
+      fullBtn.click();
+      expect(shadow.querySelectorAll('[data-selection-kind="full_page"]')).toHaveLength(1);
+      expect(shadow.querySelectorAll('[data-selection-kind="element"]')).toHaveLength(2);
+      expect(shadow.querySelectorAll('[data-selection-kind="region"]')).toHaveLength(2);
+
+      // 8. Individual discard buttons remove one item at a time
+      const removeFullBtn = shadow.querySelector<HTMLButtonElement>(
+        '[data-selection-kind="full_page"] [data-testid="bs-remove-object-btn"]',
+      )!;
+      removeFullBtn.click();
+      expect(mounted.element.isFullPageSelected()).toBe(false);
+      expect(fullBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(shadow.querySelectorAll('[data-testid="bs-selected-object-chip"]')).toHaveLength(4);
+
+      // Submit populated multi-selection report -> resets back to zero selection
+      titleInput.value = 'Multi-selection context report';
+      shadow
+        .querySelector<HTMLFormElement>('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await vi.waitFor(() => {
+        expect(submittedPayloads).toHaveLength(2);
+      });
+      expect(submittedPayloads[1]?.captureTarget?.objects.length).toBeGreaterThanOrEqual(4);
+      expect(mounted.element.getCaptureTarget()).toBeUndefined();
+      expect(mounted.element.getCaptureMode()).toBeNull();
+      expect(mounted.element.isFullPageSelected()).toBe(false);
+    } finally {
+      mounted.destroy();
+    }
+  });
+
+  it('captures full <html> DOM/CSS descriptor for Web Full Page and falls back to <body> when documentElement is absent', async () => {
+    const prevTitle = document.title;
+    const prevLang = document.documentElement.getAttribute('lang');
+    document.title = 'Dashboard for alice@example.com';
+    document.documentElement.setAttribute('lang', 'en');
+    document.documentElement.setAttribute('data-theme', 'dark');
+    document.documentElement.setAttribute('data-token', 'secret-html-token');
+    document.documentElement.style.display = 'block';
+    document.documentElement.style.fontSize = '16px';
+    mockElementRect(document.documentElement, { x: 0, y: 0, width: 1440, height: 900 });
+
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_fullpage_key',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+    });
+
+    try {
+      await mounted.element.open();
+      const descriptor = mounted.element.selectFullPage();
+      expect(descriptor).not.toBeNull();
+      expect(CapturedObjectDescriptorSchema.safeParse(descriptor).success).toBe(true);
+      expect(descriptor?.id).toBe(FULL_PAGE_OBJECT_ID);
+      expect(descriptor?.kind).toBe(CaptureTargetKind.FullViewport);
+      expect(descriptor?.tagName).toBe('html');
+      expect(descriptor?.selector).toMatch(/^html/);
+      expect(descriptor?.label).toContain('Full Page');
+      expect(descriptor?.label).not.toContain('alice@example.com');
+      expect(descriptor?.label).toContain('[REDACTED]');
+      expect(descriptor?.attributes['lang']).toBe('en');
+      expect(descriptor?.attributes['data-theme']).toBe('dark');
+      expect(descriptor?.attributes['data-token']).toBe('[REDACTED]');
+      expect(descriptor?.computedStyles?.['display']).toBe('block');
+      expect(descriptor?.computedStyles?.['font-size']).toBe('16px');
+      expect(descriptor?.boundingBox).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+
+      const target = mounted.element.getCaptureTarget();
+      expect(target?.kind).toBe(CaptureTargetKind.FullViewport);
+      expect(target?.objects).toHaveLength(1);
+      expect(target?.objects[0]?.tagName).toBe('html');
+      expect(CaptureTargetSchema.safeParse(target).success).toBe(true);
+
+      // Fallback to document.body when documentElement is null
+      const bodyStub = document.createElement('body');
+      bodyStub.setAttribute('data-view', 'fallback');
+      bodyStub.style.display = 'flex';
+      mockElementRect(bodyStub, { x: 0, y: 0, width: 800, height: 600 });
+      const docWithoutHtml = {
+        documentElement: null,
+        body: bodyStub,
+        title: 'Body Only Page',
+        defaultView: window,
+      } as unknown as Document;
+
+      const fallbackDesc = describeFullPageElement(docWithoutHtml, {
+        includeComputedStyles: true,
+      });
+      expect(fallbackDesc).not.toBeNull();
+      expect(fallbackDesc?.tagName).toBe('body');
+      expect(fallbackDesc?.selector).toBe('body');
+      expect(fallbackDesc?.attributes['data-view']).toBe('fallback');
+      expect(fallbackDesc?.boundingBox).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+      expect(CapturedObjectDescriptorSchema.safeParse(fallbackDesc).success).toBe(true);
+    } finally {
+      mounted.destroy();
+      document.title = prevTitle;
+      if (prevLang === null) {
+        document.documentElement.removeAttribute('lang');
+      } else {
+        document.documentElement.setAttribute('lang', prevLang);
+      }
+      document.documentElement.removeAttribute('data-theme');
+      document.documentElement.removeAttribute('data-token');
+      document.documentElement.style.display = '';
+      document.documentElement.style.fontSize = '';
     }
   });
 });

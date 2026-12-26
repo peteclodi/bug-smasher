@@ -59,6 +59,9 @@ interface KeyValuePair {
   selector: 'bs-bug-detail-page',
   imports: [FormsModule, RouterLink, PriorityBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    class: 'bs-page-stack',
+  },
   template: `
     @if (store.selectedBug(); as bug) {
       <header class="bs-page-header">
@@ -78,6 +81,11 @@ interface KeyValuePair {
             <span class="bs-badge bs-badge-source" data-testid="detail-report-source-badge">
               Source: {{ formatSourceLabel(bugReportSource(bug)) }}
             </span>
+            @if (bug.reportTarget; as reportTarget) {
+              <span class="bs-badge bs-badge-accent" data-testid="detail-report-target-badge">
+                Target: {{ reportTarget }}
+              </span>
+            }
             <span class="bs-badge">{{ bug.id }}</span>
             <span class="bs-badge bs-badge-info">{{ bug.platform }}</span>
             @if ((bug.wasmDiagnostics?.panicCount ?? 0) > 0) {
@@ -427,6 +435,10 @@ interface KeyValuePair {
                     </dd>
                     <dt>Source</dt>
                     <dd>{{ formatSourceLabel(bugReportSource(bug)) }}</dd>
+                    @if (bug.reportTarget; as reportTarget) {
+                      <dt>Target</dt>
+                      <dd data-testid="overview-report-target">{{ reportTarget }}</dd>
+                    }
                     <dt>Platform</dt>
                     <dd>{{ bug.environment.platform }}</dd>
                     <dt>App Version</dt>

@@ -1,3 +1,6 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   BugPlatform,
   WidgetCorner,
@@ -30,6 +33,31 @@ export interface DemoSeedOptions {
   slug?: string;
   ingestKey: string;
   allowedOrigins?: string[];
+  targets?: string[];
+}
+
+export interface InMemoryRepositoryOptions {
+  seed?: DemoSeedOptions;
+  snapshotFilePath?: string;
+}
+
+interface InMemorySnapshot {
+  version: 1;
+  savedAt: string;
+  projects: StoredProject[];
+  bugs: BugReport[];
+  telemetry: BugTelemetry[];
+  comments: Record<string, BugComment[]>;
+  mcpKeys: StoredMcpKey[];
+  auditLogs: AuditLogEntry[];
+  sessions: SessionRecord[];
+  users: UserRecord[];
+}
+
+function isDemoSeedOptions(
+  value: DemoSeedOptions | InMemoryRepositoryOptions,
+): value is DemoSeedOptions {
+  return 'ingestKey' in value && typeof value.ingestKey === 'string';
 }
 
 function cloneValue<T>(value: T): T {
@@ -55,11 +83,122 @@ export class InMemoryBugRepository implements BugRepositoryPort {
   private readonly auditLogs: AuditLogEntry[] = [];
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly users = new Map<string, UserRecord>();
+  private readonly snapshotFilePath?: string;
 
-  public constructor(seed?: DemoSeedOptions) {
+  public constructor(options?: DemoSeedOptions | InMemoryRepositoryOptions) {
+    let seed: DemoSeedOptions | undefined;
+    if (options) {
+      if (isDemoSeedOptions(options)) {
+        seed = options;
+      } else {
+        seed = options.seed;
+        if (options.snapshotFilePath) {
+          this.snapshotFilePath = path.resolve(options.snapshotFilePath);
+        }
+      }
+    }
+
+    if (this.snapshotFilePath) {
+      this.hydrateFromSnapshot();
+    }
+
     if (seed) {
       this.seedDemoProject(seed);
     }
+  }
+
+  private hydrateFromSnapshot(): void {
+    if (!this.snapshotFilePath || !fs.existsSync(this.snapshotFilePath)) {
+      return;
+    }
+    try {
+      const raw = fs.readFileSync(this.snapshotFilePath, 'utf8');
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') {
+        return;
+      }
+      const snap = parsed as Partial<InMemorySnapshot>;
+      if (Array.isArray(snap.projects)) {
+        for (const project of snap.projects) {
+          if (project && typeof project.id === 'string') {
+            this.projects.set(project.id, cloneValue(project));
+          }
+        }
+      }
+      if (Array.isArray(snap.bugs)) {
+        for (const bug of snap.bugs) {
+          if (bug && typeof bug.id === 'string') {
+            this.bugs.set(bug.id, cloneValue(bug));
+          }
+        }
+      }
+      if (Array.isArray(snap.telemetry)) {
+        for (const item of snap.telemetry) {
+          if (item && typeof item.bugId === 'string') {
+            this.telemetry.set(item.bugId, cloneValue(item));
+          }
+        }
+      }
+      if (snap.comments && typeof snap.comments === 'object' && !Array.isArray(snap.comments)) {
+        for (const [bugId, list] of Object.entries(snap.comments)) {
+          if (Array.isArray(list)) {
+            this.comments.set(bugId, cloneValue(list));
+          }
+        }
+      }
+      if (Array.isArray(snap.mcpKeys)) {
+        for (const key of snap.mcpKeys) {
+          if (key && typeof key.id === 'string') {
+            this.mcpKeys.set(key.id, cloneValue(key));
+          }
+        }
+      }
+      if (Array.isArray(snap.auditLogs)) {
+        this.auditLogs.push(...cloneValue(snap.auditLogs));
+      }
+      if (Array.isArray(snap.sessions)) {
+        for (const session of snap.sessions) {
+          if (session && typeof session.id === 'string') {
+            this.sessions.set(session.id, cloneValue(session));
+          }
+        }
+      }
+      if (Array.isArray(snap.users)) {
+        for (const user of snap.users) {
+          if (user && typeof user.id === 'string') {
+            this.users.set(user.id, cloneValue(user));
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(
+        '[bug-smasher] Failed to hydrate local dev snapshot; starting with clean state:',
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  private persistSnapshot(): void {
+    if (!this.snapshotFilePath) {
+      return;
+    }
+    const snapshot: InMemorySnapshot = {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      projects: Array.from(this.projects.values()),
+      bugs: Array.from(this.bugs.values()),
+      telemetry: Array.from(this.telemetry.values()),
+      comments: Object.fromEntries(this.comments.entries()),
+      mcpKeys: Array.from(this.mcpKeys.values()),
+      auditLogs: this.auditLogs,
+      sessions: Array.from(this.sessions.values()),
+      users: Array.from(this.users.values()),
+    };
+    const parentDir = path.dirname(this.snapshotFilePath);
+    fs.mkdirSync(parentDir, { recursive: true });
+    const tmpPath = `${this.snapshotFilePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), 'utf8');
+    fs.renameSync(tmpPath, this.snapshotFilePath);
   }
 
   public seedDemoProject(seed: DemoSeedOptions): StoredProject {
@@ -89,13 +228,16 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       widgetConfig,
       ingestKeyPrefix: seed.ingestKey.slice(0, 14),
       ingestKeyHash: sha256Hex(seed.ingestKey),
+      ...(seed.targets ? { targets: [...seed.targets] } : {}),
     };
     this.projects.set(project.id, cloneValue(project));
+    this.persistSnapshot();
     return cloneValue(project);
   }
 
   public async createProject(project: StoredProject): Promise<StoredProject> {
     this.projects.set(project.id, cloneValue(project));
+    this.persistSnapshot();
     return cloneValue(project);
   }
 
@@ -133,7 +275,13 @@ export class InMemoryBugRepository implements BugRepositoryPort {
     patch: Partial<
       Pick<
         StoredProject,
-        'name' | 'platform' | 'widgetConfig' | 'ingestKeyHash' | 'ingestKeyPrefix' | 'updatedAt'
+        | 'name'
+        | 'platform'
+        | 'widgetConfig'
+        | 'targets'
+        | 'ingestKeyHash'
+        | 'ingestKeyPrefix'
+        | 'updatedAt'
       >
     >,
   ): Promise<StoredProject | null> {
@@ -145,13 +293,16 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       ...existing,
       ...patch,
       widgetConfig: patch.widgetConfig ? cloneValue(patch.widgetConfig) : existing.widgetConfig,
+      ...(patch.targets !== undefined ? { targets: [...patch.targets] } : {}),
     };
     this.projects.set(id, cloneValue(updated));
+    this.persistSnapshot();
     return cloneValue(updated);
   }
 
   public async createBug(bug: BugReport): Promise<BugReport> {
     this.bugs.set(bug.id, cloneValue(bug));
+    this.persistSnapshot();
     return cloneValue(bug);
   }
 
@@ -187,6 +338,9 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       if (filter.reportSource && resolveReportSource(bug.reportSource) !== filter.reportSource) {
         return false;
       }
+      if (filter.reportTarget && bug.reportTarget !== filter.reportTarget) {
+        return false;
+      }
       if (filter.hasWasmError !== undefined && bugHasWasmError(bug) !== filter.hasWasmError) {
         return false;
       }
@@ -195,6 +349,7 @@ export class InMemoryBugRepository implements BugRepositoryPort {
           bug.id,
           bug.title,
           bug.description,
+          bug.reportTarget ?? '',
           ...bug.tags,
           bug.wasmDiagnostics?.modules.map((m) => m.lastPanicMessage ?? '').join(' ') ?? '',
         ]
@@ -245,6 +400,7 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       delete updated.assignee;
     }
     this.bugs.set(bugId, cloneValue(updated));
+    this.persistSnapshot();
     return cloneValue(updated);
   }
 
@@ -265,11 +421,13 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       ...(finalizedAt ? { finalizedAt } : {}),
     };
     this.bugs.set(bugId, cloneValue(updated));
+    this.persistSnapshot();
     return cloneValue(updated);
   }
 
   public async saveBugTelemetry(telemetry: BugTelemetry): Promise<void> {
     this.telemetry.set(telemetry.bugId, cloneValue(telemetry));
+    this.persistSnapshot();
   }
 
   public async getBugTelemetry(bugId: string): Promise<BugTelemetry | null> {
@@ -287,6 +445,7 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       bug.commentCount = existingList.length;
       bug.updatedAt = comment.createdAt;
     }
+    this.persistSnapshot();
     return cloneValue(comment);
   }
 
@@ -300,6 +459,7 @@ export class InMemoryBugRepository implements BugRepositoryPort {
 
   public async createMcpKey(key: StoredMcpKey): Promise<StoredMcpKey> {
     this.mcpKeys.set(key.id, cloneValue(key));
+    this.persistSnapshot();
     return cloneValue(key);
   }
 
@@ -328,6 +488,7 @@ export class InMemoryBugRepository implements BugRepositoryPort {
     const found = this.mcpKeys.get(keyId);
     if (found) {
       found.lastUsedAt = timestamp;
+      this.persistSnapshot();
     }
   }
 
@@ -337,11 +498,13 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       return null;
     }
     found.revokedAt = revokedAt;
+    this.persistSnapshot();
     return cloneValue(found);
   }
 
   public async appendAuditLog(entry: AuditLogEntry): Promise<AuditLogEntry> {
     this.auditLogs.push(cloneValue(entry));
+    this.persistSnapshot();
     return cloneValue(entry);
   }
 
@@ -354,6 +517,7 @@ export class InMemoryBugRepository implements BugRepositoryPort {
 
   public async createSession(session: SessionRecord): Promise<SessionRecord> {
     this.sessions.set(session.id, cloneValue(session));
+    this.persistSnapshot();
     return cloneValue(session);
   }
 
@@ -366,19 +530,26 @@ export class InMemoryBugRepository implements BugRepositoryPort {
     const found = this.sessions.get(sessionId);
     if (found) {
       found.revokedAt = revokedAt;
+      this.persistSnapshot();
     }
   }
 
   public async revokeAllUserSessions(uid: string, revokedAt: string): Promise<void> {
+    let changed = false;
     for (const session of this.sessions.values()) {
       if (session.user.uid === uid && !session.revokedAt) {
         session.revokedAt = revokedAt;
+        changed = true;
       }
+    }
+    if (changed) {
+      this.persistSnapshot();
     }
   }
 
   public async upsertUser(user: UserRecord): Promise<UserRecord> {
     this.users.set(user.id, cloneValue(user));
+    this.persistSnapshot();
     return cloneValue(user);
   }
 
@@ -414,6 +585,8 @@ export class InMemoryBugRepository implements BugRepositoryPort {
   }
 
   public async deleteUserById(id: string): Promise<void> {
-    this.users.delete(id);
+    if (this.users.delete(id)) {
+      this.persistSnapshot();
+    }
   }
 }

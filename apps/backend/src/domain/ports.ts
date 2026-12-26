@@ -103,6 +103,7 @@ export interface BugSearchFilter {
   projectIds?: string[];
   reportType?: ReportType;
   reportSource?: ReportSource;
+  reportTarget?: string;
   platform?: BugPlatform;
   status?: BugStatus;
   severity?: BugSeverity;
@@ -118,12 +119,14 @@ export interface CreateProjectInput {
   slug?: string;
   platform: BugPlatform;
   widgetConfig?: Partial<WidgetConfig>;
+  targets?: string[];
 }
 
 export interface UpdateProjectInput {
   name?: string;
   platform?: BugPlatform;
   widgetConfig?: Partial<WidgetConfig>;
+  targets?: string[];
 }
 
 export interface UpdateBugInput {
@@ -182,7 +185,13 @@ export interface BugRepositoryPort {
     patch: Partial<
       Pick<
         StoredProject,
-        'name' | 'platform' | 'widgetConfig' | 'ingestKeyHash' | 'ingestKeyPrefix' | 'updatedAt'
+        | 'name'
+        | 'platform'
+        | 'widgetConfig'
+        | 'targets'
+        | 'ingestKeyHash'
+        | 'ingestKeyPrefix'
+        | 'updatedAt'
       >
     >,
   ): Promise<StoredProject | null>;

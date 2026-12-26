@@ -438,6 +438,7 @@ export class HttpAdminBugsAdapter extends AdminBugsPort {
     const payload: AdminCreateReportRequest = {
       projectId: input.projectId,
       reportType: input.reportType,
+      ...(input.reportTarget ? { reportTarget: input.reportTarget } : {}),
       title: input.title,
       description: input.description,
       priority: input.priority,
@@ -585,6 +586,7 @@ export class HttpAdminProjectsAdapter extends AdminProjectsPort {
       name: input.name,
       slug: input.slug,
       platform: input.platform,
+      ...(input.targets ? { targets: input.targets } : {}),
       widgetConfig: {
         allowedOrigins: input.allowedOrigins,
       },
@@ -599,6 +601,14 @@ export class HttpAdminProjectsAdapter extends AdminProjectsPort {
       `/api/v1/projects/${encodeURIComponent(projectId)}`,
       HttpMethod.Patch,
       { widgetConfig },
+    );
+  }
+
+  override async updateProjectTargets(projectId: string, targets: string[]): Promise<Project> {
+    return this.http.requestJson<Project>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}`,
+      HttpMethod.Patch,
+      { targets },
     );
   }
 

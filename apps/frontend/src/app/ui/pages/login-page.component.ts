@@ -39,12 +39,12 @@ import { isModEnter } from '../keyboard-shortcuts';
           <div
             hlmAlert
             [variant]="alertVariants.Default"
-            class="mb-4 border-amber-500/45 bg-amber-500/10"
+            class="bs-alert-pending mb-4"
             role="status"
             data-testid="access-request-pending-banner"
           >
             <svg
-              class="mt-0.5 size-4 shrink-0 text-amber-500"
+              class="bs-alert-pending-icon mt-0.5 size-4 shrink-0"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -58,7 +58,7 @@ import { isModEnter } from '../keyboard-shortcuts';
             </svg>
             <div class="space-y-1">
               <strong class="block text-sm font-semibold">Access Request Pending</strong>
-              <span class="block text-xs text-muted-foreground">{{ pendingMsg }}</span>
+              <span class="block text-xs bs-text-secondary">{{ pendingMsg }}</span>
             </div>
           </div>
         }
@@ -88,7 +88,7 @@ import { isModEnter } from '../keyboard-shortcuts';
             hlmBtn
             type="button"
             data-testid="google-signin-btn"
-            class="w-full"
+            class="bs-touch-btn w-full"
             [disabled]="store.authBusy()"
             (click)="onGoogleSignIn()"
           >
@@ -99,6 +99,10 @@ import { isModEnter } from '../keyboard-shortcuts';
             </svg>
             <span>Continue with Google (Firebase Auth)</span>
           </button>
+
+          <div class="bs-login-divider" aria-hidden="true">
+            <span>or sign in with email</span>
+          </div>
 
           <form
             class="bs-stack"
@@ -142,7 +146,7 @@ import { isModEnter } from '../keyboard-shortcuts';
               type="submit"
               [variant]="buttonVariants.Outline"
               data-testid="email-signin-btn"
-              class="w-full"
+              class="bs-touch-btn w-full"
               [disabled]="store.authBusy() || !email().trim() || password().length < 8"
             >
               <svg
@@ -194,7 +198,7 @@ import { isModEnter } from '../keyboard-shortcuts';
                   type="submit"
                   [variant]="buttonVariants.Secondary"
                   data-testid="dev-signin-btn"
-                  class="w-full"
+                  class="bs-touch-btn w-full"
                   [disabled]="store.authBusy() || !devEmail().trim()"
                 >
                   Sign In via Local Dev Session

@@ -235,11 +235,36 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       'Box Select',
     );
 
-    // P1–P5 radiogroup sits ABOVE the Title input
+    // Zero-default selection on open: all mode buttons start unpressed & 0 captured items
+    const modeButtons = page.locator('bug-smasher-widget .bs-mode-btn');
+    await expect(modeButtons).toHaveCount(3);
+    for (let i = 0; i < 3; i += 1) {
+      await expect(modeButtons.nth(i)).toHaveAttribute('aria-pressed', 'false');
+    }
+    await expect(
+      page.locator('bug-smasher-widget [data-testid="bs-selected-object-chip"]'),
+    ).toHaveCount(0);
+
+    // Reordered widget layout: capability strip -> Bug/Feature toggle -> Item selection UI -> P1–P5 -> Title
+    const profileStripBox = await page
+      .locator('bug-smasher-widget [data-testid="bs-profile-strip"]')
+      .boundingBox();
+    const typeToggleBox = await page
+      .locator('bug-smasher-widget [data-testid="bs-type-bug"]')
+      .boundingBox();
+    const pickerModeBox = await page
+      .locator('bug-smasher-widget [data-mode="full_viewport"]')
+      .boundingBox();
     const priorityBox = await page.locator('bug-smasher-widget .bs-priority-group').boundingBox();
     const titleBox = await page.locator('bug-smasher-widget #bs-title-input').boundingBox();
+    expect(profileStripBox).not.toBeNull();
+    expect(typeToggleBox).not.toBeNull();
+    expect(pickerModeBox).not.toBeNull();
     expect(priorityBox).not.toBeNull();
     expect(titleBox).not.toBeNull();
+    expect(profileStripBox!.y + profileStripBox!.height).toBeLessThanOrEqual(typeToggleBox!.y + 4);
+    expect(typeToggleBox!.y + typeToggleBox!.height).toBeLessThanOrEqual(pickerModeBox!.y + 4);
+    expect(pickerModeBox!.y + pickerModeBox!.height).toBeLessThanOrEqual(priorityBox!.y + 4);
     expect(priorityBox!.y + priorityBox!.height).toBeLessThanOrEqual(titleBox!.y + 2);
 
     await page.locator('bug-smasher-widget [data-mode="pick_object"]').click();
@@ -382,11 +407,41 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       expect(webStorageState.sessionDiagRaw).not.toContain(sessionCookie.value);
     }
 
-    // Confirm both live-captured bugs appear in Bug Queue
-    await expect(page.getByTestId(`bug-row-${singlePickBugId}`)).toContainText(
-      'Orbiter Alpha NaN trajectory panic',
-    );
-    await expect(page.getByTestId(`bug-row-${singlePickBugId}`)).toContainText('WASM Panic (1)');
+    // Confirm both live-captured bugs appear in Bug Queue + Phase 3 Bug Queue Redesign assertions
+    await expect(page.getByTestId('priority-guide-disclosure')).toHaveCount(0);
+    await expect(page.getByTestId('filter-wasm-checkbox')).toHaveCount(0);
+    const headerTexts = await page
+      .getByTestId('bug-queue-table')
+      .locator('thead th')
+      .allInnerTexts();
+    expect(headerTexts.length).toBe(5);
+    expect(headerTexts.join(' ')).not.toContain('Capture Target');
+
+    // Priority legend popover trigger opens native popover
+    await page.getByTestId('priority-legend-trigger').click();
+    await expect(page.getByTestId('priority-legend-popover')).toBeVisible();
+    await page.getByTestId('priority-legend-trigger').click();
+    await expect(page.getByTestId('priority-legend-popover')).toBeHidden();
+
+    // Quick chip WASM filters to WASM panic bugs & shows active filter pills
+    await page.getByTestId('quick-chip-wasm').click();
+    await expect(page.getByTestId('active-filter-pills')).toBeVisible();
+    await expect(page.getByTestId(`bug-row-${singlePickBugId}`)).toBeVisible();
+    await page.getByTestId('quick-chip-all').click();
+
+    const singleRow = page.getByTestId(`bug-row-${singlePickBugId}`);
+    await expect(singleRow).toContainText('Orbiter Alpha NaN trajectory panic');
+    await expect(singleRow).toContainText('WASM Panic (1)');
+    // Redundant Widget source badge is omitted on widget-originated reports
+    await expect(singleRow.getByTestId('report-source-badge')).toHaveCount(0);
+    await expect(page.getByTestId(`priority-control-${singlePickBugId}`)).toBeVisible();
+    await expect(page.getByTestId(`quick-priority-${singlePickBugId}`)).toHaveValue(BugPriority.P1);
+
+    // Copy bug link button stops row-click propagation and updates status feedback
+    await page.getByTestId(`copy-bug-link-${singlePickBugId}`).click();
+    await expect(page).toHaveURL(/\/bugs$/);
+    await expect(page.getByTestId('queue-live-status')).toContainText(singlePickBugId);
+
     await expect(page.getByTestId(`bug-row-${marqueeGroupBugId}`)).toContainText(
       'Multi-object HUD & thruster desync',
     );
@@ -481,9 +536,9 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       'Confirmed Barnes-Hut octree leaf index boundary off-by-one.',
     );
 
-    // Also inspect Group Marquee bug overlays to verify both DOM and Canvas objects were captured
+    // Also inspect Group Marquee bug overlays via full-row click navigation (non-interactive Platform cell)
     await page.getByTestId('nav-bugs').click();
-    await page.getByTestId(`bug-link-${marqueeGroupBugId}`).click();
+    await page.getByTestId(`bug-row-${marqueeGroupBugId}`).locator('td').nth(0).click();
     await expect(page.getByTestId('bug-detail-title')).toHaveText(
       'Multi-object HUD & thruster desync',
     );
@@ -496,7 +551,7 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await assertZeroBrowserErrors(page, diag);
   });
 
-  test('3. Projects & Widget Generator: switch all 4 platform snippet tabs and assert reactive code updates', async ({
+  test('3. Projects & Widget Generator: tabbed Credentials/Targets, Configurator, and all 4 platform SDK snippets', async ({
     page,
   }) => {
     const diag = await attachDiagnosticsTracker(page);
@@ -505,16 +560,40 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await page.getByTestId('dev-signin-btn').click();
     await page.getByTestId('nav-projects').click();
 
-    const snippetCode = page.getByTestId('generated-snippet-code');
-    await expect(snippetCode).toContainText(
-      "import { mountBugSmasherWidget } from '@bug-smasher/web-sdk'",
+    // Tab 1 (default): Credentials & Origins + Project Targets editor
+    await expect(page.getByTestId('projects-tablist')).toBeVisible();
+    await expect(page.getByTestId('projects-tab-credentials')).toHaveAttribute(
+      'aria-selected',
+      'true',
     );
-    await expect(snippetCode).toContainText("corner: 'bottom_right'");
-    await expect(snippetCode).toContainText('captureConsole: true');
+    await expect(page.getByTestId('project-targets-card')).toBeVisible();
+    await page.getByTestId('new-target-input').fill('WASM Physics Worker');
+    await page.getByTestId('add-target-btn').click();
+    await expect(page.getByTestId('project-targets-list')).toContainText('WASM Physics Worker');
+    await page.getByTestId('save-targets-btn').click();
 
-    // Toggle corner + captureConsole option and verify snippet updates reactively
+    // Tab 2: Widget Configurator
+    await page.getByTestId('projects-tab-configurator').click();
+    await expect(page.getByTestId('projects-tab-configurator')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await page.getByTestId('widget-corner-select').selectOption('top_left');
     await page.getByTestId('toggle-capture-console').uncheck();
+
+    // Tab 3: SDK Snippets + auto-updating hosted bundle URL
+    await page.getByTestId('projects-tab-snippets').click();
+    await expect(page.getByTestId('projects-tab-snippets')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('hosted-sdk-bundle-url')).toContainText(
+      '/sdk/bug-smasher-widget.mjs',
+    );
+
+    const snippetCode = page.getByTestId('generated-snippet-code');
+    await expect(snippetCode).toContainText('/sdk/bug-smasher-widget.mjs');
+    await expect(snippetCode).toContainText('sdk.mountBugSmasherWidget');
     await expect(snippetCode).toContainText("corner: 'top_left'");
     await expect(snippetCode).toContainText('captureConsole: false');
 
@@ -571,7 +650,13 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     expect(triageMcpToken).not.toBe(readOnlyMcpToken);
     await page.getByTestId('dismiss-mcp-banner-btn').click();
 
-    // 4c. Execute `get_bug_details` in Interactive MCP Tool Playground
+    // 4b-bis. Switch to Client Setup tab & verify generated MCP client configuration
+    await expect(page.getByTestId('mcp-tab-api_keys')).toHaveAttribute('aria-selected', 'true');
+    await page.getByTestId('mcp-tab-client_setup').click();
+    await expect(page.getByTestId('mcp-client-config-code')).toContainText('/mcp');
+
+    // 4c. Switch to Tool Playground tab & execute `get_bug_details`
+    await page.getByTestId('mcp-tab-playground').click();
     await page.getByTestId('mcp-tool-select').selectOption('get_bug_details');
     await page
       .getByTestId('mcp-args-textarea')
@@ -721,6 +806,27 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     expect(apiCsp).not.toContain('unsafe-eval');
     expect(healthRes.headers.get('x-content-type-options')).toBe('nosniff');
     expect(healthRes.headers.get('x-frame-options')).toBe('DENY');
+
+    // 5a-bis. Verify auto-updating hosted SDK bundle (/sdk/bug-smasher-widget.mjs) CORP, Cache-Control, nosniff & strong ETag
+    for (const base of [cluster.apiUrl, cluster.adminUrl]) {
+      const sdkRes = await fetch(`${base}/sdk/bug-smasher-widget.mjs`, {
+        headers: { Origin: 'https://gravitation-8f550.web.app' },
+      });
+      expect(sdkRes.status).toBe(200);
+      expect(sdkRes.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+      expect(sdkRes.headers.get('access-control-allow-origin')).toBe('*');
+      expect(sdkRes.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate');
+      expect(sdkRes.headers.get('x-content-type-options')).toBe('nosniff');
+      const etag = sdkRes.headers.get('etag') ?? '';
+      expect(etag).toMatch(/^"[a-f0-9]{32}"$/);
+      const sdkSource = await sdkRes.text();
+      expect(sdkSource).toContain('mountBugSmasherWidget');
+
+      const notModifiedRes = await fetch(`${base}/sdk/bug-smasher-widget.mjs`, {
+        headers: { 'If-None-Match': etag },
+      });
+      expect(notModifiedRes.status).toBe(304);
+    }
 
     // 5b. Authenticate a session and verify state-changing request WITHOUT CSRF token is rejected (403)
     const csrfRes = await fetch(`${cluster.apiUrl}/api/auth/csrf`);
@@ -898,7 +1004,11 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     });
     expect(harryCreateProjRes.status).toBe(403);
 
-    // Step 4: Admin suspends Harry via UI -> live session immediately gets 401 on /api/auth/me
+    // Step 4: Admin switches to Members tab & suspends Harry via UI -> live session immediately gets 401 on /api/auth/me
+    await page.getByTestId('users-tab-pre_approve').click();
+    await expect(page.getByTestId('invite-user-form')).toBeVisible();
+    await page.getByTestId('users-tab-members').click();
+    await expect(page.getByTestId('users-table')).toBeVisible();
     await page.getByTestId(`suspend-user-${harryUid}`).click();
     await expect(page.getByTestId('users-notice')).toContainText(
       'Suspended harry.clodi@gmail.com and revoked active sessions.',
@@ -940,6 +1050,53 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await expect(page.locator('bug-smasher-widget input[type="checkbox"]')).toHaveCount(0);
     await expect(page.locator('bug-smasher-widget .bs-preview')).toHaveCount(0);
 
+    // Zero-default selection on open
+    for (const mode of ['full_viewport', 'pick_object', 'group_marquee']) {
+      await expect(page.locator(`bug-smasher-widget [data-mode="${mode}"]`)).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      );
+    }
+    const selectedChips = page.locator(
+      'bug-smasher-widget [data-testid="bs-selected-object-chip"]',
+    );
+    await expect(selectedChips).toHaveCount(0);
+
+    // Single Full Page invariant: clicking Full Page twice yields at most 1 full_page item
+    await page.locator('bug-smasher-widget [data-mode="full_viewport"]').click();
+    await expect(
+      page.locator(
+        'bug-smasher-widget [data-testid="bs-selected-object-chip"][data-selection-kind="full_page"]',
+      ),
+    ).toHaveCount(1);
+    await page.locator('bug-smasher-widget [data-mode="full_viewport"]').click();
+    await expect(
+      page.locator(
+        'bug-smasher-widget [data-testid="bs-selected-object-chip"][data-selection-kind="full_page"]',
+      ),
+    ).toHaveCount(1);
+
+    // Multi-pick alongside Full Page: pick two DOM elements, then discard one
+    await page.locator('bug-smasher-widget [data-mode="pick_object"]').click();
+    await expect(dialog).toBeHidden();
+    await page.getByTestId('bug-count').click();
+    await expect(dialog).toBeVisible();
+    await expect(selectedChips).toHaveCount(2);
+
+    await page.locator('bug-smasher-widget [data-mode="pick_object"]').click();
+    await expect(dialog).toBeHidden();
+    await page.getByTestId('bug-filter-toolbar').click({ position: { x: 24, y: 24 } });
+    await expect(dialog).toBeVisible();
+    await expect(selectedChips).toHaveCount(3);
+
+    await page
+      .locator(
+        'bug-smasher-widget [data-testid="bs-selected-object-chip"][data-selection-kind="element"] [data-testid="bs-remove-object-btn"]',
+      )
+      .last()
+      .click();
+    await expect(selectedChips).toHaveCount(2);
+
     await page
       .locator('bug-smasher-widget #bs-title-input')
       .fill('Self-dogfooded admin filter spacing tweak');
@@ -965,6 +1122,25 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await expect(page.getByTestId(`bug-row-${selfBugId}`)).toContainText(
       'Self-dogfooded admin filter spacing tweak',
     );
+
+    // Verify Web Full Page captured <html> DOM + computed CSS descriptor matching Pick Element depth
+    const selfBugDetailRes = await page.request.get(`${cluster.adminUrl}/api/v1/bugs/${selfBugId}`);
+    expect(selfBugDetailRes.status()).toBe(200);
+    const selfBugJson = (await selfBugDetailRes.json()) as {
+      captureTarget?: {
+        objects?: Array<{
+          id: string;
+          tagName?: string;
+          computedStyles?: Record<string, string>;
+        }>;
+      };
+    };
+    const fullPageObj = selfBugJson.captureTarget?.objects?.find(
+      (obj) => obj.id === 'full_page:document',
+    );
+    expect(fullPageObj).toBeDefined();
+    expect(fullPageObj?.tagName).toBe('html');
+    expect(Object.keys(fullPageObj?.computedStyles ?? {}).length).toBeGreaterThan(0);
     await assertZeroBrowserErrors(page, diag);
   });
 
@@ -1038,9 +1214,9 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     // Open mobile navigation drawer & navigate to Projects, MCP Console, Users, and Settings
     const navSections: Array<{ testId: string; expectTestId: string; label: string }> = [
-      { testId: 'nav-projects', expectTestId: 'generated-snippet-code', label: 'mobile /projects' },
+      { testId: 'nav-projects', expectTestId: 'projects-tablist', label: 'mobile /projects' },
       { testId: 'nav-mcp', expectTestId: 'mcp-endpoint-badge', label: 'mobile /mcp' },
-      { testId: 'nav-users', expectTestId: 'users-table', label: 'mobile /users' },
+      { testId: 'nav-users', expectTestId: 'users-tablist', label: 'mobile /users' },
       { testId: 'nav-settings', expectTestId: 'theme-switcher-inline', label: 'mobile /settings' },
     ];
     for (const section of navSections) {
@@ -1377,22 +1553,34 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await page.getByTestId('comment-input').press('Control+Enter');
     await expect(page.getByTestId('comments-panel')).toContainText('Submitted via Ctrl+Enter');
 
-    // /projects audit + Enter adds origin
+    // /projects audit across tabbed views + Enter adds origin
     await page.getByTestId('nav-projects').click();
     await expect(page.getByTestId('new-origin-input')).toBeVisible();
     await expect(page).toHaveTitle('Projects & Widgets | Bug Smasher');
-    await auditA11y('/projects', 'dark');
-    await auditA11y('/projects', 'light');
+    await auditA11y('/projects (credentials)', 'dark');
+    await auditA11y('/projects (credentials)', 'light');
     await page.getByTestId('new-origin-input').fill('https://kbd-origin.example.com');
     await page.getByTestId('new-origin-input').press('Enter');
     await expect(page.locator('.bs-origin-chip')).toContainText(['https://kbd-origin.example.com']);
+    await page.getByTestId('projects-tab-configurator').click();
+    await auditA11y('/projects (configurator)', 'dark');
+    await auditA11y('/projects (configurator)', 'light');
+    await page.getByTestId('projects-tab-snippets').click();
+    await auditA11y('/projects (snippets)', 'dark');
+    await auditA11y('/projects (snippets)', 'light');
 
-    // /mcp audit + Ctrl+Enter executes playground tool + Esc closes diagnostics & theme panel
+    // /mcp audit across tabbed views + Ctrl+Enter executes playground tool + Esc closes diagnostics & theme panel
     await page.getByTestId('nav-mcp').click();
     await expect(page.getByTestId('mcp-endpoint-badge')).toBeVisible();
     await expect(page).toHaveTitle('MCP Console | Bug Smasher');
-    await auditA11y('/mcp', 'dark');
-    await auditA11y('/mcp', 'light');
+    await auditA11y('/mcp (api_keys)', 'dark');
+    await auditA11y('/mcp (api_keys)', 'light');
+    await page.getByTestId('mcp-tab-client_setup').click();
+    await auditA11y('/mcp (client_setup)', 'dark');
+    await auditA11y('/mcp (client_setup)', 'light');
+    await page.getByTestId('mcp-tab-playground').click();
+    await auditA11y('/mcp (playground)', 'dark');
+    await auditA11y('/mcp (playground)', 'light');
     await page.getByTestId('mcp-args-textarea').click();
     await page.getByTestId('mcp-args-textarea').press('Control+Enter');
     await expect(page.getByTestId('mcp-tool-output')).toBeVisible();
@@ -1412,12 +1600,20 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     // Theme Switcher is NOT rendered outside Settings (bug_8a9712dd7dd046a3)
     await expect(page.getByTestId('theme-switcher-toggle')).toHaveCount(0);
 
-    // /users audit
+    // /users audit across tabbed views
     await page.getByTestId('nav-users').click();
-    await expect(page.getByTestId('users-table')).toBeVisible();
+    await expect(page.getByTestId('users-tablist')).toBeVisible();
     await expect(page).toHaveTitle('Users & Roles | Bug Smasher');
-    await auditA11y('/users', 'dark');
-    await auditA11y('/users', 'light');
+    await auditA11y('/users (pending)', 'dark');
+    await auditA11y('/users (pending)', 'light');
+    await page.getByTestId('users-tab-members').click();
+    await expect(page.getByTestId('users-table')).toBeVisible();
+    await auditA11y('/users (members)', 'dark');
+    await auditA11y('/users (members)', 'light');
+    await page.getByTestId('users-tab-pre_approve').click();
+    await expect(page.getByTestId('invite-user-form')).toBeVisible();
+    await auditA11y('/users (pre_approve)', 'dark');
+    await auditA11y('/users (pre_approve)', 'light');
 
     // /settings audit + inline theme switcher (bug_8a9712dd7dd046a3)
     await page.getByTestId('nav-settings').click();
@@ -1459,11 +1655,16 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       .poll(async () => Math.abs(((await pill.boundingBox())?.x ?? -999) - beforeBox!.x))
       .toBeLessThan(10);
 
-    // Ad hoc Feature Report creation directly in Bug Smasher Admin
+    // Ad hoc Feature Report creation directly in Bug Smasher Admin (including reactive Bug Smasher Widget target)
     await page.getByTestId('nav-bugs').click();
     await page.getByTestId('open-create-report-btn').click();
     await expect(page.getByTestId('create-report-dialog')).toHaveAttribute('open', '');
     await expect(page.getByTestId('adhoc-source-badge')).toContainText('Admin App');
+    await page
+      .getByTestId('adhoc-project-select')
+      .selectOption({ label: 'Bug Smasher Admin (web)' });
+    await expect(page.getByTestId('adhoc-target-select')).toBeVisible();
+    await page.getByTestId('adhoc-target-select').selectOption('Bug Smasher Widget');
     await auditA11y('create-report-dialog', 'dark');
     await auditA11y('create-report-dialog', 'light');
     await page.getByTestId('adhoc-type-feature').click();

@@ -24,6 +24,17 @@ z.config({ jitless: true });
 
 export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
 export const MAX_BUG_TOTAL_BYTES = 25 * 1024 * 1024;
+export const MAX_PROJECT_TARGETS = 20;
+export const MAX_TARGET_NAME_LENGTH = 64;
+
+export const ReportTargetSchema = z.string().trim().min(1).max(MAX_TARGET_NAME_LENGTH);
+
+export const ProjectTargetsSchema = z
+  .array(ReportTargetSchema)
+  .max(MAX_PROJECT_TARGETS)
+  .refine((items) => new Set(items).size === items.length, {
+    message: 'Project targets must be unique',
+  });
 
 export const ALLOWED_ARTIFACT_MIME_TYPES: readonly ArtifactMimeType[] = [
   ArtifactMimeType.Png,
@@ -180,6 +191,7 @@ export const BugReportSchema = z.object({
   projectId: z.string().min(1).max(128),
   reportType: z.enum(ReportType).optional(),
   reportSource: z.enum(ReportSource).optional(),
+  reportTarget: ReportTargetSchema.optional(),
   title: z.string().min(1).max(256),
   description: z.string().max(32768),
   severity: z.enum(BugSeverity),
@@ -248,6 +260,7 @@ export const IngestBugRequestSchema = z
     projectId: z.string().min(1).max(128).optional(),
     reportType: z.enum(ReportType).optional(),
     reportSource: z.enum(ReportSource).optional(),
+    reportTarget: ReportTargetSchema.optional(),
     title: z.string().min(1).max(256),
     description: z.string().max(32768),
     severity: z.enum(BugSeverity).optional(),
@@ -296,6 +309,7 @@ export const AdminCreateReportRequestSchema = z
   .object({
     projectId: z.string().min(1).max(128),
     reportType: z.enum(ReportType).default(ReportType.Bug),
+    reportTarget: ReportTargetSchema.optional(),
     title: z.string().trim().min(1).max(256),
     description: z.string().max(32768).default(''),
     priority: z.enum(BugPriority).default(BugPriority.P3),

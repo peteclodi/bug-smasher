@@ -14,7 +14,8 @@ import {
     <span
       class="bs-priority-pill"
       [class]="'bs-priority-pill bs-priority-' + meta().priority"
-      [attr.title]="meta().code + ' ' + meta().label + ': ' + meta().description"
+      [attr.title]="meta().code + ' ' + meta().label + ' — ' + meta().description"
+      [attr.aria-label]="meta().code + ' ' + meta().label + ': ' + meta().description"
       [attr.data-priority]="meta().priority"
     >
       <svg

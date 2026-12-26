@@ -9,7 +9,7 @@ import { HlmBadgeDirective, HlmBadgeVariant, HlmButtonDirective, HlmButtonVarian
   imports: [ThemeSwitcherComponent, HlmButtonDirective, HlmBadgeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
-    class: 'bs-stack bs-gap-lg',
+    class: 'bs-page-stack',
   },
   template: `
     <header class="bs-page-header">
@@ -97,7 +97,7 @@ import { HlmBadgeDirective, HlmBadgeVariant, HlmButtonDirective, HlmButtonVarian
             <h2 id="settings-account-heading" class="bs-card-title">Account &amp; Access</h2>
             <span hlmBadge [variant]="badgeVariants.Info">{{ user.role }}</span>
           </div>
-          <dl class="bs-kv-list">
+          <dl class="bs-kv-list bs-kv-list-divided">
             <dt>Display Name</dt>
             <dd>{{ user.displayName }}</dd>
             <dt>Email</dt>
@@ -121,7 +121,7 @@ import { HlmBadgeDirective, HlmBadgeVariant, HlmButtonDirective, HlmButtonVarian
         <div class="bs-card-header bs-mb-0">
           <h2 id="settings-shortcuts-heading" class="bs-card-title">Keyboard Shortcuts</h2>
         </div>
-        <dl class="bs-kv-list">
+        <dl class="bs-kv-list bs-kv-list-divided">
           <dt><kbd class="bs-kbd">Ctrl+Enter</kbd></dt>
           <dd>Submit report, comment, dialog, or MCP tool</dd>
           <dt><kbd class="bs-kbd">Esc</kbd></dt>

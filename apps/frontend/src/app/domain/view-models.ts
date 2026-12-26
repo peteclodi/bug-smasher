@@ -137,6 +137,7 @@ export interface BugFilterCriteria {
 export interface CreateAdHocReportInput {
   projectId: string;
   reportType: ReportType;
+  reportTarget?: string;
   title: string;
   description: string;
   priority: BugPriority;
@@ -179,6 +180,7 @@ export interface CreateProjectInput {
   slug: string;
   platform: BugPlatform;
   allowedOrigins: string[];
+  targets?: string[];
 }
 
 export interface CreateMcpKeyInput {
@@ -237,25 +239,38 @@ export function formatWidgetSnippet(
   apiBaseUrl: string,
 ): string {
   const ingestHint = `${project.ingestKeyPrefix}<YOUR_INGEST_KEY>`;
+  const cleanApiBaseUrl = apiBaseUrl.replace(/\/+$/, '');
   switch (platform) {
     case SnippetPlatform.AngularWeb:
       return [
-        `// Angular 22 / Web SDK (@bug-smasher/web-sdk)`,
-        `import { mountBugSmasherWidget } from '@bug-smasher/web-sdk';`,
+        `<!-- Auto-Updating Bug Smasher Web / Angular Widget (${project.name}) -->`,
+        `<script type="module">`,
+        `  const WIDGET_BUNDLE_URL = '${cleanApiBaseUrl}/sdk/bug-smasher-widget.mjs';`,
         ``,
-        `mountBugSmasherWidget({`,
-        `  endpoint: '${apiBaseUrl}/api/v1/ingest/bugs',`,
-        `  projectId: '${project.id}',`,
-        `  ingestKey: '${ingestHint}',`,
-        `  corner: '${config.corner}',`,
-        `  theme: '${config.theme}',`,
-        `  hotkey: '${config.hotkey}',`,
-        `  captureConsole: ${String(config.captureConsole)},`,
-        `  captureNetwork: ${String(config.captureNetwork)},`,
-        `  captureWasm: ${String(config.captureWasm)},`,
-        `  maxLogEntries: ${config.maxLogEntries},`,
-        `  maxNetworkEntries: ${config.maxNetworkEntries},`,
-        `});`,
+        `  async function bootBugSmasher() {`,
+        `    try {`,
+        `      const sdk = await import(WIDGET_BUNDLE_URL);`,
+        `      sdk.mountBugSmasherWidget({`,
+        `        endpoint: '${cleanApiBaseUrl}/api/v1/ingest/bugs',`,
+        `        projectId: '${project.id}',`,
+        `        ingestKey: '${ingestHint}',`,
+        `        corner: '${config.corner}',`,
+        `        theme: '${config.theme}',`,
+        `        hotkey: '${config.hotkey}',`,
+        `        captureConsole: ${String(config.captureConsole)},`,
+        `        captureNetwork: ${String(config.captureNetwork)},`,
+        `        captureWasm: ${String(config.captureWasm)},`,
+        `        maxLogEntries: ${config.maxLogEntries},`,
+        `        maxNetworkEntries: ${config.maxNetworkEntries},`,
+        `      });`,
+        `      console.info(\`[bug-smasher] Widget v\${sdk.WIDGET_SDK_VERSION} (\${sdk.BUILD_SHA}) mounted.\`);`,
+        `    } catch (err) {`,
+        `      console.warn('[bug-smasher] Widget bundle unavailable; continuing without widget.', err);`,
+        `    }`,
+        `  }`,
+        ``,
+        `  void bootBugSmasher();`,
+        `</script>`,
       ].join('\n');
 
     case SnippetPlatform.RustWasm:

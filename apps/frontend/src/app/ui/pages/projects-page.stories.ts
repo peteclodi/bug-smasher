@@ -11,14 +11,49 @@ const meta: Meta<ProjectsPageComponent> = {
 export default meta;
 type Story = StoryObj<ProjectsPageComponent>;
 
-export const WidgetGeneratorAndKeyRotation: Story = {
+export const TabbedCredentialsTargetsConfiguratorAndSnippets: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
 
+    // Default tab: Credentials & Origins with Project.targets chip editor
     await waitFor(async () => {
-      await expect(canvas.getByTestId('generated-snippet-code')).toHaveTextContent(
-        'mountBugSmasherWidget',
+      await expect(canvas.getByTestId('projects-tab-credentials')).toHaveAttribute(
+        'aria-selected',
+        'true',
       );
+      await expect(canvas.getByTestId('project-targets-card')).toBeInTheDocument();
+    });
+
+    // Add a new report target chip and persist via store.updateProjectTargets
+    const targetInput = canvas.getByTestId('new-target-input');
+    await userEvent.type(targetInput, 'Shader Pipeline{Enter}');
+    await waitFor(async () => {
+      await expect(canvas.getByTestId('project-targets-list')).toHaveTextContent('Shader Pipeline');
+    });
+    await userEvent.click(canvas.getByTestId('save-targets-btn'));
+    await waitFor(async () => {
+      await expect(canvas.getByTestId('projects-status-banner')).toHaveTextContent(
+        'Project report targets saved.',
+      );
+    });
+
+    // Rotate project ingest key and verify one-time secret display
+    await userEvent.click(canvas.getByTestId('rotate-ingest-key-btn'));
+    await waitFor(async () => {
+      await expect(canvas.getByTestId('one-time-ingest-banner')).toBeInTheDocument();
+      await expect(canvas.getByTestId('one-time-ingest-secret')).toHaveTextContent('bsk_live_rot');
+    });
+
+    // Switch to Widget Configurator tab via ArrowRight keyboard navigation
+    const credTab = canvas.getByTestId('projects-tab-credentials');
+    credTab.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    await waitFor(async () => {
+      await expect(canvas.getByTestId('projects-tab-configurator')).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      await expect(canvas.getByTestId('widget-corner-select')).toBeInTheDocument();
     });
 
     // Toggle widget corner, theme, and network collector
@@ -31,28 +66,26 @@ export const WidgetGeneratorAndKeyRotation: Story = {
     const networkToggle = canvas.getByTestId('toggle-capture-network');
     await userEvent.click(networkToggle);
 
-    // Verify Angular/Web snippet updated dynamically
+    // Switch to SDK Snippets tab and verify hosted bundle URL + reactive snippet
+    await userEvent.click(canvas.getByTestId('projects-tab-snippets'));
     await waitFor(async () => {
+      await expect(canvas.getByTestId('hosted-sdk-bundle-url')).toHaveTextContent(
+        '/sdk/bug-smasher-widget.mjs',
+      );
       const webCode = canvas.getByTestId('generated-snippet-code');
+      await expect(webCode).toHaveTextContent('mountBugSmasherWidget');
       await expect(webCode).toHaveTextContent("corner: 'top_left'");
       await expect(webCode).toHaveTextContent("theme: 'light'");
       await expect(webCode).toHaveTextContent('captureNetwork: false');
     });
 
-    // Switch to Windows Native (Rust/egui) snippet tab and verify Rust/egui snippet updates
+    // Switch to Windows Native (Rust/egui) snippet sub-tab
     await userEvent.click(canvas.getByTestId('snippet-tab-windows_native'));
     await waitFor(async () => {
       const rustCode = canvas.getByTestId('generated-snippet-code');
       await expect(rustCode).toHaveTextContent('BugSmasherClient::builder');
       await expect(rustCode).toHaveTextContent('Corner::from_wire("top_left")');
       await expect(rustCode).toHaveTextContent('capture_network: false');
-    });
-
-    // Rotate project ingest key and verify one-time secret display
-    await userEvent.click(canvas.getByTestId('rotate-ingest-key-btn'));
-    await waitFor(async () => {
-      await expect(canvas.getByTestId('one-time-ingest-banner')).toBeInTheDocument();
-      await expect(canvas.getByTestId('one-time-ingest-secret')).toHaveTextContent('bsk_live_rot');
     });
   },
 };
@@ -76,7 +109,8 @@ export const CreateProjectNativeDialogAndRustWasmSnippet: Story = {
       await expect(canvas.getByTestId('select-project-proj-nebula-shader-lab')).toBeInTheDocument();
     });
 
-    // Switch to Rust WASM snippet tab
+    // Switch to SDK Snippets tab -> Rust WASM sub-tab
+    await userEvent.click(canvas.getByTestId('projects-tab-snippets'));
     await userEvent.click(canvas.getByTestId('snippet-tab-rust_wasm'));
     await waitFor(async () => {
       await expect(canvas.getByTestId('generated-snippet-code')).toHaveTextContent(

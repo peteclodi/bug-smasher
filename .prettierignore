@@ -1,6 +1,8 @@
 node_modules/
 dist/
 **/dist/
+apps/frontend/public/sdk/
+.bug-smasher-storage/
 out/
 build/
 target/

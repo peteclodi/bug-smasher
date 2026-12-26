@@ -109,6 +109,7 @@ export function createDemoProjects(): Project[] {
       createdAt: '2026-12-01T10:00:00.000Z',
       updatedAt: '2026-12-23T18:30:00.000Z',
       ingestKeyPrefix: 'bsk_live_vx91_',
+      targets: ['Web App', 'WASM Engine', 'Shader Inspector', 'Bug Smasher Widget'],
       widgetConfig: {
         corner: WidgetCorner.BottomRight,
         theme: WidgetTheme.Dark,
@@ -129,6 +130,7 @@ export function createDemoProjects(): Project[] {
       createdAt: '2026-12-05T14:20:00.000Z',
       updatedAt: '2026-12-22T09:15:00.000Z',
       ingestKeyPrefix: 'bsk_live_hc44_',
+      targets: ['Windows Native', 'Android Native', 'DX12 Renderer', 'Vulkan Renderer'],
       widgetConfig: {
         corner: WidgetCorner.TopRight,
         theme: WidgetTheme.Auto,
@@ -726,6 +728,7 @@ export class MockAdminBugsAdapter extends AdminBugsPort {
       projectId: input.projectId,
       reportType: input.reportType,
       reportSource: ReportSource.AdminApp,
+      ...(input.reportTarget ? { reportTarget: input.reportTarget } : {}),
       title: input.title,
       description: input.description,
       priority: input.priority,
@@ -819,6 +822,7 @@ export class MockAdminProjectsAdapter extends AdminProjectsPort {
       createdAt: '2026-12-23T21:00:00.000Z',
       updatedAt: '2026-12-23T21:00:00.000Z',
       ingestKeyPrefix: prefix,
+      ...(input.targets ? { targets: [...input.targets] } : {}),
       widgetConfig: {
         corner: WidgetCorner.BottomRight,
         theme: WidgetTheme.Dark,
@@ -853,6 +857,20 @@ export class MockAdminProjectsAdapter extends AdminProjectsPort {
         allowedOrigins: [...widgetConfig.allowedOrigins],
       },
       updatedAt: '2026-12-23T21:10:00.000Z',
+    };
+    this.projects = this.projects.map((p) => (p.id === projectId ? updated : p));
+    return updated;
+  }
+
+  override async updateProjectTargets(projectId: string, targets: string[]): Promise<Project> {
+    const found = this.projects.find((p) => p.id === projectId);
+    if (!found) {
+      throw new Error(`Project ${projectId} not found`);
+    }
+    const updated: Project = {
+      ...found,
+      targets: [...targets],
+      updatedAt: '2026-12-23T21:11:00.000Z',
     };
     this.projects = this.projects.map((p) => (p.id === projectId ? updated : p));
     return updated;

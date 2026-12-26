@@ -4,6 +4,7 @@ node_modules/
 # Build outputs
 dist/
 **/dist/
+apps/frontend/public/sdk/
 out/
 build/
 .angular/
@@ -33,6 +34,7 @@ test-results/
 .env
 .env.*
 !.env.example
+.bug-smasher-storage/
 .local-artifacts/
 .local-logs/
 *.pem

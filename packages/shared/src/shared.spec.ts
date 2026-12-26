@@ -31,10 +31,12 @@ import {
   Permission,
   PriorityShape,
   priorityToSeverity,
+  ProjectTargetsSchema,
   redactHeaders,
   redactPii,
   redactUrl,
   ReportSource,
+  ReportTargetSchema,
   ReportType,
   resolveBugPriority,
   resolveMcpKeyProjectIds,
@@ -458,5 +460,40 @@ describe('@bug-smasher/shared P1–P5 priorities and host capabilities', () => {
       artifacts: [],
     });
     expect(invalid.success).toBe(false);
+  });
+
+  it('validates ProjectTargetsSchema and reportTarget on ingest/admin report schemas', () => {
+    const parsedTargets = ProjectTargetsSchema.parse([
+      ' Admin App ',
+      'Bug Smasher Widget',
+      'Backend API',
+    ]);
+    expect(parsedTargets).toEqual(['Admin App', 'Bug Smasher Widget', 'Backend API']);
+
+    expect(ProjectTargetsSchema.safeParse(['Admin App', 'Admin App']).success).toBe(false);
+    expect(
+      ProjectTargetsSchema.safeParse(Array.from({ length: 21 }, (_, idx) => `Target ${idx}`))
+        .success,
+    ).toBe(false);
+    expect(ReportTargetSchema.safeParse('x'.repeat(65)).success).toBe(false);
+    expect(ReportTargetSchema.parse('  Bug Smasher Widget  ')).toBe('Bug Smasher Widget');
+
+    const adminParsed = AdminCreateReportRequestSchema.parse({
+      projectId: 'proj_1',
+      title: 'Widget layout issue',
+      reportTarget: '  Bug Smasher Widget  ',
+    });
+    expect(adminParsed.reportTarget).toBe('Bug Smasher Widget');
+
+    const ingestParsed = IngestBugRequestSchema.parse({
+      title: 'Widget capture issue',
+      description: 'Details',
+      priority: BugPriority.P2,
+      platform: BugPlatform.Web,
+      reportTarget: 'Admin App',
+      environment: { platform: BugPlatform.Web },
+      artifacts: [],
+    });
+    expect(ingestParsed.reportTarget).toBe('Admin App');
   });
 });

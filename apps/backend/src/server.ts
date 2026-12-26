@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
@@ -21,9 +23,11 @@ import {
   MAX_ARTIFACT_BYTES,
   McpScope,
   Permission,
+  ProjectTargetsSchema,
   redactPii,
   redactUrl,
   ReportSource,
+  ReportTargetSchema,
   ReportType,
   resolveMcpKeyProjectIds,
   sanitizeAttributes,
@@ -101,12 +105,14 @@ const CreateProjectBodySchema = z.object({
   slug: z.string().min(1).max(64).optional(),
   platform: z.enum(BugPlatform),
   widgetConfig: WidgetConfigSchema.partial().optional(),
+  targets: ProjectTargetsSchema.optional(),
 });
 
 const UpdateProjectBodySchema = z.object({
   name: z.string().min(1).max(128).optional(),
   platform: z.enum(BugPlatform).optional(),
   widgetConfig: WidgetConfigSchema.partial().optional(),
+  targets: ProjectTargetsSchema.optional(),
 });
 
 const SnippetQuerySchema = z.object({
@@ -117,6 +123,7 @@ const BugSearchQuerySchema = z.object({
   projectId: z.string().min(1).max(128).optional(),
   reportType: z.enum(ReportType).optional(),
   reportSource: z.enum(ReportSource).optional(),
+  reportTarget: ReportTargetSchema.optional(),
   platform: z.enum(BugPlatform).optional(),
   status: z.enum(BugStatus).optional(),
   severity: z.enum(BugSeverity).optional(),
@@ -209,6 +216,7 @@ export interface CreateAppOptions {
   authVerifier?: AuthVerifierPort;
   logger?: boolean;
   devClientLogFilePath?: string | null;
+  widgetBundlePath?: string;
 }
 
 declare module 'fastify' {
@@ -226,6 +234,37 @@ function getHeaderString(value: string | string[] | undefined): string | undefin
 
 function isIngestPath(url: string): boolean {
   return url.startsWith('/api/v1/ingest/');
+}
+
+function isPublicSdkBundlePath(url: string): boolean {
+  return url === '/sdk/bug-smasher-widget.mjs' || url.startsWith('/sdk/bug-smasher-widget.mjs?');
+}
+
+function resolveWidgetBundleFilePath(overridePath?: string): string | null {
+  const serverDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    ...(overridePath ? [path.resolve(overridePath)] : []),
+    path.resolve(serverDir, '../../../packages/web-sdk/dist/bundle/bug-smasher-web-sdk.mjs'),
+    path.resolve(serverDir, '../../../apps/frontend/public/sdk/bug-smasher-widget.mjs'),
+    path.resolve(process.cwd(), 'packages/web-sdk/dist/bundle/bug-smasher-web-sdk.mjs'),
+    path.resolve(process.cwd(), 'apps/frontend/public/sdk/bug-smasher-widget.mjs'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function matchesIfNoneMatch(headerValue: string | undefined, etag: string): boolean {
+  if (!headerValue) {
+    return false;
+  }
+  return headerValue
+    .split(',')
+    .map((part) => part.trim())
+    .some((tag) => tag === '*' || tag === etag || tag === `W/${etag}`);
 }
 
 function isProtectedNoStorePath(url: string): boolean {
@@ -422,6 +461,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   });
 
   async function isOriginAllowed(origin: string, url: string): Promise<boolean> {
+    if (isPublicSdkBundlePath(url)) {
+      return true;
+    }
     if (isIngestPath(url)) {
       const ingestOrigins = await bugService.getAllowedIngestOrigins();
       return ingestOrigins.has(origin);
@@ -459,6 +501,15 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         .then((allowed) => {
           if (!allowed) {
             callback(null, { origin: false });
+            return;
+          }
+          if (isPublicSdkBundlePath(req.url)) {
+            callback(null, {
+              origin: '*',
+              credentials: false,
+              methods: ['GET', 'HEAD', 'OPTIONS'],
+              maxAge: 600,
+            });
             return;
           }
           const ingest = isIngestPath(req.url);
@@ -528,7 +579,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
 
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('Permissions-Policy', PERMISSIONS_POLICY_VALUE);
-    if (isIngestPath(request.url)) {
+    if (isIngestPath(request.url) || isPublicSdkBundlePath(request.url)) {
       reply.header('Cross-Origin-Resource-Policy', 'cross-origin');
     }
     if (isProtectedNoStorePath(request.url)) {
@@ -617,6 +668,32 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     status: 'ok',
     version: API_VERSION,
   }));
+
+  // Public auto-updating standalone browser ESM widget bundle
+  app.get('/sdk/bug-smasher-widget.mjs', async (request, reply) => {
+    const bundlePath = resolveWidgetBundleFilePath(options.widgetBundlePath);
+    if (!bundlePath) {
+      throw new AppError(
+        404,
+        AppErrorCode.NotFound,
+        'Widget bundle not built yet. Run npm run build --workspace=@bug-smasher/web-sdk.',
+      );
+    }
+    const content = await fs.promises.readFile(bundlePath);
+    const etag = `"${crypto.createHash('sha256').update(content).digest('hex').slice(0, 32)}"`;
+
+    reply.header('Content-Type', 'text/javascript; charset=utf-8');
+    reply.header('Cross-Origin-Resource-Policy', 'cross-origin');
+    reply.header('Access-Control-Allow-Origin', '*');
+    reply.header('Cache-Control', 'public, max-age=0, must-revalidate');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('ETag', etag);
+
+    if (matchesIfNoneMatch(getHeaderString(request.headers['if-none-match']), etag)) {
+      return reply.code(304).send();
+    }
+    return reply.code(200).send(content);
+  });
 
   // Public runtime config for dogfooding Bug Smasher's own live-capture widget.
   // Exposes only the write-only public ingest key when explicitly configured via env/secret.

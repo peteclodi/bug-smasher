@@ -14,8 +14,10 @@ export const ScopedKeyAndToolPlayground: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
 
+    // Starts on API Keys tab
     await waitFor(async () => {
-      await expect(canvas.getByTestId('mcp-client-config-code')).toHaveTextContent('bug-smasher');
+      await expect(canvas.getByTestId('mcp-tab-api_keys')).toHaveAttribute('aria-selected', 'true');
+      await expect(canvas.getByTestId('mcp-key-name-input')).toBeInTheDocument();
     });
 
     // Create a new multi-project MCP key (Read + Triage selected by default, enable Admin as well)
@@ -29,13 +31,22 @@ export const ScopedKeyAndToolPlayground: Story = {
     await userEvent.click(canvas.getByTestId('mcp-scope-project-proj-native-cad'));
     await userEvent.click(canvas.getByTestId('create-mcp-key-btn'));
 
-    // Verify one-time token banner displays raw secret and key row shows both project badges
+    // Verify one-time token banner displays raw secret
     await waitFor(async () => {
       await expect(canvas.getByTestId('one-time-mcp-banner')).toBeInTheDocument();
       await expect(canvas.getByTestId('one-time-mcp-token')).toHaveTextContent('bsm_live_');
     });
 
-    // Run search_bugs tool in interactive MCP playground
+    // Switch to Tool Playground tab and run search_bugs
+    await userEvent.click(canvas.getByTestId('mcp-tab-playground'));
+    await waitFor(async () => {
+      await expect(canvas.getByTestId('mcp-tab-playground')).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      await expect(canvas.getByTestId('run-mcp-tool-btn')).toBeInTheDocument();
+    });
+
     await userEvent.click(canvas.getByTestId('run-mcp-tool-btn'));
 
     await waitFor(async () => {
@@ -49,11 +60,28 @@ export const ClientConfigsAndKeyRevocation: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
 
+    // Revoke an active key on API Keys tab
     await waitFor(async () => {
-      await expect(canvas.getByTestId('mcp-client-tab-cursor')).toBeInTheDocument();
+      await expect(canvas.getByTestId('revoke-mcp-key-mcpk-002')).toBeInTheDocument();
+    });
+    await userEvent.click(canvas.getByTestId('revoke-mcp-key-mcpk-002'));
+    await waitFor(async () => {
+      await expect(canvas.getByTestId('mcp-key-row-mcpk-002')).toHaveTextContent('Revoked');
     });
 
-    // Switch across Cursor and stdio CLI client config tabs
+    // Navigate to Client Setup tab via ArrowRight keyboard navigation
+    const apiKeysTab = canvas.getByTestId('mcp-tab-api_keys');
+    apiKeysTab.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    await waitFor(async () => {
+      await expect(canvas.getByTestId('mcp-tab-client_setup')).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      await expect(canvas.getByTestId('mcp-client-config-code')).toHaveTextContent('bug-smasher');
+    });
+
+    // Switch across Cursor and stdio CLI client config sub-tabs
     await userEvent.click(canvas.getByTestId('mcp-client-tab-cursor'));
     await waitFor(async () => {
       await expect(canvas.getByTestId('mcp-client-config-code')).toHaveTextContent(
@@ -66,12 +94,6 @@ export const ClientConfigsAndKeyRevocation: Story = {
       await expect(canvas.getByTestId('mcp-client-config-code')).toHaveTextContent(
         '@bug-smasher/mcp-stdio',
       );
-    });
-
-    // Revoke an active key and verify status badge flips to Revoked
-    await userEvent.click(canvas.getByTestId('revoke-mcp-key-mcpk-002'));
-    await waitFor(async () => {
-      await expect(canvas.getByTestId('mcp-key-row-mcpk-002')).toHaveTextContent('Revoked');
     });
   },
 };

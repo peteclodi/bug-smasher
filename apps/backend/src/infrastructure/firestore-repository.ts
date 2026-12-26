@@ -114,7 +114,13 @@ export class FirestoreBugRepository implements BugRepositoryPort {
     patch: Partial<
       Pick<
         StoredProject,
-        'name' | 'platform' | 'widgetConfig' | 'ingestKeyHash' | 'ingestKeyPrefix' | 'updatedAt'
+        | 'name'
+        | 'platform'
+        | 'widgetConfig'
+        | 'targets'
+        | 'ingestKeyHash'
+        | 'ingestKeyPrefix'
+        | 'updatedAt'
       >
     >,
   ): Promise<StoredProject | null> {
@@ -170,6 +176,9 @@ export class FirestoreBugRepository implements BugRepositoryPort {
         if (filter.reportSource && resolveReportSource(bug.reportSource) !== filter.reportSource) {
           return false;
         }
+        if (filter.reportTarget && bug.reportTarget !== filter.reportTarget) {
+          return false;
+        }
         if (filter.hasWasmError !== undefined && bugHasWasmError(bug) !== filter.hasWasmError) {
           return false;
         }
@@ -178,6 +187,7 @@ export class FirestoreBugRepository implements BugRepositoryPort {
             bug.id,
             bug.title,
             bug.description,
+            bug.reportTarget ?? '',
             ...bug.tags,
             bug.wasmDiagnostics?.modules.map((m) => m.lastPanicMessage ?? '').join(' ') ?? '',
           ]

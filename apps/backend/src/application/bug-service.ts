@@ -9,6 +9,7 @@ import {
   IngestBugRequestSchema,
   MAX_ARTIFACT_BYTES,
   McpScope,
+  ProjectTargetsSchema,
   ReportSource,
   ReportType,
   WidgetConfigSchema,
@@ -198,6 +199,24 @@ function sanitizeWasmDiagnostics(
   };
 }
 
+function validateReportTarget(project: Project, rawTarget: string | undefined): string | undefined {
+  if (rawTarget === undefined) {
+    return undefined;
+  }
+  const trimmed = rawTarget.trim();
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+  if (project.targets && project.targets.length > 0 && !project.targets.includes(trimmed)) {
+    throw new AppError(
+      400,
+      AppErrorCode.BadRequest,
+      `Invalid reportTarget "${trimmed}" for project "${project.name}". Allowed targets: ${project.targets.join(', ')}`,
+    );
+  }
+  return trimmed;
+}
+
 export class BugService {
   private readonly repo: BugRepositoryPort;
   private readonly storage: ArtifactStoragePort;
@@ -221,6 +240,8 @@ export class BugService {
       ...DEFAULT_WIDGET_CONFIG,
       ...(input.widgetConfig ?? {}),
     });
+    const targets =
+      input.targets !== undefined ? ProjectTargetsSchema.parse(input.targets) : undefined;
 
     const now = new Date().toISOString();
     const ingestKey = `${INGEST_KEY_PREFIX}${generateSecureToken(24)}`;
@@ -234,6 +255,7 @@ export class BugService {
       widgetConfig,
       ingestKeyPrefix: ingestKey.slice(0, 14),
       ingestKeyHash: sha256Hex(ingestKey),
+      ...(targets !== undefined ? { targets } : {}),
     };
 
     const saved = await this.repo.createProject(stored);
@@ -278,10 +300,13 @@ export class BugService {
     const nextWidgetConfig = input.widgetConfig
       ? WidgetConfigSchema.parse({ ...existing.widgetConfig, ...input.widgetConfig })
       : existing.widgetConfig;
+    const nextTargets =
+      input.targets !== undefined ? ProjectTargetsSchema.parse(input.targets) : undefined;
 
     const updated = await this.repo.updateProject(id, {
       ...(input.name !== undefined ? { name: input.name.trim() } : {}),
       ...(input.platform !== undefined ? { platform: input.platform } : {}),
+      ...(nextTargets !== undefined ? { targets: nextTargets } : {}),
       widgetConfig: nextWidgetConfig,
       updatedAt: new Date().toISOString(),
     });
@@ -381,6 +406,8 @@ export class BugService {
       );
     }
 
+    const reportTarget = validateReportTarget(project, parsed.reportTarget);
+
     const now = new Date().toISOString();
     const bugId = `bug_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
@@ -433,6 +460,7 @@ export class BugService {
       projectId: project.id,
       reportType,
       reportSource,
+      ...(reportTarget ? { reportTarget } : {}),
       title: parsed.title.trim(),
       description: parsed.description,
       severity,
@@ -482,6 +510,7 @@ export class BugService {
     dashboardBaseUrl?: string,
   ): Promise<IngestBugResponse> {
     const parsed = AdminCreateReportRequestSchema.parse(rawBody);
+    const reportTarget = validateReportTarget(project, parsed.reportTarget);
     const now = new Date().toISOString();
     const bugId = `bug_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
@@ -528,6 +557,7 @@ export class BugService {
       projectId: project.id,
       reportType: parsed.reportType,
       reportSource: ReportSource.AdminApp,
+      ...(reportTarget ? { reportTarget } : {}),
       title: parsed.title,
       description: parsed.description,
       severity,

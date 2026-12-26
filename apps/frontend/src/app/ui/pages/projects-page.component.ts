@@ -1,20 +1,39 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  linkedSignal,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { BugPlatform, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
+import { BugPlatform, type Project, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
 import { AdminStore } from '../../application/admin.store';
 import { SnippetPlatform } from '../../domain/view-models';
 import { isModEnter, isPlainEnter, isPlainEscape } from '../keyboard-shortcuts';
+
+export enum ProjectsPageTab {
+  Credentials = 'credentials',
+  Configurator = 'configurator',
+  Snippets = 'snippets',
+}
+
+const MAX_PROJECT_TARGETS = 20;
+const MAX_TARGET_LENGTH = 64;
 
 @Component({
   selector: 'bs-projects-page',
   imports: [FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    class: 'bs-page-stack',
+  },
   template: `
     <header class="bs-page-header">
-      <div>
+      <div class="bs-page-heading-group">
         <h1 class="bs-page-title">Projects &amp; Live Widget Generator</h1>
         <p class="bs-page-subtitle">
-          Manage project ingest keys, CORS origin allowlists, and multi-platform live capture SDK
+          Manage project ingest keys, CORS origin allowlists, report targets, and auto-updating SDK
           snippets.
         </p>
       </div>
@@ -127,11 +146,11 @@ import { isModEnter, isPlainEnter, isPlainEscape } from '../keyboard-shortcuts';
     </dialog>
 
     <!-- Project Selector Row -->
-    <section class="bs-row" aria-label="Registered projects">
+    <section class="bs-project-selector" aria-label="Registered projects">
       @for (proj of store.projects(); track proj.id) {
         <button
           type="button"
-          class="bs-btn"
+          class="bs-btn bs-project-selector-btn"
           [class.bs-btn-primary]="store.activeProject()?.id === proj.id"
           [attr.aria-pressed]="store.activeProject()?.id === proj.id"
           [attr.data-testid]="'select-project-' + proj.id"
@@ -169,283 +188,544 @@ import { isModEnter, isPlainEnter, isPlainEscape } from '../keyboard-shortcuts';
     }
 
     @if (copyNotice() || store.projectSaveNotice(); as notice) {
-      <div class="bs-banner" role="status">
+      <div class="bs-banner" role="status" data-testid="projects-status-banner">
         <span>{{ notice }}</span>
       </div>
     }
 
     @if (store.activeProject(); as activeProj) {
-      <div class="bs-grid-2">
-        <!-- Ingest Key & Allowed Origins Card -->
-        <section class="bs-card bs-stack" aria-labelledby="project-security-heading">
-          <div class="bs-card-header bs-mb-0">
-            <h2 id="project-security-heading" class="bs-card-title">
-              Ingest Credentials &amp; Allowed Origins
-            </h2>
-            <span class="bs-badge bs-mono">{{ activeProj.id }}</span>
-          </div>
-
-          <div class="bs-log-item bs-row-between">
-            <div class="bs-stack bs-gap-2xs">
-              <span class="bs-label">Active Ingest Key Prefix</span>
-              <code data-testid="active-ingest-prefix">{{ activeProj.ingestKeyPrefix }}******</code>
-            </div>
-            @if (store.canWriteProjects()) {
-              <button
-                type="button"
-                class="bs-btn bs-btn-danger bs-btn-sm"
-                data-testid="rotate-ingest-key-btn"
-                (click)="store.rotateActiveProjectIngestKey()"
-              >
-                Rotate Ingest Key
-              </button>
-            }
-          </div>
-
-          <div class="bs-stack bs-gap-sm">
-            <span class="bs-label">CORS Allowed Origins (Ingest Allowlist)</span>
-            <div class="bs-row">
-              @for (origin of store.draftWidgetConfig().allowedOrigins; track origin) {
-                <span class="bs-origin-chip bs-mono">
-                  <span>{{ origin }}</span>
-                  <button
-                    type="button"
-                    class="bs-chip-dismiss"
-                    [attr.aria-label]="'Remove origin ' + origin"
-                    (click)="store.removeDraftAllowedOrigin(origin)"
-                  >
-                    &times;
-                  </button>
-                </span>
-              }
-            </div>
-
-            @if (store.canWriteProjects()) {
-              <div class="flex flex-wrap items-center gap-2">
-                <input
-                  type="url"
-                  class="bs-input bs-mono min-w-0 flex-1 basis-[200px]"
-                  aria-label="New allowed origin URL"
-                  placeholder="https://app.example.com"
-                  autocomplete="off"
-                  spellcheck="false"
-                  data-testid="new-origin-input"
-                  [ngModel]="draftOrigin()"
-                  (ngModelChange)="draftOrigin.set($event)"
-                  (keydown)="onOriginInputKeydown($event)"
-                />
-                <button
-                  type="button"
-                  class="bs-btn w-full sm:w-auto"
-                  data-testid="add-origin-btn"
-                  (click)="onAddOrigin()"
-                >
-                  Add Origin
-                </button>
-              </div>
-            }
-          </div>
-        </section>
-
-        <!-- Widget Live Configurator & Preview -->
-        <section
-          class="bs-card bs-stack"
-          aria-labelledby="widget-config-heading"
-          (keydown)="onWidgetConfigKeydown($event)"
-        >
-          <div class="bs-card-header bs-mb-0">
-            <h2 id="widget-config-heading" class="bs-card-title">
-              Live Capture Widget Configurator
-            </h2>
-            @if (store.canWriteProjects()) {
-              <button
-                type="button"
-                class="bs-btn bs-btn-primary bs-btn-sm"
-                data-testid="save-widget-config-btn"
-                (click)="store.saveDraftWidgetConfig()"
-              >
-                Save Config
-              </button>
-            }
-          </div>
-
-          <div class="bs-grid-3">
-            <div class="bs-field">
-              <label class="bs-label" for="cfg-corner">Corner</label>
-              <select
-                id="cfg-corner"
-                class="bs-select"
-                data-testid="widget-corner-select"
-                [ngModel]="store.draftWidgetConfig().corner"
-                (ngModelChange)="onCornerChange($event)"
-              >
-                @for (c of corners; track c) {
-                  <option [value]="c">{{ c }}</option>
-                }
-              </select>
-            </div>
-
-            <div class="bs-field">
-              <label class="bs-label" for="cfg-theme">Theme</label>
-              <select
-                id="cfg-theme"
-                class="bs-select"
-                data-testid="widget-theme-select"
-                [ngModel]="store.draftWidgetConfig().theme"
-                (ngModelChange)="onThemeChange($event)"
-              >
-                @for (t of themes; track t) {
-                  <option [value]="t">{{ t }}</option>
-                }
-              </select>
-            </div>
-
-            <div class="bs-field">
-              <label class="bs-label" for="cfg-hotkey">Trigger Hotkey</label>
-              <input
-                id="cfg-hotkey"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                class="bs-input bs-mono"
-                data-testid="widget-hotkey-input"
-                [ngModel]="store.draftWidgetConfig().hotkey"
-                (ngModelChange)="onHotkeyChange($event)"
-              />
-            </div>
-          </div>
-
-          <div class="bs-row bs-gap-xl">
-            <label class="bs-checkbox-row" for="cfg-console">
-              <input
-                id="cfg-console"
-                type="checkbox"
-                data-testid="toggle-capture-console"
-                [checked]="store.draftWidgetConfig().captureConsole"
-                (change)="onCheckboxChange('captureConsole', $event)"
-              />
-              <span>Capture Console</span>
-            </label>
-
-            <label class="bs-checkbox-row" for="cfg-network">
-              <input
-                id="cfg-network"
-                type="checkbox"
-                data-testid="toggle-capture-network"
-                [checked]="store.draftWidgetConfig().captureNetwork"
-                (change)="onCheckboxChange('captureNetwork', $event)"
-              />
-              <span>Capture Network</span>
-            </label>
-
-            <label class="bs-checkbox-row" for="cfg-wasm">
-              <input
-                id="cfg-wasm"
-                type="checkbox"
-                data-testid="toggle-capture-wasm"
-                [checked]="store.draftWidgetConfig().captureWasm"
-                (change)="onCheckboxChange('captureWasm', $event)"
-              />
-              <span>Capture WASM</span>
-            </label>
-          </div>
-
-          <!-- Live Simulated Preview Viewport -->
-          <div
-            class="bs-widget-preview-viewport"
-            [class.bs-preview-light]="store.draftWidgetConfig().theme === widgetThemes.Light"
-            data-testid="widget-live-preview"
-          >
-            <div class="bs-text-center">
-              <div class="bs-fw-600 bs-text-sm">{{ activeProj.name }} Preview</div>
-              <div class="bs-muted bs-text-xs">
-                Hotkey: <code>{{ store.draftWidgetConfig().hotkey }}</code> &bull; Collectors:
-                {{ activeCollectorsLabel() }}
-              </div>
-            </div>
-
-            <div
-              class="bs-widget-pill"
-              [class]="
-                'bs-widget-pill bs-corner-' +
-                store.draftWidgetConfig().corner +
-                (store.draftWidgetConfig().theme === widgetThemes.Light ? ' bs-pill-light' : '')
-              "
-              data-testid="widget-preview-pill"
-            >
-              <span>Report Bug</span>
-              <span class="bs-mono bs-pill-hotkey">
-                {{ store.draftWidgetConfig().hotkey }}
-              </span>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <!-- Platform SDK Snippet Tabs -->
-      <section class="bs-card" aria-labelledby="sdk-snippets-heading">
-        <div class="bs-card-header">
-          <h2 id="sdk-snippets-heading" class="bs-card-title">
-            Generated Multi-Platform SDK Integration Snippet
-          </h2>
-          <button
-            type="button"
-            class="bs-btn bs-btn-sm"
-            data-testid="copy-snippet-btn"
-            (click)="copyToClipboard(store.generatedSnippet(), 'SDK snippet copied to clipboard.')"
-          >
-            Copy Snippet
-          </button>
-        </div>
-
+      <div class="bs-tabbed-shell">
         <div
           role="tablist"
-          aria-label="SDK target platforms"
-          class="bs-tablist"
-          (keydown)="onSnippetTabKeydown($event)"
+          aria-label="Project configuration sections"
+          class="bs-tablist bs-page-tablist"
+          data-testid="projects-tablist"
+          (keydown)="onPageTabKeydown($event)"
         >
-          @for (tab of snippetTabs; track tab.id) {
+          @for (tab of pageTabs; track tab.id) {
             <button
               type="button"
               role="tab"
-              class="bs-tab"
-              [id]="'snippet-tab-' + tab.id"
-              [attr.aria-selected]="store.activeSnippetPlatform() === tab.id"
-              [attr.tabindex]="store.activeSnippetPlatform() === tab.id ? 0 : -1"
-              [attr.data-testid]="'snippet-tab-' + tab.id"
-              (click)="onSelectSnippetTab(tab.id, $event)"
+              class="bs-tab bs-page-tab"
+              [id]="'projects-tab-' + tab.id"
+              [attr.aria-selected]="activeTab() === tab.id"
+              [attr.tabindex]="activeTab() === tab.id ? 0 : -1"
+              [attr.data-testid]="'projects-tab-' + tab.id"
+              (click)="onSelectPageTab(tab.id, $event)"
             >
-              {{ tab.label }}
+              <span>{{ tab.label }}</span>
             </button>
           }
         </div>
 
         <div
           role="tabpanel"
-          [attr.aria-labelledby]="'snippet-tab-' + store.activeSnippetPlatform()"
-          class="bs-tabpanel-body"
+          [attr.aria-labelledby]="'projects-tab-' + activeTab()"
+          class="bs-tabpanel-body bs-page-tabpanel"
+          data-testid="projects-tabpanel"
         >
-          <pre
-            tabindex="0"
-            class="bs-code-block"
-            data-testid="generated-snippet-code"
-          ><code>{{ store.generatedSnippet() }}</code></pre>
+          @switch (activeTab()) {
+            @case (projectTabs.Credentials) {
+              <div class="bs-grid-2">
+                <!-- Ingest Key & Allowed Origins Card -->
+                <section class="bs-card bs-stack" aria-labelledby="project-security-heading">
+                  <div class="bs-card-header bs-mb-0">
+                    <div>
+                      <h2 id="project-security-heading" class="bs-card-title">
+                        Ingest Credentials &amp; Allowed Origins
+                      </h2>
+                      <p class="bs-page-subtitle bs-text-xs">
+                        Write-only ingest key prefix and CORS origins allowed to submit captures.
+                      </p>
+                    </div>
+                    <span class="bs-badge bs-mono">{{ activeProj.id }}</span>
+                  </div>
+
+                  <div class="bs-log-item bs-row-between">
+                    <div class="bs-stack bs-gap-2xs">
+                      <span class="bs-label">Active Ingest Key Prefix</span>
+                      <code data-testid="active-ingest-prefix"
+                        >{{ activeProj.ingestKeyPrefix }}******</code
+                      >
+                    </div>
+                    @if (store.canWriteProjects()) {
+                      <button
+                        type="button"
+                        class="bs-btn bs-btn-danger bs-btn-sm"
+                        data-testid="rotate-ingest-key-btn"
+                        (click)="store.rotateActiveProjectIngestKey()"
+                      >
+                        Rotate Ingest Key
+                      </button>
+                    }
+                  </div>
+
+                  <div class="bs-stack bs-gap-sm">
+                    <div class="bs-row-between">
+                      <span class="bs-label">CORS Allowed Origins (Ingest Allowlist)</span>
+                      <span class="bs-badge">
+                        {{ store.draftWidgetConfig().allowedOrigins.length }} origins
+                      </span>
+                    </div>
+                    <div class="bs-chip-cloud">
+                      @for (origin of store.draftWidgetConfig().allowedOrigins; track origin) {
+                        <span class="bs-origin-chip bs-mono">
+                          <span>{{ origin }}</span>
+                          @if (store.canWriteProjects()) {
+                            <button
+                              type="button"
+                              class="bs-chip-dismiss"
+                              [attr.aria-label]="'Remove origin ' + origin"
+                              (click)="store.removeDraftAllowedOrigin(origin)"
+                            >
+                              &times;
+                            </button>
+                          }
+                        </span>
+                      } @empty {
+                        <p class="bs-muted bs-m-0 bs-text-xs">
+                          No origins allowlisted yet. Add each host origin where the widget runs.
+                        </p>
+                      }
+                    </div>
+
+                    @if (store.canWriteProjects()) {
+                      <div class="bs-inline-add-row">
+                        <input
+                          type="url"
+                          class="bs-input bs-mono bs-flex-1"
+                          aria-label="New allowed origin URL"
+                          placeholder="https://app.example.com"
+                          autocomplete="off"
+                          spellcheck="false"
+                          data-testid="new-origin-input"
+                          [ngModel]="draftOrigin()"
+                          (ngModelChange)="draftOrigin.set($event)"
+                          (keydown)="onOriginInputKeydown($event)"
+                        />
+                        <button
+                          type="button"
+                          class="bs-btn"
+                          data-testid="add-origin-btn"
+                          (click)="onAddOrigin()"
+                        >
+                          Add Origin
+                        </button>
+                      </div>
+
+                      <div class="bs-row bs-justify-end">
+                        <button
+                          type="button"
+                          class="bs-btn bs-btn-primary bs-btn-sm"
+                          data-testid="save-origins-btn"
+                          (click)="store.saveDraftWidgetConfig()"
+                        >
+                          Save Allowed Origins
+                        </button>
+                      </div>
+                    }
+                  </div>
+                </section>
+
+                <!-- Project Report Targets Chip Editor (Phase 1 -> Phase 4 wiring) -->
+                <section
+                  class="bs-card bs-stack"
+                  aria-labelledby="project-targets-heading"
+                  data-testid="project-targets-card"
+                >
+                  <div class="bs-card-header bs-mb-0">
+                    <div>
+                      <h2 id="project-targets-heading" class="bs-card-title">
+                        Report Targets &amp; Components
+                      </h2>
+                      <p class="bs-page-subtitle bs-text-xs">
+                        Populates the Target dropdown in + New Report when this project is selected.
+                      </p>
+                    </div>
+                    <span class="bs-badge" data-testid="project-targets-count">
+                      {{ draftTargets().length }} / {{ maxProjectTargets }}
+                    </span>
+                  </div>
+
+                  <div class="bs-chip-cloud" data-testid="project-targets-list">
+                    @for (target of draftTargets(); track target; let idx = $index) {
+                      <span class="bs-origin-chip bs-target-chip" data-testid="project-target-chip">
+                        <span>{{ target }}</span>
+                        @if (store.canWriteProjects()) {
+                          <button
+                            type="button"
+                            class="bs-chip-dismiss"
+                            [attr.aria-label]="'Remove target ' + target"
+                            [attr.data-testid]="'remove-target-' + idx"
+                            (click)="onRemoveTarget(target)"
+                          >
+                            &times;
+                          </button>
+                        }
+                      </span>
+                    } @empty {
+                      <p class="bs-muted bs-m-0 bs-text-xs" data-testid="project-targets-empty">
+                        No targets configured. The Target selector is hidden in + New Report until
+                        you add at least one target.
+                      </p>
+                    }
+                  </div>
+
+                  @if (targetValidationError(); as err) {
+                    <div
+                      class="bs-banner bs-banner-danger bs-text-xs"
+                      role="alert"
+                      data-testid="target-validation-error"
+                    >
+                      <span>{{ err }}</span>
+                    </div>
+                  }
+
+                  @if (store.canWriteProjects()) {
+                    <div class="bs-inline-add-row">
+                      <input
+                        type="text"
+                        class="bs-input bs-flex-1"
+                        aria-label="New report target name"
+                        placeholder="e.g. Bug Smasher Widget, Backend API"
+                        autocomplete="off"
+                        [attr.maxlength]="maxTargetLength"
+                        data-testid="new-target-input"
+                        [ngModel]="draftTargetInput()"
+                        (ngModelChange)="onDraftTargetInputChange($event)"
+                        (keydown)="onTargetInputKeydown($event)"
+                      />
+                      <button
+                        type="button"
+                        class="bs-btn"
+                        data-testid="add-target-btn"
+                        [disabled]="draftTargets().length >= maxProjectTargets"
+                        (click)="onAddTarget()"
+                      >
+                        Add Target
+                      </button>
+                    </div>
+
+                    <div class="bs-row-between bs-mt-xs">
+                      <span class="bs-muted bs-text-xs">
+                        Press <kbd class="bs-kbd">Enter</kbd> to add, then save to persist.
+                      </span>
+                      <button
+                        type="button"
+                        class="bs-btn bs-btn-primary bs-btn-sm"
+                        data-testid="save-targets-btn"
+                        [disabled]="targetsBusy() || !targetsDirty()"
+                        (click)="saveProjectTargets(activeProj.id)"
+                      >
+                        {{ targetsBusy() ? 'Saving...' : 'Save Targets' }}
+                      </button>
+                    </div>
+                  }
+                </section>
+              </div>
+            }
+
+            @case (projectTabs.Configurator) {
+              <!-- Widget Live Configurator & Preview -->
+              <section
+                class="bs-card bs-stack"
+                aria-labelledby="widget-config-heading"
+                (keydown)="onWidgetConfigKeydown($event)"
+              >
+                <div class="bs-card-header bs-mb-0">
+                  <div>
+                    <h2 id="widget-config-heading" class="bs-card-title">
+                      Live Capture Widget Configurator
+                    </h2>
+                    <p class="bs-page-subtitle bs-text-xs">
+                      Tune launcher placement, color theme, hotkey, and telemetry collectors.
+                    </p>
+                  </div>
+                  @if (store.canWriteProjects()) {
+                    <div class="bs-row">
+                      <span class="bs-kbd-hint"><kbd class="bs-kbd">Ctrl+Enter</kbd></span>
+                      <button
+                        type="button"
+                        class="bs-btn bs-btn-primary bs-btn-sm"
+                        data-testid="save-widget-config-btn"
+                        (click)="store.saveDraftWidgetConfig()"
+                      >
+                        Save Config
+                      </button>
+                    </div>
+                  }
+                </div>
+
+                <div class="bs-configurator-split">
+                  <div class="bs-stack">
+                    <div class="bs-grid-3">
+                      <div class="bs-field">
+                        <label class="bs-label" for="cfg-corner">Corner</label>
+                        <select
+                          id="cfg-corner"
+                          class="bs-select"
+                          data-testid="widget-corner-select"
+                          [ngModel]="store.draftWidgetConfig().corner"
+                          (ngModelChange)="onCornerChange($event)"
+                        >
+                          @for (c of corners; track c) {
+                            <option [value]="c">{{ c }}</option>
+                          }
+                        </select>
+                      </div>
+
+                      <div class="bs-field">
+                        <label class="bs-label" for="cfg-theme">Theme</label>
+                        <select
+                          id="cfg-theme"
+                          class="bs-select"
+                          data-testid="widget-theme-select"
+                          [ngModel]="store.draftWidgetConfig().theme"
+                          (ngModelChange)="onThemeChange($event)"
+                        >
+                          @for (t of themes; track t) {
+                            <option [value]="t">{{ t }}</option>
+                          }
+                        </select>
+                      </div>
+
+                      <div class="bs-field">
+                        <label class="bs-label" for="cfg-hotkey">Trigger Hotkey</label>
+                        <input
+                          id="cfg-hotkey"
+                          type="text"
+                          autocomplete="off"
+                          spellcheck="false"
+                          class="bs-input bs-mono"
+                          data-testid="widget-hotkey-input"
+                          [ngModel]="store.draftWidgetConfig().hotkey"
+                          (ngModelChange)="onHotkeyChange($event)"
+                        />
+                      </div>
+                    </div>
+
+                    <fieldset class="bs-fieldset bs-subpanel">
+                      <legend class="bs-label">Telemetry Collectors</legend>
+                      <div class="bs-row bs-gap-xl">
+                        <label class="bs-checkbox-row" for="cfg-console">
+                          <input
+                            id="cfg-console"
+                            type="checkbox"
+                            data-testid="toggle-capture-console"
+                            [checked]="store.draftWidgetConfig().captureConsole"
+                            (change)="onCheckboxChange('captureConsole', $event)"
+                          />
+                          <span>Capture Console</span>
+                        </label>
+
+                        <label class="bs-checkbox-row" for="cfg-network">
+                          <input
+                            id="cfg-network"
+                            type="checkbox"
+                            data-testid="toggle-capture-network"
+                            [checked]="store.draftWidgetConfig().captureNetwork"
+                            (change)="onCheckboxChange('captureNetwork', $event)"
+                          />
+                          <span>Capture Network</span>
+                        </label>
+
+                        <label class="bs-checkbox-row" for="cfg-wasm">
+                          <input
+                            id="cfg-wasm"
+                            type="checkbox"
+                            data-testid="toggle-capture-wasm"
+                            [checked]="store.draftWidgetConfig().captureWasm"
+                            (change)="onCheckboxChange('captureWasm', $event)"
+                          />
+                          <span>Capture WASM</span>
+                        </label>
+                      </div>
+                    </fieldset>
+                  </div>
+
+                  <!-- Live Simulated Preview Viewport -->
+                  <div
+                    class="bs-widget-preview-viewport bs-widget-preview-tall"
+                    [class.bs-preview-light]="
+                      store.draftWidgetConfig().theme === widgetThemes.Light
+                    "
+                    data-testid="widget-live-preview"
+                  >
+                    <div class="bs-text-center">
+                      <div class="bs-fw-600 bs-text-sm">{{ activeProj.name }} Preview</div>
+                      <div class="bs-muted bs-text-xs">
+                        Hotkey: <code>{{ store.draftWidgetConfig().hotkey }}</code> &bull;
+                        Collectors: {{ activeCollectorsLabel() }}
+                      </div>
+                    </div>
+
+                    <div
+                      class="bs-widget-pill"
+                      [class]="
+                        'bs-widget-pill bs-corner-' +
+                        store.draftWidgetConfig().corner +
+                        (store.draftWidgetConfig().theme === widgetThemes.Light
+                          ? ' bs-pill-light'
+                          : '')
+                      "
+                      data-testid="widget-preview-pill"
+                    >
+                      <span>Report Bug</span>
+                      <span class="bs-mono bs-pill-hotkey">
+                        {{ store.draftWidgetConfig().hotkey }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            }
+
+            @case (projectTabs.Snippets) {
+              <div class="bs-stack">
+                <!-- Hosted Auto-Updating ESM Widget Bundle Banner -->
+                <section
+                  class="bs-card bs-row-between"
+                  aria-labelledby="hosted-bundle-heading"
+                  data-testid="hosted-sdk-bundle-card"
+                >
+                  <div class="bs-stack bs-gap-2xs">
+                    <div class="bs-row">
+                      <h2 id="hosted-bundle-heading" class="bs-card-title">
+                        Auto-Updating Hosted ESM Bundle
+                      </h2>
+                      <span class="bs-badge bs-badge-ok">CORP: cross-origin</span>
+                      <span class="bs-badge bs-badge-info">must-revalidate</span>
+                    </div>
+                    <code class="bs-text-xs" data-testid="hosted-sdk-bundle-url">{{
+                      hostedBundleUrl()
+                    }}</code>
+                  </div>
+                  <button
+                    type="button"
+                    class="bs-btn bs-btn-sm"
+                    data-testid="copy-bundle-url-btn"
+                    (click)="
+                      copyToClipboard(
+                        hostedBundleUrl(),
+                        'Hosted widget bundle URL copied to clipboard.'
+                      )
+                    "
+                  >
+                    Copy Bundle URL
+                  </button>
+                </section>
+
+                <!-- Platform SDK Snippet Tabs -->
+                <section class="bs-card" aria-labelledby="sdk-snippets-heading">
+                  <div class="bs-card-header">
+                    <div>
+                      <h2 id="sdk-snippets-heading" class="bs-card-title">
+                        Generated Multi-Platform SDK Integration Snippet
+                      </h2>
+                      <p class="bs-page-subtitle bs-text-xs">
+                        Updates reactively with your Widget Configurator settings.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      class="bs-btn bs-btn-sm"
+                      data-testid="copy-snippet-btn"
+                      (click)="
+                        copyToClipboard(
+                          store.generatedSnippet(),
+                          'SDK snippet copied to clipboard.'
+                        )
+                      "
+                    >
+                      Copy Snippet
+                    </button>
+                  </div>
+
+                  <div
+                    role="tablist"
+                    aria-label="SDK target platforms"
+                    class="bs-tablist"
+                    (keydown)="onSnippetTabKeydown($event)"
+                  >
+                    @for (tab of snippetTabs; track tab.id) {
+                      <button
+                        type="button"
+                        role="tab"
+                        class="bs-tab"
+                        [id]="'snippet-tab-' + tab.id"
+                        [attr.aria-selected]="store.activeSnippetPlatform() === tab.id"
+                        [attr.tabindex]="store.activeSnippetPlatform() === tab.id ? 0 : -1"
+                        [attr.data-testid]="'snippet-tab-' + tab.id"
+                        (click)="onSelectSnippetTab(tab.id, $event)"
+                      >
+                        {{ tab.label }}
+                      </button>
+                    }
+                  </div>
+
+                  <div
+                    role="tabpanel"
+                    [attr.aria-labelledby]="'snippet-tab-' + store.activeSnippetPlatform()"
+                    class="bs-tabpanel-body"
+                  >
+                    <pre
+                      tabindex="0"
+                      class="bs-code-block"
+                      data-testid="generated-snippet-code"
+                    ><code>{{ store.generatedSnippet() }}</code></pre>
+                  </div>
+                </section>
+              </div>
+            }
+          }
         </div>
-      </section>
+      </div>
     }
   `,
 })
 export class ProjectsPageComponent {
   readonly store = inject(AdminStore);
 
+  readonly projectTabs = ProjectsPageTab;
   readonly widgetThemes = WidgetTheme;
+  readonly maxProjectTargets = MAX_PROJECT_TARGETS;
+  readonly maxTargetLength = MAX_TARGET_LENGTH;
+
+  readonly activeTab = signal<ProjectsPageTab>(ProjectsPageTab.Credentials);
   readonly copyNotice = signal<string | null>(null);
   readonly draftOrigin = signal<string>('');
+  readonly draftTargetInput = signal<string>('');
+  readonly targetValidationError = signal<string | null>(null);
+  readonly targetsBusy = signal<boolean>(false);
+
+  readonly draftTargets = linkedSignal<Project | null, string[]>({
+    source: () => this.store.activeProject(),
+    computation: (project) => [...(project?.targets ?? [])],
+  });
+
+  readonly targetsDirty = computed<boolean>(() => {
+    const saved = this.store.activeProject()?.targets ?? [];
+    const draft = this.draftTargets();
+    if (saved.length !== draft.length) {
+      return true;
+    }
+    return saved.some((val, idx) => val !== draft[idx]);
+  });
+
+  readonly hostedBundleUrl = computed<string>(
+    () => `${this.store.apiOrigin()}/sdk/bug-smasher-widget.mjs`,
+  );
 
   readonly newProjectName = signal<string>('');
   readonly newProjectSlug = signal<string>('');
   readonly newProjectPlatform = signal<BugPlatform>(BugPlatform.Web);
   readonly newProjectOrigin = signal<string>('https://app.example.com');
+
+  readonly pageTabs: ReadonlyArray<{ id: ProjectsPageTab; label: string }> = [
+    { id: ProjectsPageTab.Credentials, label: 'Credentials & Origins' },
+    { id: ProjectsPageTab.Configurator, label: 'Widget Configurator' },
+    { id: ProjectsPageTab.Snippets, label: 'SDK Snippets' },
+  ];
 
   readonly platforms: readonly BugPlatform[] = [
     BugPlatform.Web,
@@ -470,6 +750,44 @@ export class ProjectsPageComponent {
     { id: SnippetPlatform.WindowsNative, label: 'Windows Native (Rust/egui)' },
     { id: SnippetPlatform.AndroidNative, label: 'Android Native (Rust/egui)' },
   ];
+
+  onSelectPageTab(tabId: ProjectsPageTab, event: Event): void {
+    this.activeTab.set(tabId);
+    (event.currentTarget as HTMLElement | null)?.scrollIntoView?.({
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  }
+
+  onPageTabKeydown(event: KeyboardEvent): void {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
+      return;
+    }
+    const currentIndex = this.pageTabs.findIndex((t) => t.id === this.activeTab());
+    if (currentIndex < 0) {
+      return;
+    }
+    event.preventDefault();
+    const len = this.pageTabs.length;
+    const nextIndex =
+      event.key === 'ArrowRight'
+        ? (currentIndex + 1) % len
+        : event.key === 'ArrowLeft'
+          ? (currentIndex - 1 + len) % len
+          : event.key === 'Home'
+            ? 0
+            : len - 1;
+    const next = this.pageTabs[nextIndex];
+    if (!next) {
+      return;
+    }
+    this.activeTab.set(next.id);
+    const btn = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLButtonElement>(
+      `#projects-tab-${next.id}`,
+    );
+    btn?.focus();
+    btn?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
 
   onSelectSnippetTab(tabId: SnippetPlatform, event: Event): void {
     this.store.setSnippetPlatform(tabId);
@@ -575,6 +893,68 @@ export class ProjectsPageComponent {
     } else if (isPlainEscape(event) && this.draftOrigin().length > 0) {
       event.preventDefault();
       this.draftOrigin.set('');
+    }
+  }
+
+  onDraftTargetInputChange(value: string): void {
+    this.draftTargetInput.set(value);
+    if (this.targetValidationError()) {
+      this.targetValidationError.set(null);
+    }
+  }
+
+  onTargetInputKeydown(event: KeyboardEvent): void {
+    if (isPlainEnter(event)) {
+      event.preventDefault();
+      this.onAddTarget();
+    } else if (isPlainEscape(event) && this.draftTargetInput().length > 0) {
+      event.preventDefault();
+      this.draftTargetInput.set('');
+      this.targetValidationError.set(null);
+    }
+  }
+
+  onAddTarget(): void {
+    const cleaned = this.draftTargetInput().trim();
+    if (!cleaned) {
+      return;
+    }
+    if (cleaned.length > MAX_TARGET_LENGTH) {
+      this.targetValidationError.set(
+        `Target names must be ${MAX_TARGET_LENGTH} characters or fewer.`,
+      );
+      return;
+    }
+    const current = this.draftTargets();
+    if (current.length >= MAX_PROJECT_TARGETS) {
+      this.targetValidationError.set(`A project can define up to ${MAX_PROJECT_TARGETS} targets.`);
+      return;
+    }
+    if (current.some((item) => item.toLowerCase() === cleaned.toLowerCase())) {
+      this.targetValidationError.set(`Target "${cleaned}" is already listed.`);
+      return;
+    }
+    this.draftTargets.set([...current, cleaned]);
+    this.draftTargetInput.set('');
+    this.targetValidationError.set(null);
+  }
+
+  onRemoveTarget(target: string): void {
+    this.draftTargets.update((list) => list.filter((item) => item !== target));
+    this.targetValidationError.set(null);
+  }
+
+  async saveProjectTargets(projectId: string): Promise<void> {
+    this.targetsBusy.set(true);
+    this.targetValidationError.set(null);
+    try {
+      await this.store.updateProjectTargets(projectId, this.draftTargets());
+    } catch (err: unknown) {
+      this.targetValidationError.set(
+        err instanceof Error ? err.message : 'Unable to save project targets.',
+      );
+    } finally {
+      this.targetsBusy.set(false);
     }
   }
 
