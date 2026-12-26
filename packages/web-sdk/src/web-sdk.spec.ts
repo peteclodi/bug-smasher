@@ -1097,4 +1097,145 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
 
     mounted.destroy();
   });
+
+  it('submits on Ctrl/Cmd+Enter (IME-safe), sets aria-invalid on empty title, and dismisses toast on Esc', async () => {
+    const mockFetch = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/ingest/bugs')) {
+        return new Response(
+          JSON.stringify({
+            bugId: 'bug_kbd_1',
+            status: BugStatus.Open,
+            createdAt: '2026-12-26T00:00:00.000Z',
+            uploadGrants: [],
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_kbd_key',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+      fetchImpl: mockFetch,
+    });
+
+    try {
+      await mounted.element.open();
+      const shadow = mounted.element.shadowRoot!;
+      const titleInput = shadow.querySelector<HTMLInputElement>('#bs-title-input')!;
+      const descInput = shadow.querySelector<HTMLTextAreaElement>('#bs-description-input')!;
+      const toast = shadow.querySelector<HTMLDivElement>('.bs-toast')!;
+
+      // Empty submit sets aria-invalid="true"
+      titleInput.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(titleInput.getAttribute('aria-invalid')).toBe('true');
+      });
+
+      // Typing clears aria-invalid
+      titleInput.value = 'Keyboard submit bug';
+      titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+      expect(titleInput.getAttribute('aria-invalid')).toBeNull();
+
+      // IME composition Ctrl+Enter must NOT submit
+      descInput.value = 'Line 1\nLine 2';
+      descInput.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          isComposing: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(mockFetch).not.toHaveBeenCalled();
+
+      // Cmd+Enter submits cleanly
+      descInput.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+
+      await vi.waitFor(() => {
+        expect(mockFetch).toHaveBeenCalled();
+        expect(toast.hidden).toBe(false);
+      });
+
+      // Esc dismisses visible toast while dialog is closed
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(toast.hidden).toBe(true);
+    } finally {
+      mounted.destroy();
+    }
+  });
+
+  it('paints multi-line <textarea> and <pre> text across separate lines', () => {
+    const textarea = document.createElement('textarea');
+    textarea.value = 'First line\nSecond line\nThird line';
+    textarea.style.padding = '4px';
+    textarea.style.lineHeight = '16px';
+    textarea.style.fontSize = '12px';
+    mockElementRect(textarea, { x: 10, y: 10, width: 220, height: 80 });
+
+    const pre = document.createElement('pre');
+    pre.style.whiteSpace = 'pre';
+    pre.style.padding = '4px';
+    pre.style.lineHeight = '16px';
+    pre.style.fontSize = '12px';
+    pre.textContent = '{\n  "status": "ok"\n}';
+    mockElementRect(pre, { x: 10, y: 100, width: 220, height: 80 });
+
+    document.body.append(textarea, pre);
+
+    const calls: Array<{ text: string; y: number }> = [];
+    const mockCtx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      globalAlpha: 1,
+      font: '',
+      textBaseline: 'alphabetic',
+      fillRect: vi.fn(),
+      rect: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      arcTo: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      clip: vi.fn(),
+      drawImage: vi.fn(),
+      fillText: vi.fn((text: string, _x: number, y: number) => {
+        calls.push({ text, y });
+      }),
+    } as unknown as CanvasRenderingContext2D;
+
+    paintDomIntoCanvas(mockCtx, document, 800, 600);
+
+    expect(calls.some((c) => c.text === 'First line')).toBe(true);
+    expect(calls.some((c) => c.text === 'Second line')).toBe(true);
+    expect(calls.some((c) => c.text === 'Third line')).toBe(true);
+    expect(calls.some((c) => c.text.includes('"status": "ok"'))).toBe(true);
+    const first = calls.find((c) => c.text === 'First line')!;
+    const second = calls.find((c) => c.text === 'Second line')!;
+    expect(second.y).toBeGreaterThan(first.y);
+  });
 });

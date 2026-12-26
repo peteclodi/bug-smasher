@@ -216,6 +216,51 @@ function drawClippedTextLine(
   ctx.restore();
 }
 
+function drawMultilineText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  maxHeight: number,
+  lineHeight: number,
+  fontSize: number,
+): void {
+  if (!text || maxWidth <= 2 || maxHeight <= 2) {
+    return;
+  }
+  const effectiveLineHeight = lineHeight > 0 ? lineHeight : fontSize * 1.35;
+  const lines = text.split(/\r?\n/);
+  ctx.textBaseline = 'top';
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x - 1, y - 1, maxWidth + 2, maxHeight + 2);
+  ctx.clip();
+  let curY = y;
+  for (const rawLine of lines) {
+    if (curY >= y + maxHeight) {
+      break;
+    }
+    const line = rawLine.replace(/\s+$/g, '');
+    if (line.length > 0) {
+      const redacted = redactPii(line);
+      if (redacted) {
+        ctx.fillText(redacted, x, curY, maxWidth);
+      }
+    }
+    curY += effectiveLineHeight;
+  }
+  ctx.restore();
+}
+
+function isPreformattedWhiteSpace(whiteSpace: string | undefined | null): boolean {
+  if (!whiteSpace) {
+    return false;
+  }
+  const normalized = whiteSpace.trim().toLowerCase();
+  return normalized === 'pre' || normalized === 'pre-wrap' || normalized === 'break-spaces';
+}
+
 export function paintDomIntoCanvas(
   ctx: CanvasRenderingContext2D,
   doc: Document,
@@ -418,7 +463,10 @@ export function paintDomIntoCanvas(
         if (value) {
           const padL = parsePx(style.paddingLeft) || 6;
           const padR = parsePx(style.paddingRight) || 6;
+          const padT = parsePx(style.paddingTop) || 6;
+          const padB = parsePx(style.paddingBottom) || 6;
           const fontSize = parsePx(style.fontSize) || 13;
+          const lineHeight = parsePx(style.lineHeight) || fontSize * 1.35;
           ctx.save();
           ctx.globalAlpha = alpha;
           ctx.font = buildFontString(style);
@@ -426,15 +474,28 @@ export function paintDomIntoCanvas(
             tag !== 'SELECT' && !(el as HTMLInputElement).value
               ? '#64748b'
               : style.color || '#0f172a';
-          drawClippedTextLine(
-            ctx,
-            value,
-            drawX + padL,
-            drawY,
-            Math.max(0, drawW - padL - padR),
-            drawH,
-            fontSize,
-          );
+          if (tag === 'TEXTAREA') {
+            drawMultilineText(
+              ctx,
+              value,
+              drawX + padL,
+              drawY + padT,
+              Math.max(0, drawW - padL - padR),
+              Math.max(0, drawH - padT - padB),
+              lineHeight,
+              fontSize,
+            );
+          } else {
+            drawClippedTextLine(
+              ctx,
+              value,
+              drawX + padL,
+              drawY,
+              Math.max(0, drawW - padL - padR),
+              drawH,
+              fontSize,
+            );
+          }
           ctx.restore();
         }
         return;
@@ -463,6 +524,32 @@ export function paintDomIntoCanvas(
         const rawText = child.textContent ?? '';
         const trimmed = rawText.trim();
         if (!trimmed || !inViewport || isTransparentColor(textColor)) {
+          continue;
+        }
+        if (isPreformattedWhiteSpace(style.whiteSpace) && rawText.includes('\n')) {
+          const padL = parsePx(style.paddingLeft);
+          const padT = parsePx(style.paddingTop);
+          const padR = parsePx(style.paddingRight);
+          const padB = parsePx(style.paddingBottom);
+          const contentX = drawX + padL;
+          const contentY = drawY + padT;
+          const contentW = Math.max(0, drawW - padL - padR);
+          const contentH = Math.max(0, drawH - padT - padB);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.font = fontString;
+          ctx.fillStyle = textColor;
+          drawMultilineText(
+            ctx,
+            rawText.replace(/^\r?\n/, ''),
+            contentX,
+            contentY,
+            contentW > 2 ? contentW : viewportWidth - contentX,
+            contentH > 2 ? contentH : viewportHeight - contentY,
+            lineHeight,
+            fontSize,
+          );
+          ctx.restore();
           continue;
         }
         let paintedViaRange = false;

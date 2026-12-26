@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  type ElementRef,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import {
@@ -13,11 +21,15 @@ import {
 import { AdminStore } from '../../application/admin.store';
 import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-models';
 import { PriorityBadgeComponent } from '../components/priority-badge.component';
+import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard-shortcuts';
 
 @Component({
   selector: 'bs-bug-queue-page',
   imports: [FormsModule, RouterLink, PriorityBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown)': 'onDocumentKeydown($event)',
+  },
   template: `
     <header class="bs-page-header">
       <div>
@@ -41,17 +53,21 @@ import { PriorityBadgeComponent } from '../components/priority-badge.component';
       </div>
     </header>
 
-    <section class="bs-card bs-stack" aria-label="Bug queue filters">
+    <search class="bs-card bs-stack" aria-label="Bug queue filters">
       <div class="bs-field">
         <label class="bs-label" for="filter-search">Search Bugs</label>
         <input
+          #searchInput
           id="filter-search"
           type="search"
           class="bs-input"
           data-testid="filter-search"
-          placeholder="Title, ID, tag, URL..."
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Title, ID, tag, URL... (Press / to search, Esc to clear)"
           [ngModel]="store.filters().query"
           (ngModelChange)="onQueryChange($event)"
+          (keydown)="onSearchKeydown($event)"
         />
       </div>
 
@@ -167,6 +183,18 @@ import { PriorityBadgeComponent } from '../components/priority-badge.component';
 
       <details class="bs-filter-disclosure" data-testid="priority-guide-disclosure">
         <summary class="bs-filter-summary">
+          <svg
+            class="bs-filter-chevron"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
           <span>Priority Guide (P1 Critical – P5 Trivial)</span>
         </summary>
         <div class="bs-priority-guide-grid">
@@ -178,7 +206,7 @@ import { PriorityBadgeComponent } from '../components/priority-badge.component';
           }
         </div>
       </details>
-    </section>
+    </search>
 
     <div tabindex="0" role="region" aria-labelledby="bug-queue-caption" class="bs-table-wrapper">
       <table class="bs-table" data-testid="bug-queue-table">
@@ -206,7 +234,7 @@ import { PriorityBadgeComponent } from '../components/priority-badge.component';
                   <a
                     [routerLink]="['/', routes.Bugs, bug.id]"
                     [attr.data-testid]="'bug-link-' + bug.id"
-                    class="bs-fw-600"
+                    class="bs-fw-600 bs-bug-title-link"
                   >
                     {{ bug.title }}
                   </a>
@@ -290,10 +318,38 @@ import { PriorityBadgeComponent } from '../components/priority-badge.component';
 })
 export class BugQueuePageComponent {
   readonly store = inject(AdminStore);
+  private readonly searchInputRef = viewChild<ElementRef<HTMLInputElement>>('searchInput');
   readonly routes = AdminRoute;
   readonly allOption = FilterAllOption.All;
   readonly wasmModes = WasmFilterMode;
   readonly filtersExpanded = signal<boolean>(this.readDefaultFiltersExpanded());
+
+  onDocumentKeydown(event: KeyboardEvent): void {
+    if (
+      event.key === '/' &&
+      !event.isComposing &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !isEditableTarget(event.target) &&
+      !hasOpenModalDialog()
+    ) {
+      event.preventDefault();
+      this.searchInputRef()?.nativeElement.focus();
+    }
+  }
+
+  onSearchKeydown(event: KeyboardEvent): void {
+    if (!isPlainEscape(event)) {
+      return;
+    }
+    if (this.store.filters().query.length > 0) {
+      event.preventDefault();
+      this.onQueryChange('');
+    } else {
+      (event.target as HTMLInputElement | null)?.blur();
+    }
+  }
 
   readonly activeFilterCount = computed<number>(() => {
     const f = this.store.filters();

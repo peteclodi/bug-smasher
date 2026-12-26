@@ -8,11 +8,15 @@ import {
 } from '@bug-smasher/shared';
 import { AdminStore } from '../../application/admin.store';
 import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-models';
+import { hasOpenModalDialog, isModEnter, isPlainEscape } from '../keyboard-shortcuts';
 
 @Component({
   selector: 'bs-mcp-console-page',
   imports: [FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown)': 'onDocumentKeydown($event)',
+  },
   template: `
     <header class="bs-page-header">
       <div>
@@ -71,7 +75,11 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
         </div>
 
         @if (store.canManageMcp()) {
-          <form class="bs-log-item bs-stack" (ngSubmit)="onCreateKeySubmit()">
+          <form
+            class="bs-subpanel bs-stack"
+            (ngSubmit)="onCreateKeySubmit()"
+            (keydown)="onCreateKeyFormKeydown($event)"
+          >
             <div class="bs-field">
               <label class="bs-label" for="mcp-key-name">Key Name / Agent Label</label>
               <input
@@ -79,6 +87,8 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
                 name="keyName"
                 type="text"
                 class="bs-input"
+                autocomplete="off"
+                spellcheck="false"
                 placeholder="e.g. Antigravity Triage Bot"
                 data-testid="mcp-key-name-input"
                 [ngModel]="newKeyName()"
@@ -86,8 +96,8 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
               />
             </div>
 
-            <div class="bs-field">
-              <span class="bs-label">Granted Scopes (Principle of Least Privilege)</span>
+            <fieldset class="bs-fieldset">
+              <legend class="bs-label">Granted Scopes (Principle of Least Privilege)</legend>
               <div class="bs-row bs-gap-lg">
                 <label class="bs-checkbox-row" for="scope-read">
                   <input
@@ -122,10 +132,10 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
                   <span>Admin</span>
                 </label>
               </div>
-            </div>
+            </fieldset>
 
-            <div class="bs-field">
-              <span class="bs-label">Project Access Scope</span>
+            <fieldset class="bs-fieldset">
+              <legend class="bs-label">Project Access Scope</legend>
               <div class="bs-row bs-gap-lg">
                 @if (canGrantAllProjects()) {
                   <label class="bs-checkbox-row" for="mcp-scope-all">
@@ -169,7 +179,7 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
                   }
                 </div>
               }
-            </div>
+            </fieldset>
 
             <div>
               <button
@@ -287,18 +297,21 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
           </p>
         </div>
 
-        <button
-          type="button"
-          class="bs-btn bs-btn-primary"
-          data-testid="run-mcp-tool-btn"
-          [disabled]="store.mcpPlaygroundBusy()"
-          (click)="store.runMcpPlaygroundTool()"
-        >
-          {{ store.mcpPlaygroundBusy() ? 'Running...' : 'Run Tool' }}
-        </button>
+        <div class="bs-row bs-gap-md">
+          <span class="bs-kbd-hint"><kbd class="bs-kbd">Ctrl+Enter</kbd></span>
+          <button
+            type="button"
+            class="bs-btn bs-btn-primary"
+            data-testid="run-mcp-tool-btn"
+            [disabled]="store.mcpPlaygroundBusy()"
+            (click)="store.runMcpPlaygroundTool()"
+          >
+            {{ store.mcpPlaygroundBusy() ? 'Running...' : 'Run Tool' }}
+          </button>
+        </div>
       </div>
 
-      <div class="bs-grid-2">
+      <div class="bs-grid-2" (keydown)="onPlaygroundKeydown($event)">
         <div class="bs-stack">
           <div class="bs-field">
             <label class="bs-label" for="playground-tool-select">MCP Tool</label>
@@ -320,6 +333,8 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
             <textarea
               id="playground-args"
               class="bs-textarea bs-min-h-args"
+              autocomplete="off"
+              spellcheck="false"
               data-testid="mcp-args-textarea"
               [ngModel]="store.mcpArgumentsJson()"
               (ngModelChange)="store.setMcpArgumentsJson($event)"
@@ -360,9 +375,14 @@ import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-
               data-testid="mcp-tool-output"
             ><code>{{ exec.formattedPayload }}</code></pre>
           } @else {
-            <div class="bs-log-item bs-muted bs-min-h-empty">
-              Select a tool and click <strong>Run Tool</strong> to inspect the live MCP response
-              payload.
+            <div class="bs-empty-panel">
+              <p class="bs-m-0 bs-text-sm">
+                Select a tool and click <strong>Run Tool</strong> to inspect the live MCP response
+                payload.
+              </p>
+              <span class="bs-kbd-hint">
+                Press <kbd class="bs-kbd">Ctrl+Enter</kbd> in JSON Arguments to run
+              </span>
             </div>
           }
         </div>
@@ -495,6 +515,27 @@ export class McpConsolePageComponent {
     }
     const projects = this.store.projects();
     return ids.map((id) => projects.find((p) => p.id === id)?.name ?? id);
+  }
+
+  onDocumentKeydown(event: KeyboardEvent): void {
+    if (isPlainEscape(event) && this.copyNotice() && !hasOpenModalDialog()) {
+      event.preventDefault();
+      this.copyNotice.set(null);
+    }
+  }
+
+  onCreateKeyFormKeydown(event: KeyboardEvent): void {
+    if (isModEnter(event) && this.canSubmitKey()) {
+      event.preventDefault();
+      void this.onCreateKeySubmit();
+    }
+  }
+
+  onPlaygroundKeydown(event: KeyboardEvent): void {
+    if (isModEnter(event) && !this.store.mcpPlaygroundBusy()) {
+      event.preventDefault();
+      void this.store.runMcpPlaygroundTool();
+    }
   }
 
   async onCreateKeySubmit(): Promise<void> {

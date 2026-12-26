@@ -1162,4 +1162,273 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     await assertZeroBrowserErrors(page, diag);
   });
+
+  test('passes WCAG AA contrast, target-size, landmark, overlap, and keyboard-shortcut audits', async ({
+    page,
+  }) => {
+    const diag = await attachDiagnosticsTracker(page);
+
+    // Seed one bug report so /bugs and /bugs/:id are fully populated
+    const seedRes = await page.request.post(`${cluster.apiUrl}/api/v1/ingest/bugs`, {
+      headers: {
+        'content-type': 'application/json',
+        'x-bug-smasher-key': cluster.demoProject.ingestKey,
+        origin: cluster.demoUrl,
+      },
+      data: {
+        title: 'A11y and keyboard audit bug',
+        description: 'Verifies contrast, target sizes, landmarks, and keyboard shortcuts.',
+        priority: BugPriority.P2,
+        severity: BugSeverity.High,
+        platform: BugPlatform.Web,
+        environment: {
+          platform: BugPlatform.Web,
+          viewportWidth: 1440,
+          viewportHeight: 960,
+          url: `${cluster.adminUrl}/mcp`,
+        },
+        tags: ['a11y', 'keyboard'],
+        artifacts: [],
+      },
+    });
+    expect(seedRes.ok()).toBe(true);
+    const seeded = (await seedRes.json()) as IngestBugResponse;
+
+    const auditA11y = async (label: string, theme: 'dark' | 'light'): Promise<void> => {
+      await page.evaluate((t) => {
+        document.documentElement.classList.toggle('dark', t === 'dark');
+        document.documentElement.dataset.theme = t;
+      }, theme);
+      await page.waitForTimeout(300);
+
+      const report = await page.evaluate(() => {
+        const parseRgb = (str: string): [number, number, number, number] | null => {
+          const m = str.match(/rgba?\(([^)]+)\)/);
+          if (!m || !m[1]) return null;
+          const parts = m[1]
+            .split(/[,\s/]+/)
+            .filter(Boolean)
+            .map(Number);
+          return parts.length >= 3 && !parts.some(Number.isNaN)
+            ? [parts[0]!, parts[1]!, parts[2]!, parts[3] ?? 1]
+            : null;
+        };
+        const blend = (
+          fg: [number, number, number, number],
+          bg: [number, number, number],
+        ): [number, number, number] => [
+          Math.round(fg[0] * fg[3] + bg[0] * (1 - fg[3])),
+          Math.round(fg[1] * fg[3] + bg[1] * (1 - fg[3])),
+          Math.round(fg[2] * fg[3] + bg[2] * (1 - fg[3])),
+        ];
+        const lum = ([r, g, b]: [number, number, number]): number => {
+          const c = [r, g, b].map((v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+        };
+        const ratio = (a: [number, number, number], b: [number, number, number]): number =>
+          (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+        const effBg = (el: Element): [number, number, number] => {
+          const chain: Array<[number, number, number, number]> = [];
+          let cur: Element | null = el;
+          while (cur) {
+            const bg = parseRgb(getComputedStyle(cur).backgroundColor);
+            if (bg && bg[3] > 0) chain.unshift(bg);
+            cur = cur.parentElement;
+          }
+          let acc: [number, number, number] = [255, 255, 255];
+          for (const layer of chain) acc = blend(layer, acc);
+          return acc;
+        };
+
+        const contrastFails: Array<{
+          tag: string;
+          cls: string;
+          text: string;
+          ratio: number;
+          required: number;
+        }> = [];
+        const smallTargets: Array<{
+          tag: string;
+          cls: string;
+          text: string;
+          w: number;
+          h: number;
+        }> = [];
+
+        for (const el of Array.from(document.querySelectorAll('*'))) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          const st = getComputedStyle(el);
+          if (
+            st.visibility === 'hidden' ||
+            st.display === 'none' ||
+            Number(st.opacity) === 0 ||
+            el.closest('.bs-sr-only, .bs-skip-link')
+          ) {
+            continue;
+          }
+          const txt = Array.from(el.childNodes)
+            .filter((n) => n.nodeType === 3)
+            .map((n) => (n.textContent ?? '').trim())
+            .join(' ')
+            .trim();
+          if (txt && !el.closest('[aria-hidden="true"]') && !el.matches(':disabled')) {
+            const fgRgba = parseRgb(st.color);
+            if (fgRgba) {
+              const bg = effBg(el);
+              const fg = blend(fgRgba, bg);
+              const r = ratio(fg, bg);
+              const fs = parseFloat(st.fontSize);
+              const fw = parseInt(st.fontWeight, 10) || 400;
+              const req = fs >= 24 || (fs >= 18.66 && fw >= 700) ? 3.0 : 4.5;
+              if (r < req) {
+                contrastFails.push({
+                  tag: el.tagName.toLowerCase(),
+                  cls: String(el.className).slice(0, 60),
+                  text: txt.slice(0, 30),
+                  ratio: Math.round(r * 100) / 100,
+                  required: req,
+                });
+              }
+            }
+          }
+          if (
+            el.matches('button, a[href], select, textarea, [role="tab"]') &&
+            (rect.width < 24 || rect.height < 24)
+          ) {
+            smallTargets.push({
+              tag: el.tagName.toLowerCase(),
+              cls: String(el.className).slice(0, 40),
+              text: (el.textContent ?? '').trim().slice(0, 20),
+              w: Math.round(rect.width),
+              h: Math.round(rect.height),
+            });
+          }
+        }
+        return {
+          title: document.title,
+          mainCount: document.querySelectorAll('main#main-content').length,
+          h1Count: document.querySelectorAll('h1').length,
+          contrastFails,
+          smallTargets,
+        };
+      });
+
+      expect(report.mainCount, `${label} (${theme}) main#main-content`).toBe(1);
+      expect(report.h1Count, `${label} (${theme}) single h1`).toBe(1);
+      expect(report.contrastFails, `${label} (${theme}) contrast fails`).toEqual([]);
+      expect(report.smallTargets, `${label} (${theme}) small targets`).toEqual([]);
+    };
+
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.goto(`${cluster.adminUrl}/login`);
+    await expect(page).toHaveTitle('Sign In | Bug Smasher');
+    await auditA11y('/login', 'dark');
+    await auditA11y('/login', 'light');
+
+    // Sign in via Enter inside dev login form
+    await page.locator('#dev-login-email').fill('pete@bugsmasher.dev');
+    await page.locator('#dev-login-email').press('Enter');
+    await page.waitForURL('**/bugs');
+    await expect(page).toHaveTitle('Bug Queue | Bug Smasher');
+
+    // Verify skip link exists
+    await expect(page.locator('a.bs-skip-link')).toHaveAttribute('href', '#main-content');
+
+    // Verify Local Logs pill does NOT overlap Sign Out button on desktop
+    const pillBox = await page.getByTestId('local-diagnostics-toggle').boundingBox();
+    const logoutBox = await page.getByTestId('logout-btn').boundingBox();
+    expect(pillBox).not.toBeNull();
+    expect(logoutBox).not.toBeNull();
+    const overlaps =
+      pillBox!.x < logoutBox!.x + logoutBox!.width &&
+      pillBox!.x + pillBox!.width > logoutBox!.x &&
+      pillBox!.y < logoutBox!.y + logoutBox!.height &&
+      pillBox!.y + pillBox!.height > logoutBox!.y;
+    expect(overlaps, 'Local Logs pill must not overlap Sign Out button').toBe(false);
+
+    // /bugs audit (dark & light) + '/' search focus & Esc clear
+    await auditA11y('/bugs', 'dark');
+    await auditA11y('/bugs', 'light');
+    await page.keyboard.press('/');
+    await expect(page.getByTestId('filter-search')).toBeFocused();
+    await page.keyboard.type('audit');
+    await expect(page.getByTestId('filter-search')).toHaveValue('audit');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('filter-search')).toHaveValue('');
+
+    // /bugs/:id audit + Ctrl+Enter comment submission
+    await page.getByTestId(`bug-link-${seeded.bugId}`).click();
+    await expect(page.getByTestId('bug-detail-title')).toBeVisible();
+    await expect(page).toHaveTitle('Bug Detail | Bug Smasher');
+    await auditA11y('/bugs/:id', 'dark');
+    await auditA11y('/bugs/:id', 'light');
+    await page.getByTestId('tab-comments').click();
+    await page.getByTestId('comment-input').fill('Submitted via Ctrl+Enter');
+    await page.getByTestId('comment-input').press('Control+Enter');
+    await expect(page.getByTestId('comments-panel')).toContainText('Submitted via Ctrl+Enter');
+
+    // /projects audit + Enter adds origin
+    await page.getByTestId('nav-projects').click();
+    await expect(page.getByTestId('new-origin-input')).toBeVisible();
+    await expect(page).toHaveTitle('Projects & Widgets | Bug Smasher');
+    await auditA11y('/projects', 'dark');
+    await auditA11y('/projects', 'light');
+    await page.getByTestId('new-origin-input').fill('https://kbd-origin.example.com');
+    await page.getByTestId('new-origin-input').press('Enter');
+    await expect(page.locator('.bs-origin-chip')).toContainText(['https://kbd-origin.example.com']);
+
+    // /mcp audit + Ctrl+Enter executes playground tool + Esc closes diagnostics & theme panel
+    await page.getByTestId('nav-mcp').click();
+    await expect(page.getByTestId('mcp-endpoint-badge')).toBeVisible();
+    await expect(page).toHaveTitle('MCP Console | Bug Smasher');
+    await auditA11y('/mcp', 'dark');
+    await auditA11y('/mcp', 'light');
+    await page.getByTestId('mcp-args-textarea').click();
+    await page.getByTestId('mcp-args-textarea').press('Control+Enter');
+    await expect(page.getByTestId('mcp-tool-output')).toBeVisible();
+
+    // Local diagnostics drawer: ArrowRight switches tabs, Esc closes
+    await page.getByTestId('local-diagnostics-toggle').click();
+    await expect(page.getByTestId('local-diagnostics-drawer')).toBeVisible();
+    await page.getByTestId('local-diag-tab-logs').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByTestId('local-diag-tab-network')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('local-diagnostics-drawer')).toBeHidden();
+
+    // Theme switcher panel: Esc closes
+    await page.getByTestId('theme-switcher-toggle').click();
+    await expect(page.getByTestId('theme-switcher-panel')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('theme-switcher-panel')).toBeHidden();
+
+    // /users audit
+    await page.getByTestId('nav-users').click();
+    await expect(page.getByTestId('users-table')).toBeVisible();
+    await expect(page).toHaveTitle('Users & Roles | Bug Smasher');
+    await auditA11y('/users', 'dark');
+    await auditA11y('/users', 'light');
+
+    // Widget Ctrl+Enter submits and Esc closes without submitting
+    await page.locator('bug-smasher-widget .bs-trigger').click();
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toHaveAttribute('open', '');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();
+
+    await page.locator('bug-smasher-widget .bs-trigger').click();
+    await page.locator('bug-smasher-widget #bs-title-input').fill('Self widget Ctrl+Enter test');
+    await page.locator('bug-smasher-widget #bs-description-input').fill('Submitted from keyboard');
+    await page.locator('bug-smasher-widget #bs-description-input').press('Control+Enter');
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();
+    await expect(page.locator('bug-smasher-widget .bs-toast')).toBeVisible();
+
+    await assertZeroBrowserErrors(page, diag);
+  });
 });

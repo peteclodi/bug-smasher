@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, inject, viewChild } from '@angular/core';
 import { BrnToggleGroupImports, type ToggleValue } from '@spartan-ng/brain/toggle-group';
 import { ThemeService } from '../../application/theme.service';
 import { ThemeColorMode } from '../../domain/view-models';
@@ -9,14 +9,20 @@ import {
   HlmButtonSize,
   HlmButtonVariant,
 } from '../helm';
+import { hasOpenModalDialog, isPlainEscape } from '../keyboard-shortcuts';
 
 @Component({
   selector: 'bs-theme-switcher',
   imports: [BrnToggleGroupImports, HlmButtonDirective, HlmBadgeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown)': 'onDocumentKeydown($event)',
+    '(document:pointerdown)': 'onDocumentPointerDown($event)',
+  },
   template: `
-    <div class="relative inline-flex flex-col items-stretch">
+    <div class="relative flex w-full flex-col items-stretch">
       <button
+        #toggleBtn
         hlmBtn
         type="button"
         [variant]="buttonVariants.Outline"
@@ -240,10 +246,31 @@ import {
 })
 export class ThemeSwitcherComponent {
   readonly theme = inject(ThemeService);
+  private readonly hostRef = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly toggleBtn = viewChild<ElementRef<HTMLButtonElement>>('toggleBtn');
   readonly modes = ThemeColorMode;
   readonly buttonVariants = HlmButtonVariant;
   readonly buttonSizes = HlmButtonSize;
   readonly badgeVariants = HlmBadgeVariant;
+
+  onDocumentKeydown(event: KeyboardEvent): void {
+    if (!this.theme.panelOpen() || !isPlainEscape(event) || hasOpenModalDialog()) {
+      return;
+    }
+    event.preventDefault();
+    this.theme.closePanel();
+    this.toggleBtn()?.nativeElement.focus();
+  }
+
+  onDocumentPointerDown(event: PointerEvent): void {
+    if (!this.theme.panelOpen()) {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof Node && !this.hostRef.nativeElement.contains(target)) {
+      this.theme.closePanel();
+    }
+  }
 
   onModeChange(value: ToggleValue<ThemeColorMode>): void {
     if (

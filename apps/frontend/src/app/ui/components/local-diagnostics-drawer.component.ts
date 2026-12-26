@@ -1,4 +1,10 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  type ElementRef,
+  inject,
+  viewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { LogLevel } from '@bug-smasher/shared';
 import { LocalDiagnosticsService } from '../../application/local-diagnostics.service';
@@ -12,13 +18,19 @@ import {
   HlmInputDirective,
   HlmInputSize,
 } from '../helm';
+import { hasOpenModalDialog, isPlainEscape } from '../keyboard-shortcuts';
 
 @Component({
   selector: 'bs-local-diagnostics-drawer',
   imports: [FormsModule, HlmButtonDirective, HlmInputDirective, HlmBadgeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown)': 'onDocumentKeydown($event)',
+  },
   template: `
     <button
+      #toggleBtn
+      id="local-diag-toggle-btn"
       type="button"
       class="bs-diag-pill"
       aria-label="Local Diagnostic Logs"
@@ -190,23 +202,34 @@ import {
         </header>
 
         <div class="bs-diag-toolbar">
-          <div class="bs-row" role="tablist" aria-label="Local diagnostics tabs">
+          <div
+            class="bs-tablist bs-tablist-compact"
+            role="tablist"
+            aria-label="Local diagnostics tabs"
+            (keydown)="onTabKeydown($event)"
+          >
             <button
+              id="local-diag-tab-logs"
               type="button"
               role="tab"
-              class="bs-tab-btn"
+              class="bs-tab"
               data-testid="local-diag-tab-logs"
+              aria-controls="local-diag-tabpanel"
               [attr.aria-selected]="diagnostics.activeTab() === tabs.AppLogs"
+              [attr.tabindex]="diagnostics.activeTab() === tabs.AppLogs ? 0 : -1"
               (click)="diagnostics.setTab(tabs.AppLogs)"
             >
               App Logs ({{ diagnostics.logs().length }})
             </button>
             <button
+              id="local-diag-tab-network"
               type="button"
               role="tab"
-              class="bs-tab-btn"
+              class="bs-tab"
               data-testid="local-diag-tab-network"
+              aria-controls="local-diag-tabpanel"
               [attr.aria-selected]="diagnostics.activeTab() === tabs.Network"
+              [attr.tabindex]="diagnostics.activeTab() === tabs.Network ? 0 : -1"
               (click)="diagnostics.setTab(tabs.Network)"
             >
               Network ({{ diagnostics.networkEntries().length }})
@@ -239,8 +262,11 @@ import {
               class="bs-diag-search"
               placeholder="Search logs or URLs..."
               data-testid="local-diag-search"
+              autocomplete="off"
+              spellcheck="false"
               [ngModel]="diagnostics.searchQuery()"
               (ngModelChange)="diagnostics.searchQuery.set($event)"
+              (keydown)="onSearchKeydown($event)"
             />
           </div>
         </div>
@@ -249,7 +275,16 @@ import {
           <div class="bs-diag-notice" role="status">{{ notice }}</div>
         }
 
-        <div class="bs-diag-body">
+        <div
+          id="local-diag-tabpanel"
+          role="tabpanel"
+          [attr.aria-labelledby]="
+            diagnostics.activeTab() === tabs.AppLogs
+              ? 'local-diag-tab-logs'
+              : 'local-diag-tab-network'
+          "
+          class="bs-diag-body"
+        >
           @if (diagnostics.activeTab() === tabs.AppLogs) {
             @if (diagnostics.filteredLogs().length === 0) {
               <p class="bs-diag-empty">No matching local log entries captured.</p>
@@ -318,6 +353,7 @@ import {
 })
 export class LocalDiagnosticsDrawerComponent {
   readonly diagnostics = inject(LocalDiagnosticsService);
+  private readonly toggleBtn = viewChild<ElementRef<HTMLButtonElement>>('toggleBtn');
   readonly tabs = LocalDiagnosticsTab;
   readonly levels = LogLevel;
   readonly allOption = FilterAllOption.All;
@@ -333,6 +369,58 @@ export class LocalDiagnosticsDrawerComponent {
     LogLevel.Error,
     LogLevel.Fatal,
   ];
+  private readonly tabOrder: readonly LocalDiagnosticsTab[] = [
+    LocalDiagnosticsTab.AppLogs,
+    LocalDiagnosticsTab.Network,
+  ];
+
+  onDocumentKeydown(event: KeyboardEvent): void {
+    if (!this.diagnostics.drawerOpen() || !isPlainEscape(event) || hasOpenModalDialog()) {
+      return;
+    }
+    event.preventDefault();
+    this.diagnostics.closeDrawer();
+    this.toggleBtn()?.nativeElement.focus();
+  }
+
+  onSearchKeydown(event: KeyboardEvent): void {
+    if (isPlainEscape(event) && this.diagnostics.searchQuery().length > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.diagnostics.searchQuery.set('');
+    }
+  }
+
+  onTabKeydown(event: KeyboardEvent): void {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
+      return;
+    }
+    const currentIndex = this.tabOrder.indexOf(this.diagnostics.activeTab());
+    if (currentIndex < 0) {
+      return;
+    }
+    event.preventDefault();
+    const len = this.tabOrder.length;
+    const nextIndex =
+      event.key === 'ArrowRight'
+        ? (currentIndex + 1) % len
+        : event.key === 'ArrowLeft'
+          ? (currentIndex - 1 + len) % len
+          : event.key === 'Home'
+            ? 0
+            : len - 1;
+    const nextTab = this.tabOrder[nextIndex];
+    if (!nextTab) {
+      return;
+    }
+    this.diagnostics.setTab(nextTab);
+    const id =
+      nextTab === LocalDiagnosticsTab.AppLogs ? 'local-diag-tab-logs' : 'local-diag-tab-network';
+    const btn = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLButtonElement>(
+      `#${id}`,
+    );
+    btn?.focus();
+  }
 
   async onCopy(): Promise<void> {
     await this.diagnostics.copyJson();

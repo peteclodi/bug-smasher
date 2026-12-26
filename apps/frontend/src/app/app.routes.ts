@@ -54,6 +54,7 @@ export const loginPageGuard: CanActivateFn = async () => {
 export const APP_ROUTES: Routes = [
   {
     path: AdminRoute.Login,
+    title: 'Sign In | Bug Smasher',
     canActivate: [loginPageGuard],
     loadComponent: () =>
       import('./ui/pages/login-page.component').then((m) => m.LoginPageComponent),
@@ -70,26 +71,31 @@ export const APP_ROUTES: Routes = [
       },
       {
         path: AdminRoute.Bugs,
+        title: 'Bug Queue | Bug Smasher',
         loadComponent: () =>
           import('./ui/pages/bug-queue-page.component').then((m) => m.BugQueuePageComponent),
       },
       {
         path: `${AdminRoute.Bugs}/:id`,
+        title: 'Bug Detail | Bug Smasher',
         loadComponent: () =>
           import('./ui/pages/bug-detail-page.component').then((m) => m.BugDetailPageComponent),
       },
       {
         path: AdminRoute.Projects,
+        title: 'Projects & Widgets | Bug Smasher',
         loadComponent: () =>
           import('./ui/pages/projects-page.component').then((m) => m.ProjectsPageComponent),
       },
       {
         path: AdminRoute.McpConsole,
+        title: 'MCP Console | Bug Smasher',
         loadComponent: () =>
           import('./ui/pages/mcp-console-page.component').then((m) => m.McpConsolePageComponent),
       },
       {
         path: AdminRoute.Users,
+        title: 'Users & Roles | Bug Smasher',
         canActivate: [requirePermissionGuard(Permission.UsersRead)],
         loadComponent: () =>
           import('./ui/pages/users-page.component').then((m) => m.UsersPageComponent),

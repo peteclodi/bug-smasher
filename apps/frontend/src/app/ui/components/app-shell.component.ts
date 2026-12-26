@@ -223,6 +223,8 @@ const COMPACT_MEDIA_QUERY = '(max-width: 959px)';
     </ng-template>
 
     <div class="bs-shell">
+      <a href="#main-content" class="bs-skip-link">Skip to main content</a>
+
       @if (isCompactViewport()) {
         <header class="bs-mobile-topbar" [class.bs-topbar-hidden]="topbarHidden()">
           <div class="inline-flex min-w-0 items-center gap-2.5">
@@ -271,7 +273,7 @@ const COMPACT_MEDIA_QUERY = '(max-width: 959px)';
           (cancel)="onDrawerCancel($event)"
         >
           <div #drawerScroller class="bs-nav-drawer-scroller">
-            <aside #drawerSheet class="bs-nav-drawer-sheet">
+            <aside #drawerSheet class="bs-nav-drawer-sheet" aria-label="Mobile navigation">
               <div class="bs-drawer-header">
                 <div class="bs-brand bs-px-0">
                   <span class="bs-brand-mark" aria-hidden="true">BS</span>
@@ -313,7 +315,7 @@ const COMPACT_MEDIA_QUERY = '(max-width: 959px)';
         </aside>
       }
 
-      <main class="bs-main">
+      <main id="main-content" tabindex="-1" class="bs-main">
         <router-outlet />
       </main>
     </div>

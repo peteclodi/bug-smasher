@@ -13,6 +13,7 @@ import {
   HlmButtonVariant,
   HlmInputDirective,
 } from '../helm';
+import { isModEnter } from '../keyboard-shortcuts';
 
 interface PendingSelection {
   role: UserRole;
@@ -176,7 +177,12 @@ interface PendingSelection {
           <h2 id="invite-user-heading" class="bs-card-title">Add / Pre-Approve User</h2>
         </div>
 
-        <form class="bs-filter-bar" data-testid="invite-user-form" (ngSubmit)="onPreAddSubmit()">
+        <form
+          class="bs-filter-bar"
+          data-testid="invite-user-form"
+          (ngSubmit)="onPreAddSubmit()"
+          (keydown)="onInviteFormKeydown($event)"
+        >
           <div class="bs-field">
             <label class="bs-label" for="invite-email">Email Address</label>
             <input
@@ -185,6 +191,10 @@ interface PendingSelection {
               name="inviteEmail"
               type="email"
               required
+              autocomplete="email"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               placeholder="harry.clodi@gmail.com"
               data-testid="invite-email-input"
               [ngModel]="inviteEmail()"
@@ -199,6 +209,7 @@ interface PendingSelection {
               id="invite-name"
               name="inviteName"
               type="text"
+              autocomplete="name"
               placeholder="Harry Clodi"
               data-testid="invite-name-input"
               [ngModel]="inviteName()"
@@ -432,6 +443,13 @@ export class UsersPageComponent {
 
   async onReject(userId: string): Promise<void> {
     await this.store.rejectUser(userId);
+  }
+
+  onInviteFormKeydown(event: KeyboardEvent): void {
+    if (isModEnter(event) && !this.store.usersBusy() && this.inviteEmail().trim()) {
+      event.preventDefault();
+      void this.onPreAddSubmit();
+    }
   }
 
   async onPreAddSubmit(): Promise<void> {

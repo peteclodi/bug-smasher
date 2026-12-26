@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { BugPlatform, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
 import { AdminStore } from '../../application/admin.store';
 import { SnippetPlatform } from '../../domain/view-models';
+import { isModEnter, isPlainEnter, isPlainEscape } from '../keyboard-shortcuts';
 
 @Component({
   selector: 'bs-projects-page',
@@ -30,15 +31,25 @@ import { SnippetPlatform } from '../../domain/view-models';
     </header>
 
     <!-- Native Modal Dialog (Modern Web Guidance) -->
-    <dialog #createDialog class="bs-dialog" aria-labelledby="create-project-title">
-      <h1 id="create-project-title" class="bs-page-title bs-title-md">
+    <dialog
+      #createDialog
+      class="bs-dialog"
+      closedby="any"
+      aria-labelledby="create-project-title"
+      (click)="onDialogBackdropClick($event, createDialog)"
+    >
+      <h2 id="create-project-title" class="bs-page-title bs-title-md">
         Create Bug Smasher Project
-      </h1>
+      </h2>
       <p class="bs-page-subtitle bs-mb-md">
         Provisions an isolated project namespace and a SHA-256 hashed ingest API key.
       </p>
 
-      <form class="bs-stack" (ngSubmit)="submitCreateProject(createDialog)">
+      <form
+        class="bs-stack"
+        (ngSubmit)="submitCreateProject(createDialog)"
+        (keydown)="onCreateFormKeydown($event, createDialog)"
+      >
         <div class="bs-field">
           <label class="bs-label" for="new-proj-name">Project Name</label>
           <input
@@ -61,6 +72,8 @@ import { SnippetPlatform } from '../../domain/view-models';
             name="projectSlug"
             type="text"
             required
+            autocomplete="off"
+            spellcheck="false"
             class="bs-input bs-mono"
             data-testid="new-project-slug"
             [ngModel]="newProjectSlug()"
@@ -89,6 +102,8 @@ import { SnippetPlatform } from '../../domain/view-models';
             id="new-proj-origin"
             name="projectOrigin"
             type="url"
+            autocomplete="off"
+            spellcheck="false"
             class="bs-input bs-mono"
             [ngModel]="newProjectOrigin()"
             (ngModelChange)="newProjectOrigin.set($event)"
@@ -118,6 +133,7 @@ import { SnippetPlatform } from '../../domain/view-models';
           type="button"
           class="bs-btn"
           [class.bs-btn-primary]="store.activeProject()?.id === proj.id"
+          [attr.aria-pressed]="store.activeProject()?.id === proj.id"
           [attr.data-testid]="'select-project-' + proj.id"
           (click)="store.selectActiveProject(proj.id)"
         >
@@ -190,11 +206,11 @@ import { SnippetPlatform } from '../../domain/view-models';
             <span class="bs-label">CORS Allowed Origins (Ingest Allowlist)</span>
             <div class="bs-row">
               @for (origin of store.draftWidgetConfig().allowedOrigins; track origin) {
-                <span class="bs-badge bs-mono">
-                  {{ origin }}
+                <span class="bs-origin-chip bs-mono">
+                  <span>{{ origin }}</span>
                   <button
                     type="button"
-                    class="bs-btn bs-btn-sm bs-chip-dismiss"
+                    class="bs-chip-dismiss"
                     [attr.aria-label]="'Remove origin ' + origin"
                     (click)="store.removeDraftAllowedOrigin(origin)"
                   >
@@ -211,9 +227,12 @@ import { SnippetPlatform } from '../../domain/view-models';
                   class="bs-input bs-mono min-w-0 flex-1 basis-[200px]"
                   aria-label="New allowed origin URL"
                   placeholder="https://app.example.com"
+                  autocomplete="off"
+                  spellcheck="false"
                   data-testid="new-origin-input"
                   [ngModel]="draftOrigin()"
                   (ngModelChange)="draftOrigin.set($event)"
+                  (keydown)="onOriginInputKeydown($event)"
                 />
                 <button
                   type="button"
@@ -229,7 +248,11 @@ import { SnippetPlatform } from '../../domain/view-models';
         </section>
 
         <!-- Widget Live Configurator & Preview -->
-        <section class="bs-card bs-stack" aria-labelledby="widget-config-heading">
+        <section
+          class="bs-card bs-stack"
+          aria-labelledby="widget-config-heading"
+          (keydown)="onWidgetConfigKeydown($event)"
+        >
           <div class="bs-card-header bs-mb-0">
             <h2 id="widget-config-heading" class="bs-card-title">
               Live Capture Widget Configurator
@@ -282,6 +305,8 @@ import { SnippetPlatform } from '../../domain/view-models';
               <input
                 id="cfg-hotkey"
                 type="text"
+                autocomplete="off"
+                spellcheck="false"
                 class="bs-input bs-mono"
                 data-testid="widget-hotkey-input"
                 [ngModel]="store.draftWidgetConfig().hotkey"
@@ -524,6 +549,40 @@ export class ProjectsPageComponent {
     this.newProjectName.set('');
     this.newProjectSlug.set('');
     this.closeCreateDialog(dlg);
+  }
+
+  onDialogBackdropClick(event: MouseEvent, dlg: HTMLDialogElement): void {
+    if (event.target === dlg && dlg.open) {
+      this.closeCreateDialog(dlg);
+    }
+  }
+
+  onCreateFormKeydown(event: KeyboardEvent, dlg: HTMLDialogElement): void {
+    if (
+      isModEnter(event) &&
+      this.newProjectName().trim().length > 0 &&
+      this.newProjectSlug().trim().length > 0
+    ) {
+      event.preventDefault();
+      void this.submitCreateProject(dlg);
+    }
+  }
+
+  onOriginInputKeydown(event: KeyboardEvent): void {
+    if (isPlainEnter(event)) {
+      event.preventDefault();
+      this.onAddOrigin();
+    } else if (isPlainEscape(event) && this.draftOrigin().length > 0) {
+      event.preventDefault();
+      this.draftOrigin.set('');
+    }
+  }
+
+  onWidgetConfigKeydown(event: KeyboardEvent): void {
+    if (isModEnter(event) && this.store.canWriteProjects()) {
+      event.preventDefault();
+      void this.store.saveDraftWidgetConfig();
+    }
   }
 
   onAddOrigin(): void {

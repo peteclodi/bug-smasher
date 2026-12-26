@@ -37,6 +37,7 @@ import {
   maskEmailAddress,
 } from '../../domain/view-models';
 import { PriorityBadgeComponent } from '../components/priority-badge.component';
+import { isModEnter } from '../keyboard-shortcuts';
 
 interface OverlayRectPercent {
   left: number;
@@ -59,7 +60,7 @@ interface KeyValuePair {
       <header class="bs-page-header">
         <div class="bs-stack bs-gap-xs">
           <div class="bs-row">
-            <a [routerLink]="['/', routes.Bugs]" class="bs-mono bs-text-sm">
+            <a [routerLink]="['/', routes.Bugs]" class="bs-mono bs-text-sm bs-back-link">
               &larr; Back to Bug Queue
             </a>
             <span class="bs-badge">{{ bug.id }}</span>
@@ -81,23 +82,25 @@ interface KeyValuePair {
 
         <div class="bs-triage-controls">
           <div class="bs-field">
-            <label class="bs-label" for="detail-priority">Priority (P1–P5)</label>
-            <div class="bs-row">
+            <div class="bs-row-between bs-gap-sm">
+              <label class="bs-label" for="detail-priority">Priority (P1–P5)</label>
               <bs-priority-badge [priority]="bugPriority(bug)" />
-              <select
-                id="detail-priority"
-                class="bs-select"
-                data-testid="detail-priority-select"
-                [disabled]="!store.canTriageBugs()"
-                [ngModel]="bugPriority(bug)"
-                (ngModelChange)="onPriorityChange(bug.id, $event)"
-              >
-                @for (prio of priorities; track prio) {
-                  <option [value]="prio">{{ priorityOptionLabel(prio) }}</option>
-                }
-              </select>
             </div>
-            <span class="bs-text-xs bs-muted">{{ priorityDescription(bugPriority(bug)) }}</span>
+            <select
+              id="detail-priority"
+              class="bs-select"
+              data-testid="detail-priority-select"
+              [disabled]="!store.canTriageBugs()"
+              [ngModel]="bugPriority(bug)"
+              (ngModelChange)="onPriorityChange(bug.id, $event)"
+            >
+              @for (prio of priorities; track prio) {
+                <option [value]="prio">{{ priorityOptionLabel(prio) }}</option>
+              }
+            </select>
+            <span class="bs-text-xs bs-muted bs-triage-desc">{{
+              priorityDescription(bugPriority(bug))
+            }}</span>
           </div>
 
           <div class="bs-field">
@@ -710,9 +713,10 @@ interface KeyValuePair {
                         placeholder="Document reproduction findings or fix PR..."
                         [ngModel]="draftComment()"
                         (ngModelChange)="draftComment.set($event)"
+                        (keydown)="onCommentKeydown($event)"
                       ></textarea>
                     </div>
-                    <div>
+                    <div class="bs-row bs-gap-md">
                       <button
                         type="submit"
                         class="bs-btn bs-btn-primary w-full sm:w-auto"
@@ -721,6 +725,9 @@ interface KeyValuePair {
                       >
                         Post Triage Comment
                       </button>
+                      <span class="bs-kbd-hint">
+                        <kbd class="bs-kbd">Ctrl+Enter</kbd> to post
+                      </span>
                     </div>
                   </form>
                 }
@@ -730,9 +737,12 @@ interface KeyValuePair {
         </div>
       </section>
     } @else {
-      <section class="bs-card">
-        <p class="bs-muted">Select a bug report from the queue to inspect live telemetry.</p>
-        <a [routerLink]="['/', routes.Bugs]" class="bs-btn bs-btn-sm">Return to Bug Queue</a>
+      <section class="bs-card bs-stack">
+        <h1 class="bs-page-title">Bug Report</h1>
+        <p class="bs-muted bs-m-0">Select a bug report from the queue to inspect live telemetry.</p>
+        <div>
+          <a [routerLink]="['/', routes.Bugs]" class="bs-btn bs-btn-sm">Return to Bug Queue</a>
+        </div>
       </section>
     }
   `,
@@ -1012,6 +1022,13 @@ export class BugDetailPageComponent implements OnInit {
 
   async onStatusChange(bugId: string, status: BugStatus): Promise<void> {
     await this.store.triageBug(bugId, { status });
+  }
+
+  onCommentKeydown(event: KeyboardEvent): void {
+    if (isModEnter(event) && !this.store.commentSubmitting() && this.draftComment().trim()) {
+      event.preventDefault();
+      void this.onCommentSubmit();
+    }
   }
 
   async onCommentSubmit(): Promise<void> {

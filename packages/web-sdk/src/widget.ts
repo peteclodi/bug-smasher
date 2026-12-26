@@ -1981,6 +1981,19 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       } else {
         void this.open();
       }
+      return;
+    }
+    if (
+      event.key === 'Escape' &&
+      !event.isComposing &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !this.isDialogOpen() &&
+      this.toastEl &&
+      !this.toastEl.hidden
+    ) {
+      this.clearToast(true);
     }
   };
 
@@ -2519,10 +2532,12 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     const title = this.titleInput.value.trim();
     const description = this.descriptionInput.value.trim();
     if (title.length === 0) {
+      this.titleInput.setAttribute('aria-invalid', 'true');
       this.setStatus('Please enter a short bug title before submitting.', 'error');
       this.titleInput.focus();
       return;
     }
+    this.titleInput.removeAttribute('aria-invalid');
 
     const priority = this.selectedPriority;
     const severity = priorityToSeverity(priority);
@@ -2750,6 +2765,21 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.formEl.addEventListener('submit', (event) => {
       void this.handleSubmit(event);
     });
+    this.formEl.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (
+        !event.isComposing &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        event.key === 'Enter'
+      ) {
+        event.preventDefault();
+        if (typeof this.formEl.requestSubmit === 'function') {
+          this.formEl.requestSubmit();
+        } else {
+          this.formEl.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        }
+      }
+    });
 
     const body = doc.createElement('div');
     body.className = 'bs-body';
@@ -2930,7 +2960,14 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.titleInput.className = 'bs-input';
     this.titleInput.required = true;
     this.titleInput.autofocus = true;
+    this.titleInput.autocomplete = 'off';
+    this.titleInput.enterKeyHint = 'next';
     this.titleInput.placeholder = 'Briefly summarize the issue';
+    this.titleInput.addEventListener('input', () => {
+      if (this.titleInput.value.trim().length > 0) {
+        this.titleInput.removeAttribute('aria-invalid');
+      }
+    });
     titleField.append(titleLabel, this.titleInput);
 
     const descField = doc.createElement('div');
@@ -2977,6 +3014,8 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.fileInput.className = 'bs-file-input';
     this.fileInput.accept = 'image/png,image/jpeg,image/webp';
     this.fileInput.multiple = true;
+    this.fileInput.tabIndex = -1;
+    this.fileInput.setAttribute('aria-hidden', 'true');
     this.fileInput.setAttribute('data-testid', 'bs-image-file-input');
     this.fileInput.addEventListener('change', () => {
       const files = this.fileInput.files ? Array.from(this.fileInput.files) : [];
@@ -3019,7 +3058,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
 
     const footerHint = doc.createElement('span');
     footerHint.className = 'bs-footer-hint';
-    footerHint.textContent = 'Esc to close';
+    footerHint.textContent = 'Ctrl+Enter to submit · Esc to close';
 
     const footerActions = doc.createElement('div');
     footerActions.className = 'bs-footer-actions';

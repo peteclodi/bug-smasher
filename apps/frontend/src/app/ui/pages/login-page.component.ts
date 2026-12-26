@@ -11,6 +11,7 @@ import {
   HlmButtonVariant,
   HlmInputDirective,
 } from '../helm';
+import { isModEnter } from '../keyboard-shortcuts';
 
 @Component({
   selector: 'bs-login-page',
@@ -28,7 +29,7 @@ import {
       <bs-theme-switcher />
     </div>
 
-    <div class="bs-login-wrap">
+    <main id="main-content" class="bs-login-wrap">
       <section class="bs-card bs-login-card" aria-labelledby="login-heading">
         <div class="bs-brand bs-px-0 bs-mb-md">
           <span class="bs-brand-mark" aria-hidden="true">BS</span>
@@ -105,7 +106,11 @@ import {
             <span>Continue with Google (Firebase Auth)</span>
           </button>
 
-          <form class="bs-stack" (ngSubmit)="onEmailPasswordSubmit()">
+          <form
+            class="bs-stack"
+            (ngSubmit)="onEmailPasswordSubmit()"
+            (keydown)="onEmailFormKeydown($event)"
+          >
             <div class="bs-field">
               <label class="bs-label" for="login-email">Admin Email</label>
               <input
@@ -114,6 +119,9 @@ import {
                 name="email"
                 type="email"
                 autocomplete="username"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 required
                 [ngModel]="email()"
                 (ngModelChange)="email.set($event)"
@@ -167,7 +175,11 @@ import {
                 <strong class="bs-text-sm">Local Dev Sandbox Mode</strong>
                 <span hlmBadge [variant]="badgeVariants.Warn">DEV ONLY</span>
               </div>
-              <div class="bs-stack">
+              <form
+                class="bs-stack"
+                (ngSubmit)="onDevSignIn()"
+                (keydown)="onDevFormKeydown($event)"
+              >
                 <div class="bs-field">
                   <label class="bs-label" for="dev-login-email">Sandbox Admin Email</label>
                   <input
@@ -175,27 +187,30 @@ import {
                     id="dev-login-email"
                     name="devEmail"
                     type="email"
+                    autocomplete="username"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                     [ngModel]="devEmail()"
                     (ngModelChange)="devEmail.set($event)"
                   />
                 </div>
                 <button
                   hlmBtn
-                  type="button"
+                  type="submit"
                   [variant]="buttonVariants.Secondary"
                   data-testid="dev-signin-btn"
                   class="w-full"
                   [disabled]="store.authBusy() || !devEmail().trim()"
-                  (click)="onDevSignIn()"
                 >
                   Sign In via Local Dev Session
                 </button>
-              </div>
+              </form>
             </div>
           }
         </div>
       </section>
-    </div>
+    </main>
   `,
 })
 export class LoginPageComponent {
@@ -209,6 +224,25 @@ export class LoginPageComponent {
 
   async onGoogleSignIn(): Promise<void> {
     await this.store.signInWithGoogle();
+  }
+
+  onEmailFormKeydown(event: KeyboardEvent): void {
+    if (
+      isModEnter(event) &&
+      !this.store.authBusy() &&
+      this.email().trim() &&
+      this.password().length >= 8
+    ) {
+      event.preventDefault();
+      void this.onEmailPasswordSubmit();
+    }
+  }
+
+  onDevFormKeydown(event: KeyboardEvent): void {
+    if (isModEnter(event) && !this.store.authBusy() && this.devEmail().trim()) {
+      event.preventDefault();
+      void this.onDevSignIn();
+    }
   }
 
   async onEmailPasswordSubmit(): Promise<void> {
