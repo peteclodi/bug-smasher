@@ -1056,18 +1056,101 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       await assertNoHorizontalOverflow(`mobile /bugs/:id tab=${tabId}`);
     }
 
-    // Open <bug-smasher-widget> on Pixel 8a and verify sidepanel fits cleanly within 412x915
-    await page.locator('bug-smasher-widget .bs-trigger').click();
+    // Verify <bug-smasher-widget> responsiveness across 5 viewports:
+    // narrow phone (320x568), Pixel 8a portrait (412x915), Pixel 8a landscape (915x412),
+    // tablet portrait (768x1024), and desktop (1280x720)
     const widgetDialog = page.locator('bug-smasher-widget dialog.bs-dialog');
-    await expect(widgetDialog).toBeVisible();
-    await expect
-      .poll(async () => {
-        const box = await widgetDialog.boundingBox();
-        return box ? Math.max(box.width - 412, box.height - 915) : Number.POSITIVE_INFINITY;
-      })
-      .toBeLessThanOrEqual(2);
-    await page.locator('bug-smasher-widget .bs-close-btn').click();
-    await expect(widgetDialog).toBeHidden();
+    const widgetViewports = [
+      { name: 'narrow-320x568', width: 320, height: 568 },
+      { name: 'pixel8a-portrait', width: 412, height: 915 },
+      { name: 'pixel8a-landscape', width: 915, height: 412 },
+      { name: 'tablet-768x1024', width: 768, height: 1024 },
+      { name: 'desktop-1280x720', width: 1280, height: 720 },
+    ] as const;
+
+    for (const vp of widgetViewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await assertNoHorizontalOverflow(`host ${vp.name}`);
+
+      const triggerBox = await page.locator('bug-smasher-widget .bs-trigger').boundingBox();
+      expect(triggerBox, `trigger visible on ${vp.name}`).not.toBeNull();
+      if (vp.width <= 360) {
+        expect(triggerBox!.width, `compact trigger on ${vp.name}`).toBeLessThanOrEqual(64);
+      }
+
+      await page.locator('bug-smasher-widget .bs-trigger').click();
+      await expect(widgetDialog).toBeVisible();
+      await expect
+        .poll(async () => {
+          const box = await widgetDialog.boundingBox();
+          if (!box) {
+            return Number.POSITIVE_INFINITY;
+          }
+          return Math.max(
+            box.x < -1 ? Math.abs(box.x) : 0,
+            box.y < -1 ? Math.abs(box.y) : 0,
+            box.x + box.width - (vp.width + 1),
+            box.y + box.height - (vp.height + 1),
+          );
+        })
+        .toBeLessThanOrEqual(1);
+
+      const metrics = await page.evaluate(() => {
+        const w = document.querySelector('bug-smasher-widget');
+        const sr = w?.shadowRoot;
+        const dlg = sr?.querySelector<HTMLDialogElement>('dialog.bs-dialog');
+        const body = sr?.querySelector<HTMLElement>('.bs-body');
+        const header = sr?.querySelector<HTMLElement>('.bs-header');
+        const footer = sr?.querySelector<HTMLElement>('.bs-footer');
+        const dlgRect = dlg?.getBoundingClientRect();
+        const modeBtns = Array.from(sr?.querySelectorAll<HTMLElement>('.bs-mode-btn') ?? []);
+        const prioBtns = Array.from(sr?.querySelectorAll<HTMLElement>('.bs-priority-btn') ?? []);
+        return {
+          dialogOverflowX: (dlg?.scrollWidth ?? 0) > (dlg?.clientWidth ?? 0) + 1,
+          bodyOverflowX: (body?.scrollWidth ?? 0) > (body?.clientWidth ?? 0) + 1,
+          headerHeight: header?.getBoundingClientRect().height ?? 0,
+          footerHeight: footer?.getBoundingClientRect().height ?? 0,
+          dialogLeft: dlgRect?.left ?? 0,
+          dialogRight: dlgRect?.right ?? 0,
+          dialogBottom: dlgRect?.bottom ?? 0,
+          dialogTop: dlgRect?.top ?? 0,
+          modeOverflow: modeBtns.some((b) => b.scrollWidth > b.clientWidth + 1),
+          prioOverflow: prioBtns.some((b) => b.scrollWidth > b.clientWidth + 1),
+          modesInsideDialog: modeBtns.every((b) => {
+            const r = b.getBoundingClientRect();
+            return dlgRect ? r.left >= dlgRect.left - 1 && r.right <= dlgRect.right + 1 : false;
+          }),
+          priosInsideDialog: prioBtns.every((b) => {
+            const r = b.getBoundingClientRect();
+            return dlgRect ? r.left >= dlgRect.left - 1 && r.right <= dlgRect.right + 1 : false;
+          }),
+        };
+      });
+
+      expect(metrics.dialogOverflowX, `dialog overflowX on ${vp.name}`).toBe(false);
+      expect(metrics.bodyOverflowX, `body overflowX on ${vp.name}`).toBe(false);
+      expect(metrics.modeOverflow, `mode button overflow on ${vp.name}`).toBe(false);
+      expect(metrics.prioOverflow, `priority button overflow on ${vp.name}`).toBe(false);
+      expect(metrics.modesInsideDialog, `modes inside dialog on ${vp.name}`).toBe(true);
+      expect(metrics.priosInsideDialog, `priorities inside dialog on ${vp.name}`).toBe(true);
+
+      if (vp.name === 'pixel8a-portrait') {
+        expect(Math.abs(metrics.dialogBottom - vp.height)).toBeLessThanOrEqual(2);
+        expect(metrics.dialogTop, 'bottom sheet leaves top backdrop on Pixel 8a').toBeGreaterThan(
+          20,
+        );
+      } else if (vp.name === 'pixel8a-landscape') {
+        expect(
+          metrics.headerHeight + metrics.footerHeight,
+          'compact chrome on short landscape',
+        ).toBeLessThanOrEqual(116);
+      } else if (vp.width >= 768) {
+        expect(Math.abs(metrics.dialogRight - vp.width)).toBeLessThanOrEqual(2);
+      }
+
+      await page.locator('bug-smasher-widget .bs-close-btn').click();
+      await expect(widgetDialog).toBeHidden();
+    }
 
     // Tablet viewport (768 x 1024)
     await page.setViewportSize({ width: 768, height: 1024 });

@@ -310,88 +310,100 @@ impl BugSmasherEguiWidget {
         let is_uploading = self.active_upload.is_some();
         let is_touch = self.config.touch_friendly || profile.touch_friendly;
 
+        let avail = ctx.content_rect();
+        let max_w = (avail.width() - 16.0).max(240.0);
+        let max_h = (avail.height() - 24.0).max(220.0);
+        let default_w = (if is_touch { 440.0_f32 } else { 400.0_f32 }).min(max_w);
+
         egui::Window::new("Report a Bug")
             .id(Id::unique("bug_smasher_capture_modal"))
             .collapsible(false)
             .resizable(true)
-            .default_width(if is_touch { 440.0 } else { 400.0 })
+            .default_width(default_w)
+            .max_width(max_w)
+            .max_height(max_h)
             .open(&mut open)
             .show(ctx, |ui| {
-                Frame::new()
-                    .fill(Color32::from_rgb(28, 36, 48))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(64, 92, 118)))
-                    .inner_margin(6.0)
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(&profile.summary)
-                                .small()
-                                .strong()
-                                .color(Color32::from_rgb(175, 224, 218)),
+                        Frame::new()
+                            .fill(Color32::from_rgb(28, 36, 48))
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(64, 92, 118)))
+                            .inner_margin(6.0)
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(&profile.summary)
+                                        .small()
+                                        .strong()
+                                        .color(Color32::from_rgb(175, 224, 218)),
+                                );
+                            });
+                        ui.add_space(6.0);
+
+                        self.render_priority_selector(ui, is_uploading);
+                        ui.add_space(8.0);
+
+                        ui.label(RichText::new("Title").strong());
+                        ui.add_enabled(
+                            !is_uploading,
+                            egui::TextEdit::singleline(&mut self.title)
+                                .hint_text("Short summary of the issue")
+                                .desired_width(f32::INFINITY),
                         );
+                        ui.add_space(6.0);
+
+                        ui.label(RichText::new("Description").strong());
+                        ui.add_enabled(
+                            !is_uploading,
+                            egui::TextEdit::multiline(&mut self.description)
+                                .hint_text("Steps to reproduce, expected vs. actual behavior")
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add_space(8.0);
+
+                        self.render_auto_capture_summary(ui, client, profile, is_uploading, action);
+                        ui.add_space(8.0);
+
+                        render_banner(ui, &self.banner);
+                        ui.add_space(8.0);
+
+                        ui.horizontal_wrapped(|ui| {
+                            let can_submit = !is_uploading && !self.title.trim().is_empty();
+                            let submit_btn = egui::Button::new(
+                                RichText::new(if is_uploading {
+                                    "Uploading..."
+                                } else {
+                                    "Submit Bug Report"
+                                })
+                                .strong(),
+                            )
+                            .min_size(if is_touch {
+                                Vec2::new(150.0, 44.0)
+                            } else {
+                                Vec2::new(130.0, 28.0)
+                            });
+
+                            if ui.add_enabled(can_submit, submit_btn).clicked() {
+                                *action = self.trigger_submit(client);
+                            }
+
+                            let close_btn = egui::Button::new("Close").min_size(if is_touch {
+                                Vec2::new(72.0, 44.0)
+                            } else {
+                                Vec2::new(56.0, 28.0)
+                            });
+                            if ui.add(close_btn).clicked() {
+                                self.is_open = false;
+                            }
+
+                            if self.config.enable_hotkey && profile.platform != BugPlatform::Android
+                            {
+                                ui.label(RichText::new("F9 to toggle").small().weak());
+                            }
+                        });
                     });
-                ui.add_space(6.0);
-
-                self.render_priority_selector(ui, is_uploading);
-                ui.add_space(8.0);
-
-                ui.label(RichText::new("Title").strong());
-                ui.add_enabled(
-                    !is_uploading,
-                    egui::TextEdit::singleline(&mut self.title)
-                        .hint_text("Short summary of the issue")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(6.0);
-
-                ui.label(RichText::new("Description").strong());
-                ui.add_enabled(
-                    !is_uploading,
-                    egui::TextEdit::multiline(&mut self.description)
-                        .hint_text("Steps to reproduce, expected vs. actual behavior")
-                        .desired_rows(4)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(8.0);
-
-                self.render_auto_capture_summary(ui, client, profile, is_uploading, action);
-                ui.add_space(8.0);
-
-                render_banner(ui, &self.banner);
-                ui.add_space(8.0);
-
-                ui.horizontal(|ui| {
-                    let can_submit = !is_uploading && !self.title.trim().is_empty();
-                    let submit_btn = egui::Button::new(
-                        RichText::new(if is_uploading {
-                            "Uploading..."
-                        } else {
-                            "Submit Bug Report"
-                        })
-                        .strong(),
-                    )
-                    .min_size(if is_touch {
-                        Vec2::new(150.0, 44.0)
-                    } else {
-                        Vec2::new(130.0, 28.0)
-                    });
-
-                    if ui.add_enabled(can_submit, submit_btn).clicked() {
-                        *action = self.trigger_submit(client);
-                    }
-
-                    let close_btn = egui::Button::new("Close").min_size(if is_touch {
-                        Vec2::new(72.0, 44.0)
-                    } else {
-                        Vec2::new(56.0, 28.0)
-                    });
-                    if ui.add(close_btn).clicked() {
-                        self.is_open = false;
-                    }
-
-                    if self.config.enable_hotkey && profile.platform != BugPlatform::Android {
-                        ui.label(RichText::new("F9 to toggle").small().weak());
-                    }
-                });
             });
 
         self.is_open = open;
@@ -406,9 +418,10 @@ impl BugSmasherEguiWidget {
                 self.priority.code(),
                 self.priority.label()
             );
+            let combo_width = ui.available_width().clamp(160.0, 280.0);
             ComboBox::from_id_salt("bug_smasher_priority_combo")
                 .selected_text(selected_label)
-                .width(240.0)
+                .width(combo_width)
                 .show_ui(ui, |ui| {
                     for variant in BugPriority::ALL {
                         let text = format!(
@@ -763,5 +776,32 @@ mod tests {
         assert_eq!(widget.priority(), BugPriority::P1);
         widget.set_severity(BugSeverity::Low);
         assert_eq!(widget.priority(), BugPriority::P4);
+    }
+
+    #[test]
+    fn widget_modal_clamps_cleanly_on_narrow_and_short_viewports() {
+        let client = make_client();
+        let ctx = Context::default();
+        let mut widget = BugSmasherEguiWidget::new(BugSmasherWidgetConfig {
+            touch_friendly: true,
+            ..BugSmasherWidgetConfig::default()
+        });
+        assert_eq!(widget.open(), WidgetAction::RequestScreenshot);
+
+        for rect in [
+            egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(360.0, 640.0)),
+            egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(640.0, 360.0)),
+        ] {
+            let raw_input = egui::RawInput {
+                screen_rect: Some(rect),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(raw_input, |ui| {
+                let act = widget.show(ui.ctx(), &client);
+                assert_eq!(act, WidgetAction::None);
+            });
+            out.textures_delta.clear();
+            assert!(widget.is_open());
+        }
     }
 }

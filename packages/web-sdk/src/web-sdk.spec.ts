@@ -1067,4 +1067,34 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
     expect(paintedStrings.some((s) => s.includes('••••'))).toBe(true);
     expect(paintedStrings.some((s) => s.includes('SHOULD_NOT_APPEAR'))).toBe(false);
   });
+
+  it('includes container-query, mobile bottom sheet, short-landscape, and safe-area responsive rules', async () => {
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_responsive_key',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+    });
+
+    await mounted.element.open();
+    const shadow = mounted.element.shadowRoot!;
+    const styleText = shadow.querySelector('style')?.textContent ?? '';
+
+    expect(styleText).toContain('container: bs-panel / inline-size');
+    expect(styleText).toContain('@container bs-panel (inline-size < 24rem)');
+    expect(styleText).toContain('@container bs-panel (inline-size < 19.5rem)');
+    expect(styleText).toContain('@container bs-panel (inline-size >= 31rem)');
+    expect(styleText).toContain('100dvw');
+    expect(styleText).toContain('100dvh');
+    expect(styleText).toContain('safe-area-inset-left');
+    expect(styleText).toContain('safe-area-inset-right');
+    expect(styleText).toContain('scroll-padding-block');
+    expect(styleText).toContain('max-width: 39.99em');
+    expect(styleText).toContain('max-height: 32.5em');
+    expect(shadow.querySelector('.bs-sheet-handle')).not.toBeNull();
+    expect(shadow.querySelector('.bs-trigger-label')).not.toBeNull();
+
+    mounted.destroy();
+  });
 });

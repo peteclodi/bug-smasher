@@ -533,6 +533,9 @@ const WIDGET_STYLES = `
 :host {
   all: initial;
   font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 1rem;
+  line-height: 1.45;
+  color-scheme: light dark;
   --bs-bg: #ffffff;
   --bs-bg-elevated: #f8fafc;
   --bs-surface: #f1f5f9;
@@ -649,57 +652,92 @@ const WIDGET_STYLES = `
   z-index: 2147483645;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px 8px 10px;
+  justify-content: center;
+  gap: 0.5rem;
+  min-block-size: 2.5rem;
+  min-inline-size: 2.5rem;
+  padding: 0.5rem max(0.875rem, env(safe-area-inset-right, 0px)) 0.5rem 0.625rem;
   border: 1px solid var(--bs-accent-border);
   border-inline-end: none;
-  border-radius: 12px 0 0 12px;
+  border-radius: 0.75rem 0 0 0.75rem;
   background: var(--bs-trigger-bg);
   backdrop-filter: blur(12px);
   color: var(--bs-text);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   cursor: pointer;
   box-shadow: var(--bs-shadow-trigger);
   right: 0;
-  bottom: max(20px, env(safe-area-inset-bottom, 0px));
+  bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
 }
 
 .bs-trigger-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.4375rem;
   background: linear-gradient(135deg, var(--bs-accent), #3b82f6);
   color: #ffffff;
   flex-shrink: 0;
 }
 
-.bs-trigger[data-corner="bottom_right"] { right: 0; bottom: max(20px, env(safe-area-inset-bottom, 0px)); left: auto; top: auto; }
-.bs-trigger[data-corner="top_right"] { right: 0; top: max(20px, env(safe-area-inset-top, 0px)); left: auto; bottom: auto; }
+.bs-trigger[data-corner="bottom_right"] { right: 0; bottom: max(1.25rem, env(safe-area-inset-bottom, 0px)); left: auto; top: auto; }
+.bs-trigger[data-corner="top_right"] { right: 0; top: max(1.25rem, env(safe-area-inset-top, 0px)); left: auto; bottom: auto; }
 .bs-trigger[data-corner="bottom_left"] {
   left: 0;
-  bottom: max(20px, env(safe-area-inset-bottom, 0px));
+  bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
   right: auto;
   top: auto;
   border-inline-end: 1px solid var(--bs-accent-border);
   border-inline-start: none;
-  border-radius: 0 12px 12px 0;
-  padding: 8px 10px 8px 14px;
+  border-radius: 0 0.75rem 0.75rem 0;
+  padding: 0.5rem 0.625rem 0.5rem max(0.875rem, env(safe-area-inset-left, 0px));
 }
 .bs-trigger[data-corner="top_left"] {
   left: 0;
-  top: max(20px, env(safe-area-inset-top, 0px));
+  top: max(1.25rem, env(safe-area-inset-top, 0px));
   right: auto;
   bottom: auto;
   border-inline-end: 1px solid var(--bs-accent-border);
   border-inline-start: none;
-  border-radius: 0 12px 12px 0;
-  padding: 8px 10px 8px 14px;
+  border-radius: 0 0.75rem 0.75rem 0;
+  padding: 0.5rem 0.625rem 0.5rem max(0.875rem, env(safe-area-inset-left, 0px));
+}
+
+@media (max-width: 30em) {
+  .bs-trigger {
+    padding: 0.45rem max(0.65rem, env(safe-area-inset-right, 0px)) 0.45rem 0.5rem;
+    gap: 0.4rem;
+    font-size: 0.75rem;
+  }
+  .bs-trigger[data-corner="bottom_left"],
+  .bs-trigger[data-corner="top_left"] {
+    padding: 0.45rem 0.5rem 0.45rem max(0.65rem, env(safe-area-inset-left, 0px));
+  }
+}
+
+@media (max-width: 23em) {
+  .bs-trigger {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+    padding-inline: 0.55rem;
+    gap: 0;
+  }
+  .bs-trigger-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
 }
 
 .bs-trigger:hover {
@@ -735,18 +773,29 @@ const WIDGET_STYLES = `
   outline-offset: 2px;
 }
 
-/* Right-Docked Sidepanel (<dialog>) with Modern Top-Layer Animation */
+/* Responsive Panel (<dialog>): Right-Docked Sidepanel on Tablet/Desktop, Bottom Sheet on Mobile */
+.bs-sheet-handle {
+  display: none;
+  width: 2.5rem;
+  height: 0.25rem;
+  border-radius: 999px;
+  background: var(--bs-border-strong);
+  margin: 0.5rem auto 0;
+  flex-shrink: 0;
+}
+
 dialog.bs-dialog {
+  container: bs-panel / inline-size;
   position: fixed;
   inset-block: 0;
   inset-inline-start: auto;
   inset-inline-end: 0;
   margin: 0;
   margin-inline-start: auto;
-  width: min(440px, 100vw);
-  max-width: 100vw;
-  height: 100dvh;
-  max-height: 100dvh;
+  inline-size: clamp(22rem, 34dvw, 31rem);
+  max-inline-size: 100dvw;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
   padding: 0;
   border: none;
   border-inline-start: 1px solid var(--bs-border);
@@ -791,6 +840,61 @@ dialog.bs-dialog[open] {
   }
 }
 
+/* Mobile Portrait Bottom Sheet (< 640px) */
+@media (max-width: 39.99em) {
+  .bs-sheet-handle {
+    display: block;
+  }
+
+  dialog.bs-dialog {
+    inset-inline: 0;
+    inset-block-start: auto;
+    inset-block-end: 0;
+    margin: 0;
+    inline-size: 100dvw;
+    max-inline-size: 100dvw;
+    block-size: min(92dvh, 100dvh);
+    max-block-size: 100dvh;
+    border-inline-start: none;
+    border-block-start: 1px solid var(--bs-border);
+    border-radius: 1rem 1rem 0 0;
+    box-shadow: 0 -16px 48px rgba(2, 6, 23, 0.42);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.bs-dialog {
+      transform: translateY(100%);
+    }
+    dialog.bs-dialog[open] {
+      transform: translateY(0);
+    }
+    @starting-style {
+      dialog.bs-dialog[open] {
+        transform: translateY(100%);
+      }
+    }
+  }
+}
+
+/* Ultra-compact phones & short screens: maximize usable height */
+@media (max-width: 23em), (max-height: 35em) {
+  .bs-sheet-handle {
+    display: none;
+  }
+
+  dialog.bs-dialog {
+    block-size: 100dvh;
+    border-radius: 0;
+    border-block-start: none;
+  }
+}
+
+@media (max-height: 32.5em) and (min-width: 40em) {
+  dialog.bs-dialog {
+    inline-size: min(36rem, 100dvw);
+  }
+}
+
 dialog.bs-dialog:modal {
   overscroll-behavior: contain;
 }
@@ -830,8 +934,9 @@ dialog.bs-dialog[open]::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: max(14px, env(safe-area-inset-top, 0px)) 20px 14px;
+  gap: 0.75rem;
+  padding: max(0.75rem, env(safe-area-inset-top, 0px)) max(1.25rem, env(safe-area-inset-right, 0px))
+    0.75rem max(1.25rem, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--bs-border);
   background: var(--bs-header-bg);
   flex-shrink: 0;
@@ -840,7 +945,7 @@ dialog.bs-dialog[open]::backdrop {
 .bs-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 0.75rem;
   min-width: 0;
 }
 
@@ -848,9 +953,9 @@ dialog.bs-dialog[open]::backdrop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: 0.625rem;
   background: linear-gradient(135deg, var(--bs-accent), #3b82f6);
   color: #ffffff;
   flex-shrink: 0;
@@ -859,27 +964,31 @@ dialog.bs-dialog[open]::backdrop {
 
 .bs-title {
   margin: 0;
-  font-size: 16px;
+  font-size: clamp(0.95rem, 0.9rem + 0.35vw, 1.05rem);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.2;
+  text-wrap: balance;
+  overflow-wrap: break-word;
 }
 
 .bs-subtitle {
-  margin: 2px 0 0;
-  font-size: 12px;
+  margin: 0.125rem 0 0;
+  font-size: 0.75rem;
   color: var(--bs-muted);
   line-height: 1.3;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
 }
 
 .bs-close-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  min-width: 2rem;
+  min-height: 2rem;
   border: 1px solid var(--bs-border);
-  border-radius: 8px;
+  border-radius: 0.5rem;
   background: var(--bs-bg-elevated);
   color: var(--bs-text-secondary);
   cursor: pointer;
@@ -905,11 +1014,14 @@ dialog.bs-dialog[open]::backdrop {
 .bs-body {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 1rem;
   scrollbar-width: thin;
-  padding: 18px 20px;
+  padding: 1rem max(1.25rem, env(safe-area-inset-right, 0px)) 1rem
+    max(1.25rem, env(safe-area-inset-left, 0px));
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 1rem;
 }
 
 .bs-section {
@@ -1010,9 +1122,11 @@ dialog.bs-dialog[open]::backdrop {
 
 .bs-mode-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--bs-muted);
   line-height: 1.4;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
 }
 
 /* Auto-Captured Telemetry Summary Badges */
@@ -1273,13 +1387,15 @@ dialog.bs-dialog[open]::backdrop {
 .bs-priority-desc {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
   border: 1.5px solid var(--bs-border-strong);
-  border-radius: 9px;
-  font-size: 12px;
+  border-radius: 0.5625rem;
+  font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.35;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
 }
 
 .bs-priority-desc-icon {
@@ -1458,24 +1574,27 @@ dialog.bs-dialog[open]::backdrop {
 /* Sticky Action Footer */
 .bs-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 14px 20px max(14px, env(safe-area-inset-bottom, 0px));
+  gap: 0.625rem;
+  padding: 0.75rem max(1.25rem, env(safe-area-inset-right, 0px))
+    max(0.75rem, env(safe-area-inset-bottom, 0px)) max(1.25rem, env(safe-area-inset-left, 0px));
   border-top: 1px solid var(--bs-border);
   background: var(--bs-footer-bg);
   flex-shrink: 0;
 }
 
 .bs-footer-hint {
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   color: var(--bs-muted);
 }
 
 .bs-footer-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 
 .bs-btn {
@@ -1518,14 +1637,14 @@ dialog.bs-dialog[open]::backdrop {
 /* Bottom-Center Host Toast Notification (popover="manual" + fallback) */
 .bs-toast-region {
   position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  inset-inline: 0;
+  bottom: max(1rem, env(safe-area-inset-bottom, 0px));
   z-index: 2147483646;
   display: flex;
   flex-direction: column;
   align-items: center;
-  max-width: min(560px, calc(100vw - 24px));
+  padding-inline: max(0.75rem, env(safe-area-inset-left, 0px))
+    max(0.75rem, env(safe-area-inset-right, 0px));
   pointer-events: none;
 }
 
@@ -1536,18 +1655,22 @@ dialog.bs-dialog[open]::backdrop {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  width: max-content;
-  max-width: min(560px, calc(100vw - 24px));
-  padding: 11px 14px;
-  border-radius: 12px;
+  gap: 0.625rem;
+  inline-size: max-content;
+  max-inline-size: min(
+    35rem,
+    calc(100dvw - 1.5rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))
+  );
+  padding: 0.6875rem 0.875rem;
+  border-radius: 0.75rem;
   border: 1.5px solid var(--bs-success-border);
   background: var(--bs-trigger-bg);
   backdrop-filter: blur(14px);
   color: var(--bs-text);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.35;
+  overflow-wrap: break-word;
   box-shadow: var(--bs-shadow-toast);
   pointer-events: auto;
   opacity: 0;
@@ -1560,7 +1683,7 @@ dialog.bs-dialog[open]::backdrop {
 .bs-toast[popover] {
   position: fixed;
   left: 50%;
-  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  bottom: max(1rem, env(safe-area-inset-bottom, 0px));
   transform: translate(-50%, 10px);
 }
 
@@ -1679,28 +1802,109 @@ dialog.bs-dialog[open]::backdrop {
   }
 }
 
-@media (max-width: 640px) {
+/* Prevent iOS Safari auto-zoom on focus */
+@media (pointer: coarse), (max-width: 40em) {
+  .bs-input,
+  .bs-textarea {
+    font-size: max(1rem, 16px);
+  }
+}
+
+/* Container-Driven Internal Adaptation (works at any viewport width & 200% zoom) */
+@container bs-panel (inline-size < 24rem) {
   .bs-header,
   .bs-body,
   .bs-footer {
-    padding-inline: 14px;
+    padding-inline: max(0.875rem, env(safe-area-inset-left, 0px))
+      max(0.875rem, env(safe-area-inset-right, 0px));
   }
-  .bs-input,
-  .bs-textarea {
-    font-size: 16px;
+  .bs-modes {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.5rem), 1fr));
+  }
+  .bs-mode-btn {
+    text-align: center;
+    padding-inline: 0.25rem;
   }
   .bs-priority-name {
     display: none;
   }
   .bs-footer {
-    justify-content: flex-end;
+    justify-content: stretch;
   }
   .bs-footer-hint {
     display: none;
   }
+  .bs-footer-actions {
+    flex: 1 1 100%;
+  }
+  .bs-footer-actions .bs-btn {
+    flex: 1 1 0;
+  }
+}
+
+@container bs-panel (inline-size < 19.5rem) {
+  .bs-priority-group {
+    grid-template-columns: repeat(auto-fit, minmax(3.25rem, 1fr));
+  }
+}
+
+@container bs-panel (inline-size >= 31rem) {
+  .bs-dropzone-btn {
+    flex-direction: row;
+    text-align: start;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+  }
+}
+
+/* Short Landscape Viewports (e.g. Pixel 8a landscape 915x412, iPhone landscape 667x375) */
+@media (max-height: 32.5em) {
+  .bs-header {
+    padding-block: max(0.45rem, env(safe-area-inset-top, 0px)) 0.45rem;
+  }
+  .bs-subtitle {
+    display: none;
+  }
+  .bs-brand-mark {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+  .bs-body {
+    padding-block: 0.625rem;
+    gap: 0.625rem;
+  }
+  .bs-fields {
+    gap: 0.625rem;
+  }
+  .bs-textarea {
+    min-height: 3.5rem;
+  }
+  .bs-dropzone-btn {
+    padding: 0.5rem 0.75rem;
+    flex-direction: row;
+    gap: 0.5rem;
+  }
+  .bs-footer {
+    padding-block: 0.45rem max(0.45rem, env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Mobile Toast Wrapping (<= 512px) */
+@media (max-width: 32em) {
   .bs-toast {
-    width: calc(100vw - 24px);
+    inline-size: calc(
+      100dvw - 1.5rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+    );
     justify-content: space-between;
+  }
+  .bs-toast-text {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+  .bs-toast-actions {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    margin-inline-start: 0;
   }
 }
 `;
@@ -2411,6 +2615,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     triggerIcon.appendChild(createBugSvgIcon(doc, 14));
 
     this.triggerTextSpan = doc.createElement('span');
+    this.triggerTextSpan.className = 'bs-trigger-label';
     this.triggerTextSpan.textContent = this.triggerLabel;
     this.triggerBtn.append(triggerIcon, this.triggerTextSpan);
     this.triggerBtn.addEventListener('click', () => {
@@ -2486,6 +2691,25 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
         }
       });
     }
+
+    // Scroll focused form inputs clear of mobile virtual keyboards
+    this.dialogEl.addEventListener('focusin', (event: FocusEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLButtonElement
+      ) {
+        if (typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({ block: 'nearest' });
+        }
+      }
+    });
+
+    // Drag handle (visible on mobile portrait bottom sheet)
+    const sheetHandle = doc.createElement('div');
+    sheetHandle.className = 'bs-sheet-handle';
+    sheetHandle.setAttribute('aria-hidden', 'true');
 
     // Header
     const header = doc.createElement('header');
@@ -2818,7 +3042,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     footer.append(footerHint, footerActions);
 
     this.formEl.append(body, footer);
-    this.dialogEl.append(header, this.formEl);
+    this.dialogEl.append(sheetHandle, header, this.formEl);
 
     // Accessible Bottom-Center Host Toast Region (popover="manual" + fallback)
     this.toastRegionEl = doc.createElement('div');
