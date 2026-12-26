@@ -9,6 +9,7 @@ export interface LogCaptureOptions {
   maxEntries?: number;
   captureConsole?: boolean;
   captureGlobalErrors?: boolean;
+  onEntry?: (entry: AppLogEntry) => void;
 }
 
 type ConsoleMethodName = 'trace' | 'debug' | 'log' | 'info' | 'warn' | 'error';
@@ -88,6 +89,7 @@ export class LogCapture {
   private readonly buffer: RingBuffer<AppLogEntry>;
   private readonly captureConsole: boolean;
   private readonly captureGlobalErrors: boolean;
+  private readonly onEntry?: (entry: AppLogEntry) => void;
   private readonly originalConsole = new Map<ConsoleMethodName, ConsoleFn>();
   private errorListener: ((event: ErrorEvent) => void) | null = null;
   private rejectionListener: ((event: PromiseRejectionEvent) => void) | null = null;
@@ -97,6 +99,7 @@ export class LogCapture {
     this.buffer = new RingBuffer<AppLogEntry>(options.maxEntries ?? DEFAULT_MAX_LOG_ENTRIES);
     this.captureConsole = options.captureConsole ?? true;
     this.captureGlobalErrors = options.captureGlobalErrors ?? true;
+    this.onEntry = options.onEntry;
   }
 
   public install(): void {
@@ -190,6 +193,38 @@ export class LogCapture {
       entry.attributes = sanitizeAttributes(attributes);
     }
     this.buffer.push(entry);
+    if (this.onEntry) {
+      try {
+        this.onEntry(entry);
+      } catch {
+        // Never allow listener errors to disrupt application logging
+      }
+    }
+  }
+
+  public emitToOriginalConsole(level: LogLevel, line: string): void {
+    if (typeof console === 'undefined') {
+      return;
+    }
+    const method: ConsoleMethodName =
+      level === LogLevel.Error || level === LogLevel.Fatal
+        ? 'error'
+        : level === LogLevel.Warn
+          ? 'warn'
+          : level === LogLevel.Debug
+            ? 'debug'
+            : level === LogLevel.Trace
+              ? 'trace'
+              : 'info';
+    const original = this.originalConsole.get(method);
+    if (typeof original === 'function') {
+      original.call(console, line);
+      return;
+    }
+    const fallback = console[method];
+    if (typeof fallback === 'function') {
+      fallback.call(console, line);
+    }
   }
 
   public getEntries(): AppLogEntry[] {

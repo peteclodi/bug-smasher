@@ -1,8 +1,9 @@
 import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
-import { AppParadigm, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
+import { AppParadigm, LogLevel, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
 import { type MountedBugSmasherWidget, mountBugSmasherWidget } from '@bug-smasher/web-sdk';
 import { ThemeColorMode } from '../domain/view-models';
 import { AdminStore } from './admin.store';
+import { LocalDiagnosticsService } from './local-diagnostics.service';
 import { ThemeService } from './theme.service';
 
 interface SelfWidgetConfigResponse {
@@ -27,6 +28,7 @@ function mapColorModeToWidgetTheme(mode: ThemeColorMode): WidgetTheme {
 export class SelfBugWidgetService {
   private readonly theme = inject(ThemeService);
   private readonly adminStore = inject(AdminStore);
+  private readonly localDiagnostics = inject(LocalDiagnosticsService);
   private readonly destroyRef = inject(DestroyRef, { optional: true });
 
   private started = false;
@@ -58,10 +60,20 @@ export class SelfBugWidgetService {
         headers: { Accept: 'application/json' },
       });
       if (!response.ok) {
+        this.localDiagnostics.log(
+          LogLevel.Debug,
+          'self-widget',
+          `Skipped mounting self-widget (HTTP ${response.status}).`,
+        );
         return;
       }
       const payload = (await response.json()) as SelfWidgetConfigResponse;
       if (!payload.enabled || !payload.projectId || !payload.ingestKey) {
+        this.localDiagnostics.log(
+          LogLevel.Debug,
+          'self-widget',
+          'Self-widget disabled by runtime config.',
+        );
         return;
       }
       // Guard against component destruction while awaiting network response.
@@ -91,8 +103,17 @@ export class SelfBugWidgetService {
       });
       this.mounted = mounted;
       this.active.set(true);
-    } catch {
-      // Fail quietly if self-widget runtime config is unreachable so the admin UI stays usable.
+      this.localDiagnostics.log(
+        LogLevel.Info,
+        'self-widget',
+        `Self-bug widget mounted for project ${payload.projectId}.`,
+      );
+    } catch (error) {
+      this.localDiagnostics.log(
+        LogLevel.Warn,
+        'self-widget',
+        `Unable to initialize self-bug widget: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 

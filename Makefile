@@ -68,6 +68,7 @@ dev-backend-https: ## Start Fastify backend over HTTPS using local mkcert certs
 
 dev-frontend: ## Start Angular frontend dev server over HTTPS (https://127.0.0.1:4300)
 	@test -f .certs/localhost.pem && test -f .certs/localhost-key.pem || ./scripts/setup-ssl.sh
+	npm run build --workspace=@bug-smasher/shared --workspace=@bug-smasher/web-sdk
 	npm exec --workspace=@bug-smasher/admin-web -- ng serve
 
 storybook: ## Start Storybook dev server (port 6006)
@@ -146,4 +147,4 @@ deploy: ## Deploy backend and frontend via infra/deploy.sh
 ##@ Cleanup
 
 clean: ## Remove build, WASM, and test artifacts
-	rm -rf packages/*/dist apps/backend/dist apps/frontend/dist apps/frontend/.angular crates/bug-smasher-wasm/pkg playwright-report test-results
+	rm -rf packages/*/dist apps/backend/dist apps/frontend/dist apps/frontend/.angular crates/bug-smasher-wasm/pkg playwright-report test-results .local-logs

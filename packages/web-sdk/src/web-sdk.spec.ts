@@ -1355,4 +1355,32 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
       mounted.destroy();
     }
   });
+
+  it('invokes onEntry with redacted logs and emitToOriginalConsole avoids duplicate capture', () => {
+    const originalInfo = console.info;
+    const spy = vi.fn();
+    console.info = spy;
+    const received: Array<{ source: string; message: string }> = [];
+    const capture = new LogCapture({
+      captureConsole: true,
+      captureGlobalErrors: false,
+      onEntry: (entry) => received.push({ source: entry.source, message: entry.message }),
+    });
+    capture.install();
+    try {
+      capture.log(LogLevel.Info, 'dashboard', 'User user@example.com signed in');
+      capture.emitToOriginalConsole(LogLevel.Info, '[BugSmasher][dashboard] mirrored line');
+
+      expect(received).toHaveLength(1);
+      expect(received[0]?.source).toBe('dashboard');
+      expect(received[0]?.message).not.toContain('user@example.com');
+      expect(received[0]?.message).toContain('[REDACTED]');
+      expect(capture.getEntries()).toHaveLength(1);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith('[BugSmasher][dashboard] mirrored line');
+    } finally {
+      capture.dispose();
+      console.info = originalInfo;
+    }
+  });
 });

@@ -153,6 +153,9 @@ async function startCli(): Promise<void> {
     ...(repository ? { repository } : {}),
     ...(storage ? { storage } : {}),
     logger: true,
+    ...(!config.isProduction
+      ? { devClientLogFilePath: path.join(process.cwd(), '.local-logs', 'dashboard.jsonl') }
+      : {}),
   });
   await app.listen({ host: config.host, port: config.port });
   const protocol = config.tlsCertPath && config.tlsKeyPath ? 'https' : 'http';

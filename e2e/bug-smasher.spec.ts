@@ -368,11 +368,19 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     expect(sessionCookie?.httpOnly).toBe(true);
     expect(sessionCookie?.sameSite).toBe('Lax');
 
-    const webStorageCounts = await page.evaluate(() => ({
-      local: window.localStorage.length,
-      session: window.sessionStorage.length,
+    const webStorageState = await page.evaluate(() => ({
+      localKeys: Object.keys(window.localStorage),
+      sessionKeys: Object.keys(window.sessionStorage),
+      sessionDiagRaw: window.sessionStorage.getItem('bs_diag_session_logs_v1') ?? '',
     }));
-    expect(webStorageCounts).toEqual({ local: 0, session: 0 });
+    expect(webStorageState.localKeys).toEqual([]);
+    expect(webStorageState.sessionKeys.every((key) => key === 'bs_diag_session_logs_v1')).toBe(
+      true,
+    );
+    expect(webStorageState.sessionDiagRaw).not.toContain('bs_session=');
+    if (sessionCookie?.value) {
+      expect(webStorageState.sessionDiagRaw).not.toContain(sessionCookie.value);
+    }
 
     // Confirm both live-captured bugs appear in Bug Queue
     await expect(page.getByTestId(`bug-row-${singlePickBugId}`)).toContainText(

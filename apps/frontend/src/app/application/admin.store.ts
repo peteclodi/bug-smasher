@@ -418,13 +418,20 @@ export class AdminStore {
       this.securitySession.setCsrfToken(session.csrfToken);
       if (session.authenticated && session.user) {
         this.sessionUser.set(session.user);
+        this.localDiagnostics.log(
+          LogLevel.Info,
+          'auth',
+          `Session restored for role ${session.user.role}.`,
+        );
         await this.loadWorkspaceData();
       } else {
         this.sessionUser.set(null);
+        this.localDiagnostics.log(LogLevel.Info, 'auth', 'No active session found.');
       }
-    } catch {
+    } catch (error) {
       this.sessionUser.set(null);
       this.securitySession.clear();
+      this.localDiagnostics.logError('auth', error);
     } finally {
       this.sessionChecked.set(true);
       this.authBusy.set(false);
@@ -512,8 +519,9 @@ export class AdminStore {
   async logout(): Promise<void> {
     try {
       await this.authPort.signOut();
-    } catch {
-      // Proceed with local session purge even if network call fails
+      this.localDiagnostics.log(LogLevel.Info, 'auth', 'Signed out cleanly.');
+    } catch (error) {
+      this.localDiagnostics.logError('auth', error);
     } finally {
       this.clearMemoryState();
       await this.router.navigateByUrl(`/${AdminRoute.Login}`);
@@ -564,6 +572,11 @@ export class AdminStore {
     this.activeProjectId.set(projectId);
     this.oneTimeIngestSecret.set(null);
     this.projectSaveNotice.set(null);
+    this.localDiagnostics.log(
+      LogLevel.Info,
+      'projects',
+      `Switched active project to ${projectId}.`,
+    );
     if (this.hasPermission(Permission.McpKeysRead)) {
       const keys = await this.mcpPort.listKeys('');
       this.mcpKeys.set(keys);
@@ -603,8 +616,14 @@ export class AdminStore {
         reportType: resolveReportType(created.reportType),
         title: created.title,
       });
+      this.localDiagnostics.log(
+        LogLevel.Info,
+        'bugs',
+        `Created ${resolveReportType(created.reportType)} report ${created.id} for project ${created.projectId}.`,
+      );
       return created;
     } catch (err: unknown) {
+      this.localDiagnostics.logError('bugs', err);
       this.reportCreateError.set(
         err instanceof Error ? err.message : 'Unable to create report. Please try again.',
       );
@@ -657,6 +676,11 @@ export class AdminStore {
     if (this.standaloneBug()?.id === bugId) {
       this.standaloneBug.set(updated);
     }
+    this.localDiagnostics.log(
+      LogLevel.Info,
+      'bugs',
+      `Triaged ${bugId} (status=${updated.status}, priority=${updated.priority ?? 'unset'}).`,
+    );
   }
 
   async submitComment(body: string): Promise<void> {
@@ -674,6 +698,10 @@ export class AdminStore {
           item.id === bugId ? { ...item, commentCount: item.commentCount + 1 } : item,
         ),
       );
+      this.localDiagnostics.log(LogLevel.Info, 'bugs', `Added comment ${created.id} on ${bugId}.`);
+    } catch (err) {
+      this.localDiagnostics.logError('bugs', err);
+      throw err;
     } finally {
       this.commentSubmitting.set(false);
     }
@@ -690,6 +718,11 @@ export class AdminStore {
     this.activeProjectId.set(projectSummary.id);
     this.oneTimeIngestSecret.set(ingestKey);
     this.projectSaveNotice.set(`Project "${projectSummary.name}" created.`);
+    this.localDiagnostics.log(
+      LogLevel.Info,
+      'projects',
+      `Created project ${projectSummary.id} (${projectSummary.platform}).`,
+    );
     const keys = await this.mcpPort.listKeys(projectSummary.id);
     this.mcpKeys.set(keys);
   }
@@ -748,6 +781,11 @@ export class AdminStore {
       list.map((item) => (item.id === projectSummary.id ? projectSummary : item)),
     );
     this.oneTimeIngestSecret.set(ingestKey);
+    this.localDiagnostics.log(
+      LogLevel.Info,
+      'projects',
+      `Rotated ingest key for project ${projectSummary.id}.`,
+    );
   }
 
   dismissOneTimeIngestSecret(): void {
@@ -783,6 +821,11 @@ export class AdminStore {
     });
     this.mcpKeys.update((list) => [created.summary, ...list]);
     this.oneTimeMcpSecret.set(created);
+    this.localDiagnostics.log(
+      LogLevel.Info,
+      'mcp',
+      `Created MCP key ${created.summary.id} (${scopes.length} scopes).`,
+    );
   }
 
   dismissOneTimeMcpSecret(): void {
@@ -792,6 +835,7 @@ export class AdminStore {
   async revokeMcpKey(keyId: string): Promise<void> {
     const revoked = await this.mcpPort.revokeKey(keyId);
     this.mcpKeys.update((list) => list.map((item) => (item.id === keyId ? revoked : item)));
+    this.localDiagnostics.log(LogLevel.Info, 'mcp', `Revoked MCP key ${keyId}.`);
   }
 
   setMcpClientTab(client: McpClientKind): void {
@@ -831,7 +875,13 @@ export class AdminStore {
         argumentsObject: parsed as Record<string, unknown>,
       });
       this.lastPlaygroundExecution.set(execution);
+      this.localDiagnostics.log(
+        execution.result.ok ? LogLevel.Info : LogLevel.Warn,
+        'mcp',
+        `Executed MCP tool ${this.selectedMcpTool()} (ok=${String(execution.result.ok)}, durationMs=${execution.result.durationMs}).`,
+      );
     } catch (err) {
+      this.localDiagnostics.logError('mcp', err);
       this.mcpPlaygroundError.set(err instanceof Error ? err.message : 'Tool invocation failed.');
     } finally {
       this.mcpPlaygroundBusy.set(false);
@@ -862,8 +912,14 @@ export class AdminStore {
       const created = await this.usersPort.preAddUser(input);
       this.users.update((list) => [created, ...list]);
       this.usersNotice.set(`Pre-approved ${created.email} as ${created.role}.`);
+      this.localDiagnostics.log(
+        LogLevel.Info,
+        'users',
+        `Pre-added user ${created.id} with role ${created.role}.`,
+      );
       return true;
     } catch (err) {
+      this.localDiagnostics.logError('users', err);
       this.usersError.set(err instanceof Error ? err.message : 'Unable to add user.');
       return false;
     } finally {
@@ -879,7 +935,13 @@ export class AdminStore {
       const updated = await this.usersPort.approveUser({ userId, role, projectIds });
       this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
       this.usersNotice.set(`Approved ${updated.email} as ${updated.role}.`);
+      this.localDiagnostics.log(
+        LogLevel.Info,
+        'users',
+        `Approved user ${userId} with role ${updated.role}.`,
+      );
     } catch (err) {
+      this.localDiagnostics.logError('users', err);
       this.usersError.set(err instanceof Error ? err.message : 'Unable to approve user.');
     } finally {
       this.usersBusy.set(false);
@@ -894,7 +956,9 @@ export class AdminStore {
       const updated = await this.usersPort.rejectUser(userId);
       this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
       this.usersNotice.set(`Rejected access request for ${updated.email}.`);
+      this.localDiagnostics.log(LogLevel.Info, 'users', `Rejected access request for ${userId}.`);
     } catch (err) {
+      this.localDiagnostics.logError('users', err);
       this.usersError.set(err instanceof Error ? err.message : 'Unable to reject user.');
     } finally {
       this.usersBusy.set(false);
@@ -912,7 +976,13 @@ export class AdminStore {
       const updated = await this.usersPort.updateUser({ userId, ...patch });
       this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
       this.usersNotice.set(`Updated permissions for ${updated.email}.`);
+      this.localDiagnostics.log(
+        LogLevel.Info,
+        'users',
+        `Updated access for user ${userId} (role=${updated.role}).`,
+      );
     } catch (err) {
+      this.localDiagnostics.logError('users', err);
       this.usersError.set(err instanceof Error ? err.message : 'Unable to update user.');
     } finally {
       this.usersBusy.set(false);
@@ -927,7 +997,9 @@ export class AdminStore {
       const updated = await this.usersPort.suspendUser(userId);
       this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
       this.usersNotice.set(`Suspended ${updated.email} and revoked active sessions.`);
+      this.localDiagnostics.log(LogLevel.Info, 'users', `Suspended user ${userId}.`);
     } catch (err) {
+      this.localDiagnostics.logError('users', err);
       this.usersError.set(err instanceof Error ? err.message : 'Unable to suspend user.');
     } finally {
       this.usersBusy.set(false);
@@ -942,7 +1014,9 @@ export class AdminStore {
       const updated = await this.usersPort.reactivateUser(userId);
       this.users.update((list) => list.map((item) => (item.id === userId ? updated : item)));
       this.usersNotice.set(`Reactivated ${updated.email}.`);
+      this.localDiagnostics.log(LogLevel.Info, 'users', `Reactivated user ${userId}.`);
     } catch (err) {
+      this.localDiagnostics.logError('users', err);
       this.usersError.set(err instanceof Error ? err.message : 'Unable to reactivate user.');
     } finally {
       this.usersBusy.set(false);

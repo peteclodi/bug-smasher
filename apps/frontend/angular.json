@@ -64,7 +64,10 @@
             "ssl": true,
             "sslCert": "../../.certs/localhost.pem",
             "sslKey": "../../.certs/localhost-key.pem",
-            "proxyConfig": "proxy.conf.json"
+            "proxyConfig": "proxy.conf.json",
+            "prebundle": {
+              "exclude": ["@bug-smasher/shared", "@bug-smasher/web-sdk"]
+            }
           },
           "configurations": {
             "production": {

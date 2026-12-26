@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
@@ -16,12 +17,16 @@ import {
   canAccessProject,
   CommentAuthorType,
   hasPermission,
+  LogLevel,
   MAX_ARTIFACT_BYTES,
   McpScope,
   Permission,
+  redactPii,
+  redactUrl,
   ReportSource,
   ReportType,
   resolveMcpKeyProjectIds,
+  sanitizeAttributes,
   UserRole,
   UserStatus,
   WidgetConfigSchema,
@@ -181,12 +186,29 @@ const UpdateUserBodySchema = z.object({
   projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
 });
 
+const DevClientLogEntrySchema = z.object({
+  timestamp: z.string().max(64),
+  level: z.enum(LogLevel),
+  source: z.string().min(1).max(128),
+  message: z.string().max(8000),
+  stack: z.string().max(16000).optional(),
+  url: z.string().max(2048).optional(),
+  attributes: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+    .optional(),
+});
+
+const DevClientLogsBodySchema = z.object({
+  entries: z.array(DevClientLogEntrySchema).min(1).max(50),
+});
+
 export interface CreateAppOptions {
   config?: Partial<ApiConfig>;
   repository?: BugRepositoryPort;
   storage?: ArtifactStoragePort;
   authVerifier?: AuthVerifierPort;
   logger?: boolean;
+  devClientLogFilePath?: string | null;
 }
 
 declare module 'fastify' {
@@ -612,6 +634,73 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       ingestKey,
     };
   });
+
+  // Dev-only local client log sink for dashboard diagnostics (never registered in production).
+  if (!config.isProduction) {
+    const devLogFilePath = options.devClientLogFilePath ?? null;
+    let devLogDirReady = false;
+
+    app.post(
+      '/api/v1/dev/client-logs',
+      {
+        config: {
+          rateLimit: {
+            max: Math.max(config.rateLimitMax, 300),
+            timeWindow: config.rateLimitWindowMs,
+          },
+        },
+      },
+      async (request, reply) => {
+        const parsed = DevClientLogsBodySchema.safeParse(request.body);
+        if (!parsed.success) {
+          throw new AppError(400, AppErrorCode.BadRequest, 'Invalid client log payload.');
+        }
+
+        const sanitizedEntries = parsed.data.entries.map((entry) => {
+          const clean = {
+            timestamp: entry.timestamp,
+            level: entry.level,
+            source: redactPii(entry.source).slice(0, 128),
+            message: redactPii(entry.message),
+            ...(entry.stack ? { stack: redactPii(entry.stack) } : {}),
+            ...(entry.url ? { url: redactUrl(entry.url) } : {}),
+            ...(entry.attributes ? { attributes: sanitizeAttributes(entry.attributes) } : {}),
+          };
+
+          const logPayload = {
+            component: 'dashboard-client',
+            source: clean.source,
+            ...(clean.url ? { url: clean.url } : {}),
+            ...(clean.attributes ? { attributes: clean.attributes } : {}),
+            ...(clean.stack ? { stack: clean.stack } : {}),
+          };
+
+          if (clean.level === LogLevel.Error || clean.level === LogLevel.Fatal) {
+            app.log.error(logPayload, clean.message);
+          } else if (clean.level === LogLevel.Warn) {
+            app.log.warn(logPayload, clean.message);
+          } else if (clean.level === LogLevel.Debug || clean.level === LogLevel.Trace) {
+            app.log.debug(logPayload, clean.message);
+          } else {
+            app.log.info(logPayload, clean.message);
+          }
+
+          return clean;
+        });
+
+        if (devLogFilePath) {
+          if (!devLogDirReady) {
+            fs.mkdirSync(path.dirname(devLogFilePath), { recursive: true });
+            devLogDirReady = true;
+          }
+          const ndjson = sanitizedEntries.map((entry) => JSON.stringify(entry)).join('\n') + '\n';
+          fs.appendFileSync(devLogFilePath, ndjson, 'utf8');
+        }
+
+        return reply.code(202).send({ accepted: sanitizedEntries.length });
+      },
+    );
+  }
 
   // Auth / BFF Session + CSRF endpoints
   app.get('/api/auth/csrf', async (request, reply) => {

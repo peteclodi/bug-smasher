@@ -32,6 +32,7 @@ import {
 } from '@bug-smasher/shared';
 import {
   AppError,
+  AuthMode,
   createApp,
   FirebaseAuthVerifier,
   HybridLocalDevAuthVerifier,
@@ -39,8 +40,10 @@ import {
   loadConfig,
   LocalDevAuthVerifier,
   LocalFsArtifactStorage,
+  RepositoryMode,
   sha256Hex,
   SnippetTarget,
+  StorageMode,
 } from './index.js';
 
 // Valid 1x1 transparent PNG (67 bytes)
@@ -1625,6 +1628,95 @@ describe('Local HTTPS / TLS Configuration', () => {
         await tlsApp.close();
       }
       await fs.rm(tlsTmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Dev Client Log Sink (/api/v1/dev/client-logs)', () => {
+  it('accepts, PII-redacts, and writes NDJSON in dev mode and returns 404 in production', async () => {
+    const logDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bs-dev-logs-'));
+    const logFile = path.join(logDir, 'dashboard.jsonl');
+    let devApp: Awaited<ReturnType<typeof createApp>> | undefined;
+    let prodApp: Awaited<ReturnType<typeof createApp>> | undefined;
+
+    try {
+      devApp = await createApp({
+        config: {
+          nodeEnv: 'development',
+          isProduction: false,
+          authMode: AuthMode.LocalDev,
+          repositoryMode: RepositoryMode.InMemory,
+          storageMode: StorageMode.LocalFs,
+          localStorageDir: path.join(logDir, 'artifacts'),
+          adminAllowedOrigins: ['http://127.0.0.1:4300'],
+          sessionSecret: 'test-dev-log-session-secret-0123456789abcdef',
+          uploadTokenSecret: 'test-dev-log-upload-secret-0123456789abcdef',
+          cookieSecure: false,
+        },
+        devClientLogFilePath: logFile,
+      });
+
+      const devRes = await devApp.inject({
+        method: 'POST',
+        url: '/api/v1/dev/client-logs',
+        payload: {
+          entries: [
+            {
+              timestamp: '2026-12-26T09:00:00.000Z',
+              level: LogLevel.Error,
+              source: 'auth',
+              message: 'Failed for alice@example.com with Bearer super_secret_token_999',
+              url: 'http://127.0.0.1:4300/login?token=abc123',
+            },
+          ],
+        },
+      });
+      expect(devRes.statusCode).toBe(202);
+      expect(JSON.parse(devRes.body)).toEqual({ accepted: 1 });
+
+      const written = (await fs.readFile(logFile, 'utf8')).trim();
+      const parsed = JSON.parse(written) as { message: string; url?: string; source: string };
+      expect(parsed.source).toBe('auth');
+      expect(parsed.message).not.toContain('alice@example.com');
+      expect(parsed.message).not.toContain('super_secret_token_999');
+      expect(parsed.message).toContain('[REDACTED]');
+      expect(parsed.url).not.toContain('abc123');
+
+      prodApp = await createApp({
+        config: {
+          nodeEnv: 'production',
+          isProduction: true,
+          authMode: AuthMode.LocalDev,
+          repositoryMode: RepositoryMode.InMemory,
+          storageMode: StorageMode.LocalFs,
+          localStorageDir: path.join(logDir, 'prod-artifacts'),
+          adminAllowedOrigins: ['https://bug-smasher-ce9fb.web.app'],
+          sessionSecret: 'test-prod-log-session-secret-0123456789abcdef',
+          uploadTokenSecret: 'test-prod-log-upload-secret-0123456789abcdef',
+          cookieSecure: true,
+        },
+        devClientLogFilePath: logFile,
+      });
+
+      const prodRes = await prodApp.inject({
+        method: 'POST',
+        url: '/api/v1/dev/client-logs',
+        payload: {
+          entries: [
+            {
+              timestamp: '2026-12-26T09:00:00.000Z',
+              level: LogLevel.Info,
+              source: 'auth',
+              message: 'Should be rejected in production',
+            },
+          ],
+        },
+      });
+      expect(prodRes.statusCode).toBe(404);
+    } finally {
+      await devApp?.close();
+      await prodApp?.close();
+      await fs.rm(logDir, { recursive: true, force: true });
     }
   });
 });
