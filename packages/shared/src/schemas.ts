@@ -283,6 +283,7 @@ export const IngestBugResponseSchema = z.object({
   status: z.enum(BugStatus),
   uploadGrants: z.array(ArtifactUploadGrantSchema),
   createdAt: z.string().min(1).max(64),
+  dashboardUrl: z.string().url().max(2048).optional(),
 });
 
 export const FinalizeBugRequestSchema = z.object({

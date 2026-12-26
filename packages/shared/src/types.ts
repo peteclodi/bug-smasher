@@ -256,6 +256,7 @@ export interface IngestBugResponse {
   status: BugStatus;
   uploadGrants: ArtifactUploadGrant[];
   createdAt: string;
+  dashboardUrl?: string;
 }
 
 export interface FinalizeBugRequest {

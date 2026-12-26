@@ -11,6 +11,7 @@ import type { BoundingBox, CapturedObjectDescriptor } from '../../packages/share
 
 interface DemoHostRuntimeConfig {
   apiUrl: string;
+  dashboardUrl?: string;
   projectId: string;
   ingestKey: string;
 }
@@ -233,6 +234,7 @@ async function bootstrapDemoHost(): Promise<void> {
 
   const mounted = mountBugSmasherWidget({
     endpoint: runtimeCfg.apiUrl,
+    dashboardUrl: runtimeCfg.dashboardUrl,
     projectId: runtimeCfg.projectId,
     ingestKey: runtimeCfg.ingestKey,
     appVersion: '1.4.0-wasm',

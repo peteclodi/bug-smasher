@@ -153,6 +153,7 @@ export async function startLiveE2eCluster(): Promise<LiveE2eCluster> {
   let apiPort = 0;
   let demoRuntimeConfig = {
     apiUrl: '',
+    dashboardUrl: '',
     projectId: '',
     ingestKey: '',
   };
@@ -339,6 +340,7 @@ export async function startLiveE2eCluster(): Promise<LiveE2eCluster> {
 
   demoRuntimeConfig = {
     apiUrl,
+    dashboardUrl: adminUrl,
     projectId: demoProject.id,
     ingestKey: demoProject.ingestKey,
   };

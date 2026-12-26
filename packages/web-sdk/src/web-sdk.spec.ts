@@ -27,10 +27,15 @@ import {
   WasmCapture,
   WidgetCaptureMode,
   captureScreenshot,
+  createFallbackPngBytes,
   describeDomElement,
   detectHostAppProfile,
+  getCaptureModeSpecs,
   mountBugSmasherWidget,
+  paintDomIntoCanvas,
+  resolveSafeDashboardUrl,
   sha256Hex,
+  validateAttachedImage,
 } from './index.js';
 
 function mockElementRect(element: Element, rect: BoundingBox): void {
@@ -452,17 +457,26 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
       descInput.value = 'Zooming past 10x causes flicker';
     }
 
-    // Verify right-docked sidepanel styling and top-layer animation rules
+    // Verify right-docked sidepanel styling, top-layer animation rules, and NO inline preview / diagnostic toggles
     const styleText = shadow?.querySelector('style')?.textContent ?? '';
     expect(styleText).toContain('inset-inline-end: 0;');
     expect(styleText).toContain('100dvh');
     expect(styleText).toContain('@starting-style');
     expect(styleText).toContain('transition-behavior: allow-discrete');
+    expect(shadow?.querySelector('.bs-preview')).toBeNull();
+    expect(shadow?.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
 
-    // Verify retake preview button and accessible P1–P5 priority selector
-    const retakeBtn = shadow?.querySelector<HTMLButtonElement>('.bs-retake-btn');
-    expect(retakeBtn).not.toBeNull();
-    retakeBtn?.click();
+    // Verify P1–P5 radiogroup appears ABOVE Title input in DOM order
+    const priorityGroupEl = shadow?.querySelector('[role="radiogroup"]');
+    expect(priorityGroupEl).not.toBeNull();
+    expect(titleInput).not.toBeNull();
+    expect(
+      Boolean(
+        priorityGroupEl &&
+        titleInput &&
+        priorityGroupEl.compareDocumentPosition(titleInput) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
 
     expect(mounted.element.getPriority()).toBe(BugPriority.P3);
     expect(descNote?.getAttribute('data-priority')).toBe(BugPriority.P3);
@@ -480,6 +494,15 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
       expect(toast?.hidden).toBe(false);
       expect(toast?.textContent).toContain('bug_abc123');
     });
+
+    const detailLink = shadow?.querySelector<HTMLAnchorElement>(
+      '[data-testid="bs-toast-detail-link"]',
+    );
+    const queueLink = shadow?.querySelector<HTMLAnchorElement>(
+      '[data-testid="bs-toast-queue-link"]',
+    );
+    expect(detailLink?.getAttribute('href')).toBe('https://api.bugsmasher.test/bugs/bug_abc123');
+    expect(queueLink?.getAttribute('href')).toBe('https://api.bugsmasher.test/bugs');
 
     // Verify 2-step + finalize protocol
     expect(createdRequest?.title).toBe('Canvas flickers when zooming');
@@ -674,7 +697,7 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
 });
 
 describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', () => {
-  it('classifies pure DOM apps as WebDom and hides WASM UI controls', async () => {
+  it('classifies pure DOM apps as WebDom, hides WASM badge, and exposes zero user capture checkboxes', async () => {
     const mounted = mountBugSmasherWidget({
       endpoint: 'https://api.bugsmasher.test',
       ingestKey: 'bsk_live_dom_key',
@@ -690,16 +713,22 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
     expect(profile?.capabilities).toContain(AppCapability.ComputedCss);
     expect(profile?.capabilities).not.toContain(AppCapability.WasmRuntime);
 
-    const wasmBadge = mounted.element.shadowRoot?.querySelector<HTMLElement>('[data-badge="wasm"]');
-    const wasmToggle = mounted.element.shadowRoot
-      ?.querySelector<HTMLInputElement>('#bs-attach-wasm')
-      ?.closest('label');
-    const cssToggle = mounted.element.shadowRoot
-      ?.querySelector<HTMLInputElement>('#bs-attach-css')
-      ?.closest('label');
+    const shadow = mounted.element.shadowRoot;
+    const wasmBadge = shadow?.querySelector<HTMLElement>('[data-badge="wasm"]');
     expect(wasmBadge?.hidden).toBe(true);
-    expect(wasmToggle?.hidden).toBe(true);
-    expect(cssToggle?.hidden).toBe(false);
+    expect(shadow?.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    expect(shadow?.querySelector('.bs-preview')).toBeNull();
+
+    // Verify project-type-aware WebDom mode labels
+    expect(
+      shadow?.querySelector(`[data-mode="${WidgetCaptureMode.FullViewport}"] span`)?.textContent,
+    ).toBe('Full Page');
+    expect(
+      shadow?.querySelector(`[data-mode="${WidgetCaptureMode.PickObject}"] span`)?.textContent,
+    ).toBe('Pick Element');
+    expect(
+      shadow?.querySelector(`[data-mode="${WidgetCaptureMode.GroupMarquee}"] span`)?.textContent,
+    ).toBe('Select Region');
 
     mounted.destroy();
   });
@@ -804,5 +833,238 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
     expect(descNote?.textContent).toContain('blocker');
 
     mounted.destroy();
+  });
+
+  it('adapts capture mode button specs across WebDom, WebCanvas3dWasm, WebHybridDataApp, and Native', () => {
+    const webglSpecs = getCaptureModeSpecs({
+      platform: BugPlatform.Wasm,
+      paradigm: AppParadigm.WebCanvas3dWasm,
+      capabilities: [AppCapability.DomInspection, AppCapability.WebGl, AppCapability.WasmRuntime],
+      touchFriendly: false,
+      summary: 'Web · DOM + WebGL',
+    });
+    expect(webglSpecs.map((s) => s.label)).toEqual(['Full Frame', 'Pick 3D / HUD', 'Box Select']);
+
+    const hybridSpecs = getCaptureModeSpecs({
+      platform: BugPlatform.Web,
+      paradigm: AppParadigm.WebHybridDataApp,
+      capabilities: [AppCapability.DomInspection, AppCapability.Canvas2d],
+      touchFriendly: true,
+      summary: 'Web · Hybrid',
+    });
+    expect(hybridSpecs.map((s) => s.label)).toEqual(['Full View', 'Tap UI / Chart', 'Drag Region']);
+
+    const nativeSpecs = getCaptureModeSpecs({
+      platform: BugPlatform.Windows,
+      paradigm: AppParadigm.NativeWindowsEgui,
+      capabilities: [AppCapability.NativeFramebuffer],
+      touchFriendly: false,
+      summary: 'Windows Native',
+    });
+    expect(nativeSpecs[0]?.visible).toBe(true);
+    expect(nativeSpecs[0]?.label).toBe('Full Window');
+    expect(nativeSpecs[1]?.visible).toBe(false);
+    expect(nativeSpecs[2]?.visible).toBe(false);
+  });
+
+  it('validates pasted/dropped images via magic bytes, sanitizes filenames, and rejects bad protocols in dashboard URLs', () => {
+    const validPng = createFallbackPngBytes();
+    const okPng = validateAttachedImage(validPng, 'image/png', '../../evil/shot.png', 1);
+    expect(okPng.ok).toBe(true);
+    expect(okPng.image?.filename).toBe('shot.png');
+    expect(okPng.image?.mimeType).toBe(ArtifactMimeType.Png);
+
+    // Blank MIME inferred cleanly from magic bytes
+    const inferred = validateAttachedImage(validPng, '', undefined, 2);
+    expect(inferred.ok).toBe(true);
+    expect(inferred.image?.mimeType).toBe(ArtifactMimeType.Png);
+    expect(inferred.image?.filename).toBe('attachment-2.png');
+
+    // Reject ELF disguised as PNG and SVG
+    const fakeElf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
+    expect(validateAttachedImage(fakeElf, 'image/png', 'bad.png').ok).toBe(false);
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    expect(validateAttachedImage(svgBytes, 'image/svg+xml', 'xss.svg').ok).toBe(false);
+
+    // Safe dashboard URL resolution
+    expect(
+      resolveSafeDashboardUrl('javascript:alert(1)', 'https://bug-smasher-ce9fb.web.app', 'bug_1'),
+    ).toEqual({
+      detailUrl: 'https://bug-smasher-ce9fb.web.app/bugs/bug_1',
+      queueUrl: 'https://bug-smasher-ce9fb.web.app/bugs',
+    });
+    expect(
+      resolveSafeDashboardUrl(
+        'https://dashboard.example.dev/bugs/bug_42',
+        'https://api.example.dev',
+        'bug_42',
+      ),
+    ).toEqual({
+      detailUrl: 'https://dashboard.example.dev/bugs/bug_42',
+      queueUrl: 'https://dashboard.example.dev/bugs',
+    });
+  });
+
+  it('supports pasting and dragging-and-dropping images and displays 8s bottom toast with pause on hover/focus', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const validPng = createFallbackPngBytes();
+    const mockFetch = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/ingest/bugs')) {
+        const body = JSON.parse(String(init?.body)) as IngestBugRequest;
+        return new Response(
+          JSON.stringify({
+            bugId: 'bug_toast_8s',
+            status: BugStatus.Open,
+            createdAt: '2026-12-25T00:00:00.000Z',
+            dashboardUrl: 'https://custom-dash.example.dev/bugs/bug_toast_8s',
+            uploadGrants: body.artifacts.map((art) => ({
+              artifactId: art.artifactId,
+              uploadUrl: `https://storage.example.test/${art.artifactId}`,
+              gcsPath: `bugs/bug_toast_8s/${art.filename}`,
+              expiresAt: '2026-12-25T01:00:00.000Z',
+            })),
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://storage.example.test/')) {
+        return new Response(null, { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_attach_key',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+      fetchImpl: mockFetch,
+    });
+
+    try {
+      await mounted.element.open();
+      const shadow = mounted.element.shadowRoot!;
+      const dialog = shadow.querySelector<HTMLDialogElement>('dialog.bs-dialog')!;
+
+      // Attach PNG via drag-and-drop event
+      const pngFile = new File([new Uint8Array(validPng)], 'dropped-ui.png', { type: 'image/png' });
+      const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(dropEvent, 'dataTransfer', {
+        value: { files: [pngFile], types: ['Files'] },
+      });
+      dialog.dispatchEvent(dropEvent);
+
+      await vi.waitFor(() => {
+        expect(mounted.element.getAttachedImages()).toHaveLength(1);
+      });
+      expect(shadow.querySelector('[data-badge="images"]')?.textContent).toBe('Images: 1');
+
+      // Attach invalid ELF file via paste event -> rejected with error message
+      const badFile = new File([new Uint8Array([0x7f, 0x45, 0x4c, 0x46])], 'evil.png', {
+        type: 'image/png',
+      });
+      const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(pasteEvent, 'clipboardData', {
+        value: {
+          items: [{ kind: 'file', type: 'image/png', getAsFile: () => badFile }],
+          files: [badFile],
+        },
+      });
+      dialog.dispatchEvent(pasteEvent);
+
+      await vi.waitFor(() => {
+        expect(shadow.querySelector('.bs-attachment-error')?.textContent).toContain(
+          'does not match',
+        );
+      });
+      expect(mounted.element.getAttachedImages()).toHaveLength(1);
+
+      // Submit bug report with attached PNG
+      const titleInput = shadow.querySelector<HTMLInputElement>('#bs-title-input')!;
+      titleInput.value = 'Dropped image test';
+      shadow
+        .querySelector<HTMLFormElement>('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+      const toast = shadow.querySelector<HTMLDivElement>('.bs-toast')!;
+      await vi.waitFor(() => {
+        expect(toast.hidden).toBe(false);
+      });
+
+      const detailLink = shadow.querySelector<HTMLAnchorElement>(
+        '[data-testid="bs-toast-detail-link"]',
+      )!;
+      expect(detailLink.getAttribute('href')).toBe(
+        'https://custom-dash.example.dev/bugs/bug_toast_8s',
+      );
+
+      // Hover pauses timer even past 8s
+      toast.dispatchEvent(new Event('pointerenter'));
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(toast.hidden).toBe(false);
+
+      // Leaving restarts remaining timer (~8s) and hides toast cleanly
+      toast.dispatchEvent(new Event('pointerleave'));
+      await vi.advanceTimersByTimeAsync(7500);
+      expect(toast.hidden).toBe(false);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(toast.hidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      mounted.destroy();
+    }
+  });
+
+  it('paints DOM text while masking password inputs, redacting PII, and skipping ignored subtrees', () => {
+    const label = document.createElement('p');
+    label.textContent = 'Contact alice@example.com for help';
+    mockElementRect(label, { x: 10, y: 10, width: 300, height: 24 });
+
+    const pwInput = document.createElement('input');
+    pwInput.type = 'password';
+    pwInput.value = 'supersecretpw';
+    mockElementRect(pwInput, { x: 10, y: 40, width: 200, height: 32 });
+
+    const ignored = document.createElement('div');
+    ignored.setAttribute('data-bug-smasher-ignore', 'true');
+    ignored.textContent = 'SHOULD_NOT_APPEAR';
+    mockElementRect(ignored, { x: 10, y: 80, width: 200, height: 24 });
+
+    document.body.append(label, pwInput, ignored);
+
+    const paintedStrings: string[] = [];
+    const mockCtx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      globalAlpha: 1,
+      font: '',
+      textBaseline: 'alphabetic',
+      fillRect: vi.fn(),
+      rect: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      arcTo: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      clip: vi.fn(),
+      drawImage: vi.fn(),
+      fillText: vi.fn((text: string) => {
+        paintedStrings.push(text);
+      }),
+    } as unknown as CanvasRenderingContext2D;
+
+    const count = paintDomIntoCanvas(mockCtx, document, 800, 600);
+    expect(count).toBeGreaterThan(0);
+    expect(paintedStrings.some((s) => s.includes('alice@example.com'))).toBe(false);
+    expect(paintedStrings.some((s) => s.includes('[REDACTED]'))).toBe(true);
+    expect(paintedStrings.some((s) => s.includes('supersecretpw'))).toBe(false);
+    expect(paintedStrings.some((s) => s.includes('••••'))).toBe(true);
+    expect(paintedStrings.some((s) => s.includes('SHOULD_NOT_APPEAR'))).toBe(false);
   });
 });

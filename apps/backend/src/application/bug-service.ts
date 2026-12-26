@@ -365,6 +365,7 @@ export class BugService {
     project: Project,
     rawBody: unknown,
     baseUrl: string,
+    dashboardBaseUrl?: string,
   ): Promise<IngestBugResponse> {
     const parsed: IngestBugRequest = IngestBugRequestSchema.parse(rawBody);
 
@@ -452,11 +453,14 @@ export class BugService {
       updatedAt: now,
     });
 
+    const resolvedDashboardBase = (dashboardBaseUrl || baseUrl).replace(/\/+$/, '');
+
     return {
       bugId,
       status: bug.status,
       uploadGrants,
       createdAt: now,
+      dashboardUrl: `${resolvedDashboardBase}/bugs/${encodeURIComponent(bugId)}`,
     };
   }
 

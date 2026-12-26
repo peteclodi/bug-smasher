@@ -15,6 +15,7 @@ import {
   redactPii,
   redactUrl,
   resolveBugPriority,
+  validateMagicBytes,
 } from '@bug-smasher/shared';
 import type {
   AppLogEntry,
@@ -48,8 +49,198 @@ export enum SubmissionStage {
   Failed = 'failed',
 }
 
+export type AllowedAttachmentMimeType =
+  ArtifactMimeType.Png | ArtifactMimeType.Jpeg | ArtifactMimeType.Webp;
+
+export const MAX_ATTACHED_IMAGES = 5;
+
+export interface AttachedImageInput {
+  filename: string;
+  mimeType: AllowedAttachmentMimeType;
+  bytes: Uint8Array;
+}
+
+export interface AttachedImageValidationResult {
+  ok: boolean;
+  image?: AttachedImageInput;
+  error?: string;
+}
+
+export interface ResolvedDashboardLinks {
+  detailUrl: string;
+  queueUrl: string;
+}
+
+const ALLOWED_IMAGE_MIME_TYPES: readonly AllowedAttachmentMimeType[] = [
+  ArtifactMimeType.Png,
+  ArtifactMimeType.Jpeg,
+  ArtifactMimeType.Webp,
+];
+
+function inferImageMimeFromMagic(bytes: Uint8Array): AllowedAttachmentMimeType | null {
+  for (const mime of ALLOWED_IMAGE_MIME_TYPES) {
+    if (validateMagicBytes(bytes, mime)) {
+      return mime;
+    }
+  }
+  return null;
+}
+
+function extensionForImageMime(mime: AllowedAttachmentMimeType): string {
+  switch (mime) {
+    case ArtifactMimeType.Png:
+      return '.png';
+    case ArtifactMimeType.Jpeg:
+      return '.jpg';
+    case ArtifactMimeType.Webp:
+      return '.webp';
+  }
+}
+
+function sanitizeImageFilename(
+  rawName: string | undefined,
+  mime: AllowedAttachmentMimeType,
+  index: number,
+): string {
+  const ext = extensionForImageMime(mime);
+  const cleaned = (rawName ?? '')
+    .split(/[/\\]/)
+    .pop()
+    ?.replace(/\.\./g, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!cleaned) {
+    return `attachment-${index}${ext}`;
+  }
+  const hasMatchingExt =
+    (mime === ArtifactMimeType.Png && /\.png$/i.test(cleaned)) ||
+    (mime === ArtifactMimeType.Jpeg && /\.(jpe?g)$/i.test(cleaned)) ||
+    (mime === ArtifactMimeType.Webp && /\.webp$/i.test(cleaned));
+  const stem = hasMatchingExt ? cleaned : `${cleaned.replace(/\.[^.]+$/, '')}${ext}`;
+  return stem.slice(0, 120) || `attachment-${index}${ext}`;
+}
+
+export function validateAttachedImage(
+  bytes: Uint8Array,
+  rawMimeType?: string,
+  rawFilename?: string,
+  index = 1,
+): AttachedImageValidationResult {
+  if (bytes.byteLength === 0) {
+    return { ok: false, error: 'Image file is empty.' };
+  }
+  if (bytes.byteLength > MAX_ARTIFACT_BYTES) {
+    return {
+      ok: false,
+      error: `Image exceeds maximum size (${Math.round(MAX_ARTIFACT_BYTES / (1024 * 1024))} MB).`,
+    };
+  }
+
+  const normalizedMime = (rawMimeType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+  let resolvedMime: AllowedAttachmentMimeType;
+
+  if (normalizedMime) {
+    if (
+      normalizedMime !== ArtifactMimeType.Png &&
+      normalizedMime !== ArtifactMimeType.Jpeg &&
+      normalizedMime !== ArtifactMimeType.Webp
+    ) {
+      return {
+        ok: false,
+        error: 'Only PNG, JPEG, and WebP images are allowed.',
+      };
+    }
+    if (!validateMagicBytes(bytes, normalizedMime)) {
+      return {
+        ok: false,
+        error: `Image content does not match declared type (${normalizedMime}).`,
+      };
+    }
+    resolvedMime = normalizedMime;
+  } else {
+    const inferred = inferImageMimeFromMagic(bytes);
+    if (!inferred) {
+      return {
+        ok: false,
+        error: 'Only valid PNG, JPEG, and WebP images are allowed.',
+      };
+    }
+    resolvedMime = inferred;
+  }
+
+  return {
+    ok: true,
+    image: {
+      filename: sanitizeImageFilename(rawFilename, resolvedMime, index),
+      mimeType: resolvedMime,
+      bytes: new Uint8Array(bytes),
+    },
+  };
+}
+
+function parseSafeHttpOrigin(rawUrl: string | undefined): string | null {
+  if (!rawUrl) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveSafeDashboardUrl(
+  candidate: string | undefined,
+  fallbackEndpoint: string,
+  bugId: string,
+): ResolvedDashboardLinks | null {
+  const safeBugId = encodeURIComponent(bugId.trim());
+  if (!safeBugId) {
+    return null;
+  }
+
+  if (candidate) {
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        const hasDetailPath = /\/bugs\/[^/]+/.test(parsed.pathname);
+        if (hasDetailPath) {
+          return {
+            detailUrl: parsed.toString(),
+            queueUrl: `${parsed.origin}/bugs`,
+          };
+        }
+        const trimmedBase = parsed.toString().replace(/\/+$/, '');
+        return {
+          detailUrl: `${trimmedBase}/bugs/${safeBugId}`,
+          queueUrl: `${parsed.origin}/bugs`,
+        };
+      }
+    } catch {
+      // Fall through to fallback origin
+    }
+  }
+
+  const origin =
+    parseSafeHttpOrigin(fallbackEndpoint) ??
+    (typeof window !== 'undefined' ? parseSafeHttpOrigin(window.location?.origin) : null);
+  if (!origin) {
+    return null;
+  }
+  return {
+    detailUrl: `${origin}/bugs/${safeBugId}`,
+    queueUrl: `${origin}/bugs`,
+  };
+}
+
 export interface BugSmasherClientConfig {
   endpoint: string;
+  dashboardUrl?: string;
   ingestKey: string;
   projectId?: string;
   appVersion?: string;
@@ -78,6 +269,7 @@ export interface SubmitBugInput {
   includeNetworkLogs?: boolean;
   includeWasmDiagnostics?: boolean;
   screenshot?: ScreenshotResult;
+  attachments?: AttachedImageInput[];
   tags?: string[];
   reporterEmail?: string;
   onProgress?: (stage: SubmissionStage, detail?: string) => void;
@@ -88,6 +280,7 @@ export interface SubmitBugResult {
   status: BugStatus;
   uploadedArtifactIds: string[];
   createdAt: string;
+  dashboardUrl?: string;
 }
 
 interface PendingArtifact {
@@ -138,6 +331,7 @@ function generateArtifactId(prefix: string): string {
 
 export class BugSmasherClient {
   private readonly endpoint: string;
+  private readonly dashboardUrl?: string;
   private readonly ingestKey: string;
   private readonly projectId?: string;
   private readonly appVersion?: string;
@@ -164,6 +358,7 @@ export class BugSmasherClient {
     if (this.endpoint.length === 0) {
       throw new Error('BugSmasherClient endpoint must not be empty');
     }
+    this.dashboardUrl = config.dashboardUrl?.trim().replace(/\/+$/, '') || undefined;
     this.ingestKey = config.ingestKey.trim();
     if (this.ingestKey.length === 0) {
       throw new Error('BugSmasherClient ingestKey must not be empty');
@@ -426,6 +621,28 @@ export class BugSmasherClient {
         );
       }
 
+      if (input.attachments && input.attachments.length > 0) {
+        let attachmentIndex = 1;
+        for (const attachment of input.attachments.slice(0, MAX_ATTACHED_IMAGES)) {
+          const checked = validateAttachedImage(
+            attachment.bytes,
+            attachment.mimeType,
+            attachment.filename,
+            attachmentIndex,
+          );
+          if (!checked.ok || !checked.image) {
+            continue;
+          }
+          await tryAddArtifact(
+            ArtifactKind.Custom,
+            checked.image.filename,
+            checked.image.mimeType,
+            checked.image.bytes,
+          );
+          attachmentIndex += 1;
+        }
+      }
+
       if (appLogs && appLogs.length > 0) {
         await tryAddArtifact(
           ArtifactKind.AppLogs,
@@ -544,12 +761,19 @@ export class BugSmasherClient {
         throw new Error(`Bug Smasher finalize failed with HTTP ${finalizeResponse.status}`);
       }
 
+      const resolvedLinks = resolveSafeDashboardUrl(
+        this.dashboardUrl ?? parsedCreate.dashboardUrl,
+        this.endpoint,
+        parsedCreate.bugId,
+      );
+
       notify(SubmissionStage.Completed, `Submitted bug ${parsedCreate.bugId}`);
       return {
         bugId: parsedCreate.bugId,
         status: parsedCreate.status,
         uploadedArtifactIds,
         createdAt: parsedCreate.createdAt,
+        ...(resolvedLinks ? { dashboardUrl: resolvedLinks.detailUrl } : {}),
       };
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Bug submission failed';

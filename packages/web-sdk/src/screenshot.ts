@@ -1,4 +1,4 @@
-import { ArtifactMimeType } from '@bug-smasher/shared';
+import { ArtifactMimeType, redactPii } from '@bug-smasher/shared';
 import type { BoundingBox } from '@bug-smasher/shared';
 
 export interface ScreenshotCaptureOptions {
@@ -27,6 +27,9 @@ const FALLBACK_PNG_BYTES = new Uint8Array([
   0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
   0x42, 0x60, 0x82,
 ]);
+
+const SKIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK']);
+const MAX_PAINTED_NODES = 2500;
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const buffer = new ArrayBuffer(bytes.byteLength);
@@ -92,9 +95,450 @@ async function canvasToPngResult(canvas: HTMLCanvasElement): Promise<ScreenshotR
       }
     }
   } catch {
-    // Fall through to data URL attempt or fallback
+    // Fall through to fallback PNG
   }
   return null;
+}
+
+function isTransparentColor(color: string | undefined | null): boolean {
+  if (!color) {
+    return true;
+  }
+  const normalized = color.trim().toLowerCase();
+  if (normalized === 'transparent' || normalized === 'none') {
+    return true;
+  }
+  const rgbaMatch = normalized.match(/^rgba?\(([^)]+)\)$/);
+  if (rgbaMatch && rgbaMatch[1]) {
+    const parts = rgbaMatch[1].split(/[,\s/]+/).filter((p) => p.length > 0);
+    if (parts.length >= 4) {
+      const alpha = Number.parseFloat(parts[3] ?? '1');
+      if (Number.isFinite(alpha) && alpha <= 0.001) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function parsePx(value: string | undefined | null): number {
+  if (!value) {
+    return 0;
+  }
+  const num = Number.parseFloat(value);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+function buildFontString(style: CSSStyleDeclaration): string {
+  const fontStyle = style.fontStyle && style.fontStyle !== 'normal' ? `${style.fontStyle} ` : '';
+  const fontWeight = style.fontWeight || '400';
+  const fontSize = style.fontSize || '14px';
+  const fontFamily = style.fontFamily || 'sans-serif';
+  return `${fontStyle}${fontWeight} ${fontSize} ${fontFamily}`;
+}
+
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, w / 2, h / 2);
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function' && r > 0) {
+    ctx.roundRect(x, y, w, h, r);
+  } else if (r > 0) {
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+}
+
+function isSafeImageForCanvas(img: HTMLImageElement, doc: Document): boolean {
+  if (!img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) {
+    return false;
+  }
+  const src = img.currentSrc || img.getAttribute('src') || '';
+  if (!src) {
+    return false;
+  }
+  if (src.startsWith('data:') || src.startsWith('blob:')) {
+    return true;
+  }
+  if (img.crossOrigin && img.crossOrigin.toLowerCase() === 'anonymous') {
+    return true;
+  }
+  const baseHref =
+    doc.location?.href ?? (typeof window !== 'undefined' ? window.location?.href : '');
+  if (!baseHref) {
+    return false;
+  }
+  try {
+    const imgUrl = new URL(src, baseHref);
+    const baseUrl = new URL(baseHref);
+    return imgUrl.origin === baseUrl.origin;
+  } catch {
+    return false;
+  }
+}
+
+function drawClippedTextLine(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number,
+  fontSize: number,
+): void {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned || maxWidth <= 2) {
+    return;
+  }
+  const redacted = redactPii(cleaned);
+  if (!redacted) {
+    return;
+  }
+  ctx.textBaseline = 'middle';
+  const centerY = y + (lineHeight > 0 ? lineHeight : fontSize * 1.2) / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x - 1, y - 2, maxWidth + 4, Math.max(lineHeight, fontSize * 1.4) + 4);
+  ctx.clip();
+  ctx.fillText(redacted, x, centerY, maxWidth);
+  ctx.restore();
+}
+
+export function paintDomIntoCanvas(
+  ctx: CanvasRenderingContext2D,
+  doc: Document,
+  viewportWidth: number,
+  viewportHeight: number,
+  offsetX = 0,
+  offsetY = 0,
+): number {
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  const getStyle =
+    win && typeof win.getComputedStyle === 'function'
+      ? (el: Element): CSSStyleDeclaration => win.getComputedStyle(el)
+      : null;
+
+  const htmlBg =
+    getStyle && doc.documentElement ? getStyle(doc.documentElement).backgroundColor : '';
+  const bodyBg = getStyle && doc.body ? getStyle(doc.body).backgroundColor : '';
+  const rootBg = !isTransparentColor(bodyBg)
+    ? bodyBg
+    : !isTransparentColor(htmlBg)
+      ? htmlBg
+      : '#0f172a';
+
+  ctx.fillStyle = rootBg;
+  ctx.fillRect(0, 0, viewportWidth, viewportHeight);
+
+  const root = doc.body;
+  if (!root || !getStyle) {
+    return 0;
+  }
+
+  let paintedNodes = 0;
+
+  const paintElement = (el: Element, inheritedAlpha: number): void => {
+    if (paintedNodes >= MAX_PAINTED_NODES) {
+      return;
+    }
+    if (SKIPPED_TAGS.has(el.tagName)) {
+      return;
+    }
+    if (el.getAttribute('data-bug-smasher-ignore') === 'true') {
+      return;
+    }
+
+    const style = getStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') {
+      return;
+    }
+    const localOpacity = Number.parseFloat(style.opacity || '1');
+    const alpha = inheritedAlpha * (Number.isFinite(localOpacity) ? localOpacity : 1);
+    if (alpha <= 0.01) {
+      return;
+    }
+
+    const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+    if (!rect) {
+      return;
+    }
+
+    const drawX = rect.left - offsetX;
+    const drawY = rect.top - offsetY;
+    const drawW = rect.width;
+    const drawH = rect.height;
+
+    const inViewport =
+      drawW > 0 &&
+      drawH > 0 &&
+      drawX + drawW > 0 &&
+      drawY + drawH > 0 &&
+      drawX < viewportWidth &&
+      drawY < viewportHeight;
+
+    const shouldClip =
+      style.overflow === 'hidden' ||
+      style.overflow === 'clip' ||
+      style.overflowX === 'hidden' ||
+      style.overflowY === 'hidden';
+
+    if (inViewport) {
+      paintedNodes += 1;
+      const radius = parsePx(style.borderTopLeftRadius);
+      const isRootBody = el === root;
+
+      if (!isRootBody && !isTransparentColor(style.backgroundColor)) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = style.backgroundColor;
+        traceRoundedRect(ctx, drawX, drawY, drawW, drawH, radius);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const bt = parsePx(style.borderTopWidth);
+      const br = parsePx(style.borderRightWidth);
+      const bb = parsePx(style.borderBottomWidth);
+      const bl = parsePx(style.borderLeftWidth);
+      if (bt > 0 || br > 0 || bb > 0 || bl > 0) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        if (
+          bt > 0 &&
+          bt === br &&
+          br === bb &&
+          bb === bl &&
+          !isTransparentColor(style.borderTopColor)
+        ) {
+          ctx.strokeStyle = style.borderTopColor;
+          ctx.lineWidth = bt;
+          traceRoundedRect(
+            ctx,
+            drawX + bt / 2,
+            drawY + bt / 2,
+            Math.max(0, drawW - bt),
+            Math.max(0, drawH - bt),
+            radius,
+          );
+          ctx.stroke();
+        } else {
+          if (bt > 0 && !isTransparentColor(style.borderTopColor)) {
+            ctx.fillStyle = style.borderTopColor;
+            ctx.fillRect(drawX, drawY, drawW, bt);
+          }
+          if (bb > 0 && !isTransparentColor(style.borderBottomColor)) {
+            ctx.fillStyle = style.borderBottomColor;
+            ctx.fillRect(drawX, drawY + drawH - bb, drawW, bb);
+          }
+          if (bl > 0 && !isTransparentColor(style.borderLeftColor)) {
+            ctx.fillStyle = style.borderLeftColor;
+            ctx.fillRect(drawX, drawY, bl, drawH);
+          }
+          if (br > 0 && !isTransparentColor(style.borderRightColor)) {
+            ctx.fillStyle = style.borderRightColor;
+            ctx.fillRect(drawX + drawW - br, drawY, br, drawH);
+          }
+        }
+        ctx.restore();
+      }
+
+      const tag = el.tagName;
+      if (tag === 'CANVAS') {
+        try {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(el as HTMLCanvasElement, drawX, drawY, drawW, drawH);
+          ctx.restore();
+        } catch {
+          // Ignore tainted or non-preserved WebGL/WebGPU canvases
+        }
+        return;
+      }
+
+      if (tag === 'IMG') {
+        const img = el as HTMLImageElement;
+        if (isSafeImageForCanvas(img, doc)) {
+          try {
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(img, drawX, drawY, drawW, drawH);
+            ctx.restore();
+          } catch {
+            // Ignore cross-origin or broken image draws
+          }
+        }
+        return;
+      }
+
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        const inputType =
+          tag === 'INPUT' ? ((el as HTMLInputElement).type || 'text').toLowerCase() : '';
+        if (inputType === 'checkbox' || inputType === 'radio') {
+          const checked = (el as HTMLInputElement).checked;
+          if (checked) {
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = !isTransparentColor(style.accentColor) ? style.accentColor : '#0f766e';
+            traceRoundedRect(
+              ctx,
+              drawX + 2,
+              drawY + 2,
+              Math.max(0, drawW - 4),
+              Math.max(0, drawH - 4),
+              3,
+            );
+            ctx.fill();
+            ctx.restore();
+          }
+          return;
+        }
+        let value: string;
+        if (tag === 'SELECT') {
+          const select = el as HTMLSelectElement;
+          value = select.selectedOptions?.[0]?.text ?? select.value ?? '';
+        } else if (inputType === 'password') {
+          const rawLen = ((el as HTMLInputElement).value ?? '').length;
+          value = rawLen > 0 ? '•'.repeat(Math.min(12, rawLen)) : '';
+        } else {
+          const field = el as HTMLInputElement | HTMLTextAreaElement;
+          value = field.value || field.placeholder || '';
+        }
+        if (value) {
+          const padL = parsePx(style.paddingLeft) || 6;
+          const padR = parsePx(style.paddingRight) || 6;
+          const fontSize = parsePx(style.fontSize) || 13;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.font = buildFontString(style);
+          ctx.fillStyle =
+            tag !== 'SELECT' && !(el as HTMLInputElement).value
+              ? '#64748b'
+              : style.color || '#0f172a';
+          drawClippedTextLine(
+            ctx,
+            value,
+            drawX + padL,
+            drawY,
+            Math.max(0, drawW - padL - padR),
+            drawH,
+            fontSize,
+          );
+          ctx.restore();
+        }
+        return;
+      }
+    }
+
+    if (shouldClip && inViewport) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(drawX, drawY, drawW, drawH);
+      ctx.clip();
+    }
+
+    const fontSize = parsePx(style.fontSize) || 14;
+    const lineHeight = parsePx(style.lineHeight) || fontSize * 1.3;
+    const fontString = buildFontString(style);
+    const textColor = style.color || '#0f172a';
+
+    for (const child of Array.from(el.childNodes)) {
+      if (paintedNodes >= MAX_PAINTED_NODES) {
+        break;
+      }
+      if (child.nodeType === 1) {
+        paintElement(child as Element, alpha);
+      } else if (child.nodeType === 3) {
+        const rawText = child.textContent ?? '';
+        const trimmed = rawText.trim();
+        if (!trimmed || !inViewport || isTransparentColor(textColor)) {
+          continue;
+        }
+        let paintedViaRange = false;
+        if (typeof doc.createRange === 'function') {
+          try {
+            const range = doc.createRange();
+            range.selectNodeContents(child);
+            const rects =
+              typeof range.getClientRects === 'function' ? Array.from(range.getClientRects()) : [];
+            if (rects.length > 0) {
+              paintedViaRange = true;
+              ctx.save();
+              ctx.globalAlpha = alpha;
+              ctx.font = fontString;
+              ctx.fillStyle = textColor;
+              if (rects.length === 1) {
+                const r = rects[0]!;
+                drawClippedTextLine(
+                  ctx,
+                  trimmed,
+                  r.left - offsetX,
+                  r.top - offsetY,
+                  Math.max(r.width, viewportWidth - (r.left - offsetX)),
+                  r.height || lineHeight,
+                  fontSize,
+                );
+              } else {
+                const r = rects[0]!;
+                drawClippedTextLine(
+                  ctx,
+                  trimmed,
+                  r.left - offsetX,
+                  r.top - offsetY,
+                  Math.max(
+                    drawW - parsePx(style.paddingLeft) - parsePx(style.paddingRight),
+                    r.width,
+                  ),
+                  r.height || lineHeight,
+                  fontSize,
+                );
+              }
+              ctx.restore();
+            }
+          } catch {
+            // Fall back to parent-box text rendering
+          }
+        }
+        if (!paintedViaRange) {
+          const padL = parsePx(style.paddingLeft);
+          const padT = parsePx(style.paddingTop);
+          const padR = parsePx(style.paddingRight);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.font = fontString;
+          ctx.fillStyle = textColor;
+          drawClippedTextLine(
+            ctx,
+            trimmed,
+            drawX + padL,
+            drawY + padT,
+            Math.max(0, drawW - padL - padR),
+            Math.min(drawH, lineHeight),
+            fontSize,
+          );
+          ctx.restore();
+        }
+      }
+    }
+
+    if (shouldClip && inViewport) {
+      ctx.restore();
+    }
+  };
+
+  paintElement(root, 1);
+  return paintedNodes;
 }
 
 async function captureViaDisplayMedia(
@@ -190,7 +634,7 @@ export async function captureScreenshot(
         };
       }
     } catch {
-      // Fall through to canvas compositing or fallback PNG
+      // Fall through to DOM + canvas compositing or fallback PNG
     }
   }
 
@@ -233,30 +677,7 @@ export async function captureScreenshot(
       return createFallbackScreenshot();
     }
 
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, outWidth, outHeight);
-
-    const canvases = Array.from(doc.querySelectorAll('canvas'));
-    for (const sourceCanvas of canvases) {
-      if (sourceCanvas.getAttribute('data-bug-smasher-ignore') === 'true') {
-        continue;
-      }
-      const rect = sourceCanvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) {
-        continue;
-      }
-      try {
-        ctx.drawImage(
-          sourceCanvas,
-          rect.left - offsetX,
-          rect.top - offsetY,
-          rect.width,
-          rect.height,
-        );
-      } catch {
-        // Ignore tainted or non-preserved WebGL/WebGPU canvases
-      }
-    }
+    paintDomIntoCanvas(ctx, doc, outWidth, outHeight, offsetX, offsetY);
 
     const result = await canvasToPngResult(composite);
     if (result) {

@@ -2,6 +2,7 @@ import { inject, Injectable, type Provider } from '@angular/core';
 import {
   type AppLogEntry,
   ArtifactKind,
+  ArtifactMimeType,
   type BugComment,
   type BugReport,
   getPermissionsForRole,
@@ -49,7 +50,6 @@ import {
   loadFirebaseRuntimeConfig,
   signOutFirebaseClient,
 } from './firebase-config';
-import { DEMO_SCREENSHOT_DATA_URL } from './mock-admin.adapters';
 
 export enum HttpMethod {
   Get = 'GET',
@@ -431,14 +431,17 @@ export class HttpAdminBugsAdapter extends AdminBugsPort {
       }>(`/api/v1/bugs/${encodeURIComponent(bugId)}/telemetry`, HttpMethod.Get),
     ]);
 
-    const verifiedScreenshot = bug?.artifacts.find(
-      (art) => art.kind === ArtifactKind.Screenshot && art.verified,
-    );
+    const imageMimeTypes = new Set<string>([
+      ArtifactMimeType.Png,
+      ArtifactMimeType.Jpeg,
+      ArtifactMimeType.Webp,
+    ]);
+    const verifiedScreenshot =
+      bug?.artifacts.find((art) => art.kind === ArtifactKind.Screenshot && art.verified) ??
+      bug?.artifacts.find((art) => art.verified && imageMimeTypes.has(art.mimeType));
     const screenshotUrl =
       rawTelemetry.screenshotDataUrl ??
-      (verifiedScreenshot
-        ? this.getArtifactDownloadUrl(bugId, verifiedScreenshot.artifactId)
-        : DEMO_SCREENSHOT_DATA_URL);
+      (verifiedScreenshot ? this.getArtifactDownloadUrl(bugId, verifiedScreenshot.artifactId) : '');
 
     return {
       bugId,

@@ -3,13 +3,18 @@ import {
   Component,
   computed,
   DestroyRef,
+  effect,
   inject,
+  linkedSignal,
   type OnInit,
   signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
+  ArtifactKind,
+  ArtifactMimeType,
+  type ArtifactRef,
   type BoundingBox,
   BUG_PRIORITY_META,
   BUG_PRIORITY_ORDER,
@@ -126,57 +131,127 @@ interface KeyValuePair {
           </div>
 
           @if (store.bugTelemetry(); as telemetry) {
-            <div class="bs-screenshot-stage" data-testid="screenshot-stage">
-              <img
-                class="bs-screenshot-img"
-                [src]="telemetry.screenshotDataUrl"
-                [alt]="'Captured application frame for ' + bug.title"
-              />
+            @if (activeImageUrl() && !imageLoadError()) {
+              <div class="bs-screenshot-stage" data-testid="screenshot-stage">
+                <img
+                  class="bs-screenshot-img"
+                  data-testid="active-preview-img"
+                  [src]="activeImageUrl()"
+                  [alt]="activeImageAlt(bug)"
+                  (load)="onPreviewImageLoad($event)"
+                  (error)="onPreviewImageError()"
+                />
 
-              @if (
-                bug.captureTarget?.boundingBox && (bug.captureTarget?.objects?.length ?? 0) > 1
-              ) {
-                @let marquee =
-                  toPercentRect(
-                    bug.captureTarget?.boundingBox,
-                    telemetry.screenshotWidth,
-                    telemetry.screenshotHeight
-                  );
-                <div
-                  class="bs-marquee-bounds"
-                  aria-hidden="true"
-                  [style.left.%]="marquee.left"
-                  [style.top.%]="marquee.top"
-                  [style.width.%]="marquee.width"
-                  [style.height.%]="marquee.height"
-                ></div>
-              }
+                @if (isViewingPrimaryScreenshot()) {
+                  @if (
+                    bug.captureTarget?.boundingBox && (bug.captureTarget?.objects?.length ?? 0) > 1
+                  ) {
+                    @let marquee =
+                      toPercentRect(
+                        bug.captureTarget?.boundingBox,
+                        effectiveStageWidth(telemetry),
+                        effectiveStageHeight(telemetry)
+                      );
+                    <div
+                      class="bs-marquee-bounds"
+                      aria-hidden="true"
+                      [style.left.%]="marquee.left"
+                      [style.top.%]="marquee.top"
+                      [style.width.%]="marquee.width"
+                      [style.height.%]="marquee.height"
+                    ></div>
+                  }
 
-              @for (obj of store.capturedObjects(); track obj.id; let idx = $index) {
-                @if (obj.boundingBox) {
-                  @let rect =
-                    toPercentRect(
-                      obj.boundingBox,
-                      telemetry.screenshotWidth,
-                      telemetry.screenshotHeight
-                    );
+                  @for (obj of store.capturedObjects(); track obj.id; let idx = $index) {
+                    @if (obj.boundingBox) {
+                      @let rect =
+                        toPercentRect(
+                          obj.boundingBox,
+                          effectiveStageWidth(telemetry),
+                          effectiveStageHeight(telemetry)
+                        );
+                      <button
+                        type="button"
+                        class="bs-overlay-box"
+                        [style.left.%]="rect.left"
+                        [style.top.%]="rect.top"
+                        [style.width.%]="rect.width"
+                        [style.height.%]="rect.height"
+                        [attr.aria-pressed]="store.selectedOverlayObject()?.id === obj.id"
+                        [attr.aria-label]="'Inspect captured object ' + (obj.label ?? obj.id)"
+                        [attr.data-testid]="'overlay-box-' + obj.id"
+                        (click)="store.selectOverlayObject(obj.id)"
+                      >
+                        <span class="bs-overlay-tag"
+                          >#{{ idx + 1 }} {{ obj.tagName ?? obj.kind }}</span
+                        >
+                      </button>
+                    }
+                  }
+                }
+              </div>
+            } @else {
+              <div class="bs-screenshot-fallback" data-testid="screenshot-fallback">
+                <span>
+                  {{
+                    imageLoadError()
+                      ? 'Image preview could not be loaded.'
+                      : 'No screenshot or image preview attached to this report.'
+                  }}
+                </span>
+                @if (activeImageArtifact(); as activeArt) {
+                  <a
+                    class="bs-btn bs-btn-sm"
+                    [href]="store.getArtifactDownloadUrl(bug.id, activeArt.artifactId)"
+                    [attr.download]="activeArt.filename"
+                  >
+                    Download {{ activeArt.filename }}
+                  </a>
+                }
+              </div>
+            }
+
+            @if (activeImageArtifact(); as activeArt) {
+              <div class="bs-stage-toolbar">
+                <span class="bs-mono bs-muted bs-text-xs">
+                  {{ activeArt.filename }} &bull; {{ bytesLabel(activeArt.sizeBytes) }}
+                </span>
+                <a
+                  class="bs-btn bs-btn-sm"
+                  [href]="store.getArtifactDownloadUrl(bug.id, activeArt.artifactId)"
+                  [attr.download]="activeArt.filename"
+                  [attr.data-testid]="'preview-download-' + activeArt.artifactId"
+                >
+                  Download Image
+                </a>
+              </div>
+            }
+
+            @if (imageArtifacts().length > 1) {
+              <div
+                class="bs-attachment-gallery"
+                data-testid="attachment-gallery"
+                role="group"
+                aria-label="Captured and attached images"
+              >
+                @for (imgArt of imageArtifacts(); track imgArt.artifactId) {
                   <button
                     type="button"
-                    class="bs-overlay-box"
-                    [style.left.%]="rect.left"
-                    [style.top.%]="rect.top"
-                    [style.width.%]="rect.width"
-                    [style.height.%]="rect.height"
-                    [attr.aria-pressed]="store.selectedOverlayObject()?.id === obj.id"
-                    [attr.aria-label]="'Inspect captured object ' + (obj.label ?? obj.id)"
-                    [attr.data-testid]="'overlay-box-' + obj.id"
-                    (click)="store.selectOverlayObject(obj.id)"
+                    class="bs-attachment-thumb"
+                    [attr.aria-pressed]="selectedImageId() === imgArt.artifactId"
+                    [attr.data-testid]="'gallery-thumb-' + imgArt.artifactId"
+                    (click)="selectImageArtifact(imgArt.artifactId)"
                   >
-                    <span class="bs-overlay-tag">#{{ idx + 1 }} {{ obj.tagName ?? obj.kind }}</span>
+                    <img
+                      class="bs-attachment-thumb-img"
+                      [src]="thumbnailUrlFor(bug.id, imgArt, telemetry.screenshotDataUrl)"
+                      [alt]="imgArt.filename"
+                    />
+                    <span class="bs-attachment-thumb-label">{{ imgArt.filename }}</span>
                   </button>
                 }
-              }
-            </div>
+              </div>
+            }
           } @else {
             <p class="bs-muted">Loading captured screenshot frame...</p>
           }
@@ -720,6 +795,113 @@ export class BugDetailPageComponent implements OnInit {
     }
     return Object.entries(styles).map(([key, value]) => ({ key, value }));
   });
+
+  readonly imageArtifacts = computed<ArtifactRef[]>(() => {
+    const bug = this.store.selectedBug();
+    if (!bug) {
+      return [];
+    }
+    const allowed = new Set<string>([
+      ArtifactMimeType.Png,
+      ArtifactMimeType.Jpeg,
+      ArtifactMimeType.Webp,
+    ]);
+    return bug.artifacts.filter((art) => art.verified && allowed.has(art.mimeType));
+  });
+
+  readonly selectedImageId = linkedSignal<ArtifactRef[], string | null>({
+    source: () => this.imageArtifacts(),
+    computation: (images) => {
+      const primary = images.find((art) => art.kind === ArtifactKind.Screenshot);
+      return primary?.artifactId ?? images[0]?.artifactId ?? null;
+    },
+  });
+
+  readonly activeImageArtifact = computed<ArtifactRef | null>(() => {
+    const images = this.imageArtifacts();
+    const id = this.selectedImageId();
+    if (!id) {
+      return images[0] ?? null;
+    }
+    return images.find((art) => art.artifactId === id) ?? images[0] ?? null;
+  });
+
+  readonly isViewingPrimaryScreenshot = computed<boolean>(() => {
+    const active = this.activeImageArtifact();
+    if (!active) {
+      return Boolean(this.store.bugTelemetry()?.screenshotDataUrl);
+    }
+    return active.kind === ArtifactKind.Screenshot;
+  });
+
+  readonly activeImageUrl = computed<string>(() => {
+    const bug = this.store.selectedBug();
+    const telemetry = this.store.bugTelemetry();
+    const active = this.activeImageArtifact();
+    if (!bug || !telemetry) {
+      return '';
+    }
+    if (!active) {
+      return telemetry.screenshotDataUrl;
+    }
+    if (
+      active.kind === ArtifactKind.Screenshot &&
+      telemetry.screenshotDataUrl.startsWith('data:')
+    ) {
+      return telemetry.screenshotDataUrl;
+    }
+    return this.store.getArtifactDownloadUrl(bug.id, active.artifactId);
+  });
+
+  readonly imageLoadError = signal<boolean>(false);
+  private readonly loadedNaturalWidth = signal<number>(0);
+  private readonly loadedNaturalHeight = signal<number>(0);
+
+  constructor() {
+    effect(() => {
+      this.activeImageUrl();
+      this.imageLoadError.set(false);
+    });
+  }
+
+  selectImageArtifact(artifactId: string): void {
+    this.selectedImageId.set(artifactId);
+  }
+
+  thumbnailUrlFor(bugId: string, art: ArtifactRef, primaryTelemetryUrl: string): string {
+    if (art.kind === ArtifactKind.Screenshot && primaryTelemetryUrl.startsWith('data:')) {
+      return primaryTelemetryUrl;
+    }
+    return this.store.getArtifactDownloadUrl(bugId, art.artifactId);
+  }
+
+  activeImageAlt(bug: BugReport): string {
+    const active = this.activeImageArtifact();
+    if (active && active.kind !== ArtifactKind.Screenshot) {
+      return `Attached image ${active.filename} for ${bug.title}`;
+    }
+    return `Captured application frame for ${bug.title}`;
+  }
+
+  onPreviewImageLoad(event: Event): void {
+    const img = event.target as HTMLImageElement | null;
+    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      this.loadedNaturalWidth.set(img.naturalWidth);
+      this.loadedNaturalHeight.set(img.naturalHeight);
+    }
+  }
+
+  onPreviewImageError(): void {
+    this.imageLoadError.set(true);
+  }
+
+  effectiveStageWidth(telemetry: { screenshotWidth: number }): number {
+    return telemetry.screenshotWidth > 0 ? telemetry.screenshotWidth : this.loadedNaturalWidth();
+  }
+
+  effectiveStageHeight(telemetry: { screenshotHeight: number }): number {
+    return telemetry.screenshotHeight > 0 ? telemetry.screenshotHeight : this.loadedNaturalHeight();
+  }
 
   bugPriority(bug: BugReport): BugPriority {
     return resolveBugPriority(bug.priority, bug.severity);

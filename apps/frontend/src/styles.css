@@ -280,55 +280,55 @@ pre,
 }
 
 .bs-priority-p1 {
-  background-color: #fef2f2;
-  border-color: #b91c1c;
-  color: #7f1d1d;
+  background-color: #b91c1c;
+  border-color: #7f1d1d;
+  color: #ffffff;
 }
 .bs-priority-p2 {
-  background-color: #fff7ed;
-  border-color: #c2410c;
-  color: #7c2d12;
+  background-color: #c2410c;
+  border-color: #7c2d12;
+  color: #ffffff;
 }
 .bs-priority-p3 {
-  background-color: #fefce8;
-  border-color: #a16207;
-  color: #713f12;
+  background-color: #f59e0b;
+  border-color: #b45309;
+  color: #0f172a;
 }
 .bs-priority-p4 {
-  background-color: #eff6ff;
-  border-color: #1d4ed8;
-  color: #1e3a8a;
+  background-color: #1d4ed8;
+  border-color: #1e3a8a;
+  color: #ffffff;
 }
 .bs-priority-p5 {
-  background-color: #f1f5f9;
-  border-color: #475569;
-  color: #1e293b;
+  background-color: #475569;
+  border-color: #1e293b;
+  color: #ffffff;
 }
 
 :root.dark .bs-priority-p1 {
-  background-color: rgba(185, 28, 28, 0.28);
-  border-color: #f87171;
-  color: #fecaca;
+  background-color: #dc2626;
+  border-color: #fca5a5;
+  color: #ffffff;
 }
 :root.dark .bs-priority-p2 {
-  background-color: rgba(194, 65, 12, 0.28);
-  border-color: #fb923c;
-  color: #fed7aa;
+  background-color: #f97316;
+  border-color: #fed7aa;
+  color: #090b10;
 }
 :root.dark .bs-priority-p3 {
-  background-color: rgba(161, 98, 7, 0.28);
-  border-color: #facc15;
-  color: #fef08a;
+  background-color: #eab308;
+  border-color: #fef08a;
+  color: #090b10;
 }
 :root.dark .bs-priority-p4 {
-  background-color: rgba(29, 78, 216, 0.3);
-  border-color: #60a5fa;
-  color: #bfdbfe;
+  background-color: #2563eb;
+  border-color: #93c5fd;
+  color: #ffffff;
 }
 :root.dark .bs-priority-p5 {
-  background-color: rgba(71, 85, 105, 0.36);
-  border-color: #94a3b8;
-  color: #e2e8f0;
+  background-color: #64748b;
+  border-color: #cbd5e1;
+  color: #ffffff;
 }
 
 @media (forced-colors: active) {
@@ -1263,6 +1263,80 @@ dialog.bs-dialog::backdrop {
   display: block;
   inline-size: 100%;
   block-size: auto;
+}
+
+.bs-screenshot-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  min-block-size: 180px;
+  padding: 1.5rem;
+  text-align: center;
+  line-height: 1.45;
+  color: var(--bs-text-secondary);
+  background-color: var(--bs-bg-elevated);
+  border-radius: var(--bs-radius-md);
+  border: 1px dashed var(--bs-border-strong);
+}
+
+.bs-stage-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-block-start: 0.65rem;
+}
+
+.bs-attachment-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 0.6rem;
+  margin-block-start: 0.85rem;
+}
+
+.bs-attachment-thumb {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.35rem;
+  border-radius: var(--bs-radius-sm);
+  border: 2px solid var(--bs-border-subtle);
+  background-color: var(--bs-bg-elevated);
+  color: var(--bs-text-primary);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.bs-attachment-thumb:hover {
+  border-color: var(--bs-accent-border);
+}
+
+.bs-attachment-thumb[aria-pressed='true'] {
+  border-color: var(--bs-accent);
+  background-color: var(--bs-accent-bg);
+}
+
+.bs-attachment-thumb-img {
+  inline-size: 100%;
+  block-size: 68px;
+  object-fit: cover;
+  border-radius: 4px;
+  background-color: #06080d;
+  display: block;
+}
+
+.bs-attachment-thumb-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bs-marquee-bounds {

@@ -266,6 +266,59 @@ function resolveRuntimeBaseUrl(app: FastifyInstance, config: ApiConfig): string 
   return config.publicBaseUrl;
 }
 
+function resolveDashboardBaseUrl(app: FastifyInstance, config: ApiConfig): string {
+  if (config.dashboardBaseUrl) {
+    return config.dashboardBaseUrl.replace(/\/+$/, '');
+  }
+  const runtimeBaseUrl = resolveRuntimeBaseUrl(app, config).replace(/\/+$/, '');
+  if (config.isProduction) {
+    return runtimeBaseUrl;
+  }
+  // If PUBLIC_BASE_URL was explicitly set to something other than the raw loopback API port
+  // (e.g. Firebase Hosting proxy / E2E admin server), reuse it for dashboard links.
+  const addr = app.server.address();
+  const isRawApiAddress =
+    addr &&
+    typeof addr === 'object' &&
+    (() => {
+      const info = addr as AddressInfo;
+      const protocol = config.tlsCertPath && config.tlsKeyPath ? 'https' : 'http';
+      const hosts = new Set([
+        info.address === '::' || info.address === '0.0.0.0' ? '127.0.0.1' : info.address,
+        '127.0.0.1',
+        'localhost',
+      ]);
+      for (const h of hosts) {
+        if (runtimeBaseUrl === `${protocol}://${h}:${info.port}`) {
+          return true;
+        }
+      }
+      return false;
+    })();
+  if (!isRawApiAddress) {
+    return runtimeBaseUrl;
+  }
+  // Local dev fallback: prefer matching local admin frontend origin (e.g. :4300).
+  const preferredProtocol = config.tlsCertPath && config.tlsKeyPath ? 'https:' : 'http:';
+  const matchedOrigin =
+    config.adminAllowedOrigins.find((o) => {
+      try {
+        const u = new URL(o);
+        return u.protocol === preferredProtocol && u.port === '4300';
+      } catch {
+        return false;
+      }
+    }) ??
+    config.adminAllowedOrigins.find((o) => {
+      try {
+        return new URL(o).protocol === preferredProtocol;
+      } catch {
+        return false;
+      }
+    });
+  return (matchedOrigin ?? runtimeBaseUrl).replace(/\/+$/, '');
+}
+
 export async function createApp(options: CreateAppOptions = {}): Promise<FastifyInstance> {
   const baseConfig = loadConfig();
   const config: ApiConfig = {
@@ -732,6 +785,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       project,
       request.body,
       resolveRuntimeBaseUrl(app, config),
+      resolveDashboardBaseUrl(app, config),
     );
     return reply.code(201).send(result);
   });

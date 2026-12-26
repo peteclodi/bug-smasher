@@ -484,6 +484,8 @@ describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () =
     expect(ingestRes.headers.get('access-control-allow-origin')).toBe('https://studio.example.com');
     const ingestData = (await ingestRes.json()) as IngestBugResponse;
     expect(ingestData.uploadGrants).toHaveLength(2);
+    expect(ingestData.dashboardUrl).toBeDefined();
+    expect(ingestData.dashboardUrl).toMatch(new RegExp(`/bugs/${ingestData.bugId}$`));
 
     // Step 2: Upload both artifacts via signed local upload URLs
     const pngGrant = ingestData.uploadGrants.find((g) => g.artifactId === 'art_png')!;

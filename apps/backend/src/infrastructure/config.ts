@@ -23,6 +23,7 @@ export interface ApiConfig {
   host: string;
   port: number;
   publicBaseUrl: string;
+  dashboardBaseUrl?: string;
   cookieSecure: boolean;
   tlsCertPath?: string;
   tlsKeyPath?: string;
@@ -159,6 +160,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       ? `https://${firestoreProjectId}.web.app`
       : `${hasTls ? 'https' : 'http'}://${host}:${port}`;
   const publicBaseUrl = (env.PUBLIC_BASE_URL?.trim() || fallbackBaseUrl).replace(/\/+$/, '');
+  const dashboardBaseUrl = env.DASHBOARD_BASE_URL?.trim().replace(/\/+$/, '') || undefined;
 
   const sessionSecret = resolveRequiredSecret(env, 'SESSION_SECRET', isProduction);
   const uploadTokenSecret = resolveRequiredSecret(env, 'UPLOAD_TOKEN_SECRET', isProduction);
@@ -211,6 +213,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     host,
     port,
     publicBaseUrl,
+    dashboardBaseUrl,
     cookieSecure,
     tlsCertPath,
     tlsKeyPath,

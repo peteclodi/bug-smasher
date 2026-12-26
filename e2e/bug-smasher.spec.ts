@@ -220,6 +220,28 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     await expect(page.locator('bug-smasher-widget [data-badge="wasm"]')).toHaveText('WASM: 1');
 
+    // No user capture toggles and no inline preview in the widget
+    await expect(page.locator('bug-smasher-widget input[type="checkbox"]')).toHaveCount(0);
+    await expect(page.locator('bug-smasher-widget .bs-preview')).toHaveCount(0);
+
+    // Project-type-aware mode labels on Gravitation 3D/WASM host
+    await expect(page.locator('bug-smasher-widget [data-mode="full_viewport"]')).toContainText(
+      'Full Frame',
+    );
+    await expect(page.locator('bug-smasher-widget [data-mode="pick_object"]')).toContainText(
+      'Pick 3D / HUD',
+    );
+    await expect(page.locator('bug-smasher-widget [data-mode="group_marquee"]')).toContainText(
+      'Box Select',
+    );
+
+    // P1–P5 radiogroup sits ABOVE the Title input
+    const priorityBox = await page.locator('bug-smasher-widget [role="radiogroup"]').boundingBox();
+    const titleBox = await page.locator('bug-smasher-widget #bs-title-input').boundingBox();
+    expect(priorityBox).not.toBeNull();
+    expect(titleBox).not.toBeNull();
+    expect(priorityBox!.y + priorityBox!.height).toBeLessThanOrEqual(titleBox!.y + 2);
+
     await page.locator('bug-smasher-widget [data-mode="pick_object"]').click();
     await expect(dialogLocator).toBeHidden();
 
@@ -231,6 +253,18 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       'Objects: 1',
     );
     await expect(page.locator('bug-smasher-widget [data-badge="wasm"]')).toHaveText('WASM: 1');
+
+    // Attach an extra valid PNG via hidden file input backing the dropzone
+    const extraPngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    await page.locator('bug-smasher-widget [data-testid="bs-image-file-input"]').setInputFiles({
+      name: 'extra-proof.png',
+      mimeType: 'image/png',
+      buffer: extraPngBuffer,
+    });
+    await expect(page.locator('bug-smasher-widget [data-badge="images"]')).toHaveText('Images: 1');
 
     await page
       .locator('bug-smasher-widget #bs-title-input')
@@ -245,10 +279,20 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await expect(dialogLocator).toBeHidden();
     const toastLocator = page.locator('bug-smasher-widget .bs-toast');
     await expect(toastLocator).toBeVisible();
-    await expect(toastLocator).toHaveText(/^Submitted! Bug ID: /);
-    const singleStatusText = (await toastLocator.textContent()) ?? '';
+    await expect(toastLocator).toContainText('Submitted! Bug ID: ');
+    const toastTextEl = page.locator('bug-smasher-widget .bs-toast-text');
+    const singleStatusText = (await toastTextEl.textContent()) ?? '';
     singlePickBugId = singleStatusText.replace('Submitted! Bug ID:', '').trim();
     expect(singlePickBugId.length).toBeGreaterThan(4);
+
+    // Verify env-aware View Bug & Dashboard links inside bottom toast
+    await expect(
+      page.locator('bug-smasher-widget [data-testid="bs-toast-detail-link"]'),
+    ).toHaveAttribute('href', `${cluster.adminUrl}/bugs/${singlePickBugId}`);
+    await expect(
+      page.locator('bug-smasher-widget [data-testid="bs-toast-queue-link"]'),
+    ).toHaveAttribute('href', `${cluster.adminUrl}/bugs`);
+
     await expect(page.getByTestId('demo-submitted-bug-id')).toHaveText(
       `Last Bug: ${singlePickBugId}`,
     );
@@ -294,8 +338,8 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     await expect(dialogLocator).toBeHidden();
     await expect(toastLocator).toBeVisible();
-    await expect(toastLocator).toHaveText(/^Submitted! Bug ID: /);
-    const marqueeStatusText = (await toastLocator.textContent()) ?? '';
+    await expect(toastTextEl).toHaveText(/^Submitted! Bug ID: /);
+    const marqueeStatusText = (await toastTextEl.textContent()) ?? '';
     marqueeGroupBugId = marqueeStatusText.replace('Submitted! Bug ID:', '').trim();
     expect(marqueeGroupBugId.length).toBeGreaterThan(4);
     expect(marqueeGroupBugId).not.toBe(singlePickBugId);
@@ -345,6 +389,33 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       'Orbiter Alpha NaN trajectory panic',
     );
     await expect(page.getByTestId('screenshot-stage')).toBeVisible();
+
+    // Verify auto-captured screenshot renders cleanly AND attachment gallery previews extra-proof.png
+    const primaryImg = page.getByTestId('active-preview-img');
+    await expect
+      .poll(async () =>
+        primaryImg.evaluate((el) => {
+          const img = el as HTMLImageElement;
+          return img.complete && img.naturalWidth > 0;
+        }),
+      )
+      .toBe(true);
+    await expect(page.getByTestId('attachment-gallery')).toBeVisible();
+    const extraThumb = page.locator('[data-testid^="gallery-thumb-"]', {
+      hasText: 'extra-proof.png',
+    });
+    await expect(extraThumb).toBeVisible();
+    await extraThumb.click();
+    await expect
+      .poll(async () =>
+        primaryImg.evaluate((el) => {
+          const img = el as HTMLImageElement;
+          return img.complete && img.naturalWidth > 0;
+        }),
+      )
+      .toBe(true);
+    // Switch back to primary screenshot for overlay inspection
+    await page.locator('[data-testid^="gallery-thumb-"]', { hasText: 'screenshot.png' }).click();
 
     // Click captured 3D Canvas object overlay box and verify sanitized attributes
     const canvasOverlayBox = page.getByTestId('overlay-box-scene3d:orbiter-alpha');
@@ -852,6 +923,14 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
       'DOM + CSS',
     );
     await expect(page.locator('bug-smasher-widget [data-badge="wasm"]')).toBeHidden();
+    await expect(page.locator('bug-smasher-widget [data-mode="full_viewport"]')).toContainText(
+      'Full Page',
+    );
+    await expect(page.locator('bug-smasher-widget [data-mode="pick_object"]')).toContainText(
+      'Pick Element',
+    );
+    await expect(page.locator('bug-smasher-widget input[type="checkbox"]')).toHaveCount(0);
+    await expect(page.locator('bug-smasher-widget .bs-preview')).toHaveCount(0);
 
     await page
       .locator('bug-smasher-widget #bs-title-input')
@@ -865,10 +944,15 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     await expect(dialog).toBeHidden();
     const toast = page.locator('bug-smasher-widget .bs-toast');
+    const toastTextEl = page.locator('bug-smasher-widget .bs-toast-text');
     await expect(toast).toBeVisible();
-    await expect(toast).toHaveText(/^Submitted! Bug ID: /);
-    const toastText = (await toast.textContent()) ?? '';
+    await expect(toastTextEl).toHaveText(/^Submitted! Bug ID: /);
+    const toastText = (await toastTextEl.textContent()) ?? '';
     const selfBugId = toastText.replace('Submitted! Bug ID:', '').trim();
+
+    await expect(
+      page.locator('bug-smasher-widget [data-testid="bs-toast-detail-link"]'),
+    ).toHaveAttribute('href', `${cluster.adminUrl}/bugs/${selfBugId}`);
 
     await expect(page.getByTestId(`bug-row-${selfBugId}`)).toContainText(
       'Self-dogfooded admin filter spacing tweak',

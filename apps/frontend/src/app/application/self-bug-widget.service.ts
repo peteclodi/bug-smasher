@@ -71,6 +71,7 @@ export class SelfBugWidgetService {
 
       const mounted = mountBugSmasherWidget({
         endpoint: window.location.origin,
+        dashboardUrl: window.location.origin,
         projectId: payload.projectId,
         ingestKey: payload.ingestKey,
         corner: WidgetCorner.BottomRight,
