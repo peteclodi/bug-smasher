@@ -236,7 +236,7 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     );
 
     // P1–P5 radiogroup sits ABOVE the Title input
-    const priorityBox = await page.locator('bug-smasher-widget [role="radiogroup"]').boundingBox();
+    const priorityBox = await page.locator('bug-smasher-widget .bs-priority-group').boundingBox();
     const titleBox = await page.locator('bug-smasher-widget #bs-title-input').boundingBox();
     expect(priorityBox).not.toBeNull();
     expect(titleBox).not.toBeNull();
@@ -1017,25 +1017,23 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     );
     expect(overlaps).toBe(false);
 
-    // Open hamburger drawer & verify in-flow Theme panel stays inside the 412px viewport
+    // Open hamburger drawer & verify Settings link exists while Theme Switcher is NOT in sidebar
     await page.getByTestId('mobile-nav-open-btn').click();
     await expect(page.locator('#mobile-nav-drawer')).toHaveAttribute('open', '');
-    await page.getByTestId('theme-switcher-toggle').click();
-    const themePanel = page.getByTestId('theme-switcher-panel');
-    await expect(themePanel).toBeVisible();
-    const themePanelBox = await themePanel.boundingBox();
-    expect(themePanelBox).not.toBeNull();
-    expect(themePanelBox!.x).toBeGreaterThanOrEqual(0);
-    expect(themePanelBox!.x + themePanelBox!.width).toBeLessThanOrEqual(412 + 1);
-    await page.getByTestId('theme-switcher-close').click();
+    await page.waitForFunction(
+      () => (document.querySelector('.bs-nav-drawer-scroller')?.scrollLeft ?? 999) < 2,
+    );
+    await expect(page.getByTestId('theme-switcher-toggle')).toHaveCount(0);
+    await expect(page.getByTestId('nav-settings')).toBeVisible();
     await page.getByTestId('mobile-nav-close-btn').click();
     await expect(page.locator('#mobile-nav-drawer')).not.toHaveAttribute('open', '');
 
-    // Open mobile navigation drawer & navigate to Projects, MCP Console, and Users
+    // Open mobile navigation drawer & navigate to Projects, MCP Console, Users, and Settings
     const navSections: Array<{ testId: string; expectTestId: string; label: string }> = [
       { testId: 'nav-projects', expectTestId: 'generated-snippet-code', label: 'mobile /projects' },
       { testId: 'nav-mcp', expectTestId: 'mcp-endpoint-badge', label: 'mobile /mcp' },
       { testId: 'nav-users', expectTestId: 'users-table', label: 'mobile /users' },
+      { testId: 'nav-settings', expectTestId: 'theme-switcher-inline', label: 'mobile /settings' },
     ];
     for (const section of navSections) {
       await page.getByTestId('mobile-nav-open-btn').click();
@@ -1403,11 +1401,8 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('local-diagnostics-drawer')).toBeHidden();
 
-    // Theme switcher panel: Esc closes
-    await page.getByTestId('theme-switcher-toggle').click();
-    await expect(page.getByTestId('theme-switcher-panel')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('theme-switcher-panel')).toBeHidden();
+    // Theme Switcher is NOT rendered outside Settings (bug_8a9712dd7dd046a3)
+    await expect(page.getByTestId('theme-switcher-toggle')).toHaveCount(0);
 
     // /users audit
     await page.getByTestId('nav-users').click();
@@ -1416,14 +1411,81 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await auditA11y('/users', 'dark');
     await auditA11y('/users', 'light');
 
-    // Widget Ctrl+Enter submits and Esc closes without submitting
+    // /settings audit + inline theme switcher (bug_8a9712dd7dd046a3)
+    await page.getByTestId('nav-settings').click();
+    await expect(page.getByTestId('theme-switcher-inline')).toBeVisible();
+    await expect(page).toHaveTitle('Settings | Bug Smasher');
+    await auditA11y('/settings', 'dark');
+    await auditA11y('/settings', 'light');
+    await page.getByTestId('theme-mode-light').click();
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
+    await page.getByTestId('theme-mode-dark').click();
+    await expect(page.locator('html')).toHaveClass(/dark/);
+
+    // Draggable Debug Logs pill (bug_7dfe176690bc403d)
+    const pill = page.getByTestId('local-diagnostics-toggle');
+    const beforeBox = await pill.boundingBox();
+    expect(beforeBox).not.toBeNull();
+    await page.mouse.move(
+      beforeBox!.x + beforeBox!.width / 2,
+      beforeBox!.y + beforeBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      beforeBox!.x + beforeBox!.width / 2 + 180,
+      beforeBox!.y + beforeBox!.height / 2 - 120,
+      {
+        steps: 8,
+      },
+    );
+    await page.mouse.up();
+    await expect(page.getByTestId('local-diagnostics-drawer')).toBeHidden();
+    const afterBox = await pill.boundingBox();
+    expect(afterBox!.x - beforeBox!.x).toBeGreaterThan(100);
+    expect(beforeBox!.y - afterBox!.y).toBeGreaterThan(60);
+
+    // Reset button position from Settings
+    await page.getByTestId('settings-reset-diag-pos-btn').click();
+    const resetBox = await pill.boundingBox();
+    expect(Math.abs(resetBox!.x - beforeBox!.x)).toBeLessThan(10);
+
+    // Ad hoc Feature Report creation directly in Bug Smasher Admin
+    await page.getByTestId('nav-bugs').click();
+    await page.getByTestId('open-create-report-btn').click();
+    await expect(page.getByTestId('create-report-dialog')).toHaveAttribute('open', '');
+    await expect(page.getByTestId('adhoc-source-badge')).toContainText('Admin App');
+    await auditA11y('create-report-dialog', 'dark');
+    await auditA11y('create-report-dialog', 'light');
+    await page.getByTestId('adhoc-type-feature').click();
+    await expect(page.getByTestId('adhoc-priority-p1')).toContainText('Must-Have');
+    await page.getByTestId('adhoc-title-input').fill('Ad hoc admin feature request');
+    // Plain Enter in Title does NOT submit
+    await page.getByTestId('adhoc-title-input').press('Enter');
+    await expect(page.getByTestId('create-report-dialog')).toHaveAttribute('open', '');
+    await page.getByTestId('adhoc-description-input').fill('Created directly in Admin App.');
+    await page.getByTestId('adhoc-description-input').press('Control+Enter');
+    await expect(page.getByTestId('create-report-dialog')).toBeHidden();
+    await expect(page.getByTestId('report-created-banner')).toContainText(
+      'Ad hoc admin feature request',
+    );
+    await expect(page.getByTestId('bug-queue-table')).toContainText('Feature');
+    await expect(page.getByTestId('bug-queue-table')).toContainText('Admin App');
+
+    // Widget Feature mode, plain Enter safeguard, and Ctrl+Enter submit
     await page.locator('bug-smasher-widget .bs-trigger').click();
     await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toHaveAttribute('open', '');
     await page.keyboard.press('Escape');
     await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();
 
     await page.locator('bug-smasher-widget .bs-trigger').click();
-    await page.locator('bug-smasher-widget #bs-title-input').fill('Self widget Ctrl+Enter test');
+    await page.locator('bug-smasher-widget [data-testid="bs-type-feature"]').click();
+    await expect(
+      page.locator('bug-smasher-widget [data-priority="p1"] .bs-priority-name'),
+    ).toHaveText('Must-Have');
+    await expect(page.locator('bug-smasher-widget [data-badge="logs"]')).toBeHidden();
+    await page.locator('bug-smasher-widget #bs-title-input').fill('Widget feature plain enter');
+    await page.locator('bug-smasher-widget #bs-title-input').press('Enter');
+    await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toHaveAttribute('open', '');
     await page.locator('bug-smasher-widget #bs-description-input').fill('Submitted from keyboard');
     await page.locator('bug-smasher-widget #bs-description-input').press('Control+Enter');
     await expect(page.locator('bug-smasher-widget dialog.bs-dialog')).toBeHidden();

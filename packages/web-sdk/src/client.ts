@@ -14,6 +14,8 @@ import {
   priorityToSeverity,
   redactPii,
   redactUrl,
+  ReportSource,
+  ReportType,
   resolveBugPriority,
   validateMagicBytes,
 } from '@bug-smasher/shared';
@@ -261,6 +263,8 @@ export interface BugSmasherClientConfig {
 export interface SubmitBugInput {
   title: string;
   description: string;
+  reportType?: ReportType;
+  reportSource?: ReportSource;
   severity?: BugSeverity;
   priority?: BugPriority;
   captureTarget?: CaptureTarget;
@@ -549,10 +553,18 @@ export class BugSmasherClient {
     }
     const description = redactPii(input.description.trim()).slice(0, 32768);
 
+    const reportType = input.reportType ?? ReportType.Bug;
+    const reportSource = input.reportSource ?? ReportSource.Widget;
+    const isFeature = reportType === ReportType.Feature;
+
     const includeScreenshot = input.includeScreenshot ?? true;
-    const includeAppLogs = input.includeAppLogs ?? this.captureConsoleEnabled;
-    const includeNetworkLogs = input.includeNetworkLogs ?? this.captureNetworkEnabled;
-    const includeWasmDiagnostics = input.includeWasmDiagnostics ?? this.captureWasmEnabled;
+    const includeAppLogs = isFeature ? false : (input.includeAppLogs ?? this.captureConsoleEnabled);
+    const includeNetworkLogs = isFeature
+      ? false
+      : (input.includeNetworkLogs ?? this.captureNetworkEnabled);
+    const includeWasmDiagnostics = isFeature
+      ? false
+      : (input.includeWasmDiagnostics ?? this.captureWasmEnabled);
     const priority: BugPriority = resolveBugPriority(input.priority, input.severity);
     const severity: BugSeverity = input.severity ?? priorityToSeverity(priority);
 
@@ -677,6 +689,8 @@ export class BugSmasherClient {
 
       const payload: IngestBugRequest = {
         projectId: this.projectId,
+        reportType,
+        reportSource,
         title,
         description,
         severity,

@@ -13,7 +13,6 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AdminStore } from '../../application/admin.store';
 import { AdminRoute } from '../../domain/view-models';
 import { HlmBadgeDirective, HlmBadgeVariant, HlmButtonDirective, HlmButtonVariant } from '../helm';
-import { ThemeSwitcherComponent } from './theme-switcher.component';
 
 const COMPACT_MEDIA_QUERY = '(max-width: 959px)';
 
@@ -26,7 +25,6 @@ const COMPACT_MEDIA_QUERY = '(max-width: 959px)';
     RouterLinkActive,
     HlmButtonDirective,
     HlmBadgeDirective,
-    ThemeSwitcherComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -177,11 +175,36 @@ const COMPACT_MEDIA_QUERY = '(max-width: 959px)';
             }
           </a>
         }
+        <a
+          class="bs-nav-link"
+          [routerLink]="['/', routes.Settings]"
+          routerLinkActive="bs-active"
+          ariaCurrentWhenActive="page"
+          data-testid="nav-settings"
+          (click)="onNavClick()"
+        >
+          <span class="inline-flex items-center gap-2">
+            <svg
+              class="size-4 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path
+                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
+              />
+            </svg>
+            <span>Settings</span>
+          </span>
+        </a>
       </nav>
 
       <div class="bs-sidebar-footer">
-        <bs-theme-switcher />
-
         @if (store.sessionUser(); as user) {
           <div class="bs-user-card" data-testid="session-user-card">
             <div class="bs-user-name">{{ user.displayName }}</div>

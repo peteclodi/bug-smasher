@@ -16,16 +16,20 @@ import {
   ArtifactMimeType,
   type ArtifactRef,
   type BoundingBox,
-  BUG_PRIORITY_META,
   BUG_PRIORITY_ORDER,
   BugPriority,
   type BugReport,
   BugStatus,
   CommentAuthorType,
+  getPriorityMeta,
   LogLevel,
   redactHeaders,
   redactUrl,
+  ReportSource,
+  ReportType,
   resolveBugPriority,
+  resolveReportSource,
+  resolveReportType,
   sanitizeAttributes,
 } from '@bug-smasher/shared';
 import { AdminStore } from '../../application/admin.store';
@@ -63,6 +67,17 @@ interface KeyValuePair {
             <a [routerLink]="['/', routes.Bugs]" class="bs-mono bs-text-sm bs-back-link">
               &larr; Back to Bug Queue
             </a>
+            <span
+              class="bs-badge"
+              [class.bs-badge-feature]="bugReportType(bug) === reportTypes.Feature"
+              [class.bs-badge-bug]="bugReportType(bug) === reportTypes.Bug"
+              data-testid="detail-report-type-badge"
+            >
+              {{ bugReportType(bug) === reportTypes.Feature ? 'Feature' : 'Bug' }}
+            </span>
+            <span class="bs-badge bs-badge-source" data-testid="detail-report-source-badge">
+              Source: {{ formatSourceLabel(bugReportSource(bug)) }}
+            </span>
             <span class="bs-badge">{{ bug.id }}</span>
             <span class="bs-badge bs-badge-info">{{ bug.platform }}</span>
             @if ((bug.wasmDiagnostics?.panicCount ?? 0) > 0) {
@@ -84,7 +99,7 @@ interface KeyValuePair {
           <div class="bs-field">
             <div class="bs-row-between bs-gap-sm">
               <label class="bs-label" for="detail-priority">Priority (P1–P5)</label>
-              <bs-priority-badge [priority]="bugPriority(bug)" />
+              <bs-priority-badge [priority]="bugPriority(bug)" [reportType]="bugReportType(bug)" />
             </div>
             <select
               id="detail-priority"
@@ -95,11 +110,11 @@ interface KeyValuePair {
               (ngModelChange)="onPriorityChange(bug.id, $event)"
             >
               @for (prio of priorities; track prio) {
-                <option [value]="prio">{{ priorityOptionLabel(prio) }}</option>
+                <option [value]="prio">{{ priorityOptionLabel(prio, bugReportType(bug)) }}</option>
               }
             </select>
             <span class="bs-text-xs bs-muted bs-triage-desc">{{
-              priorityDescription(bugPriority(bug))
+              priorityDescription(bugPriority(bug), bugReportType(bug))
             }}</span>
           </div>
 
@@ -199,7 +214,9 @@ interface KeyValuePair {
                   {{
                     imageLoadError()
                       ? 'Image preview could not be loaded.'
-                      : 'No screenshot or image preview attached to this report.'
+                      : bugReportSource(bug) === reportSources.AdminApp
+                        ? 'Created directly in Bug Smasher Admin (no live host DOM capture).'
+                        : 'No screenshot or image preview attached to this report.'
                   }}
                 </span>
                 @if (activeImageArtifact(); as activeArt) {
@@ -400,6 +417,16 @@ interface KeyValuePair {
 
                   <h3 class="bs-card-title bs-mt-sm">Environment Metadata</h3>
                   <dl class="bs-kv-list">
+                    <dt>Type</dt>
+                    <dd>
+                      {{
+                        bugReportType(bug) === reportTypes.Feature
+                          ? 'Feature Request'
+                          : 'Bug Report'
+                      }}
+                    </dd>
+                    <dt>Source</dt>
+                    <dd>{{ formatSourceLabel(bugReportSource(bug)) }}</dd>
                     <dt>Platform</dt>
                     <dd>{{ bug.environment.platform }}</dd>
                     <dt>App Version</dt>
@@ -754,6 +781,8 @@ export class BugDetailPageComponent implements OnInit {
 
   readonly routes = AdminRoute;
   readonly tabs = InspectorTab;
+  readonly reportTypes = ReportType;
+  readonly reportSources = ReportSource;
   readonly allOption = FilterAllOption.All;
   readonly authorTypes = CommentAuthorType;
   readonly draftComment = signal<string>('');
@@ -917,13 +946,35 @@ export class BugDetailPageComponent implements OnInit {
     return resolveBugPriority(bug.priority, bug.severity);
   }
 
-  priorityOptionLabel(prio: BugPriority): string {
-    const meta = BUG_PRIORITY_META[prio];
+  bugReportType(bug: BugReport): ReportType {
+    return resolveReportType(bug.reportType);
+  }
+
+  bugReportSource(bug: BugReport): ReportSource {
+    return resolveReportSource(bug.reportSource);
+  }
+
+  formatSourceLabel(source: ReportSource): string {
+    switch (source) {
+      case ReportSource.AdminApp:
+        return 'Admin App';
+      case ReportSource.NativeSdk:
+        return 'Native SDK';
+      case ReportSource.Api:
+        return 'API';
+      case ReportSource.Widget:
+      default:
+        return 'Widget';
+    }
+  }
+
+  priorityOptionLabel(prio: BugPriority, reportType: ReportType = ReportType.Bug): string {
+    const meta = getPriorityMeta(prio, reportType);
     return `${meta.code} · ${meta.label}`;
   }
 
-  priorityDescription(prio: BugPriority): string {
-    return BUG_PRIORITY_META[prio].description;
+  priorityDescription(prio: BugPriority, reportType: ReportType = ReportType.Bug): string {
+    return getPriorityMeta(prio, reportType).description;
   }
 
   ngOnInit(): void {

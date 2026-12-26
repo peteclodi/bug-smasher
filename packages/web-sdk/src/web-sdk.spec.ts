@@ -11,6 +11,8 @@ import {
   CanvasContextKind,
   CaptureTargetKind,
   LogLevel,
+  ReportSource,
+  ReportType,
   WidgetCorner,
   WidgetTheme,
   validateMagicBytes,
@@ -813,7 +815,9 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
 
     await mounted.element.open();
     const shadow = mounted.element.shadowRoot;
-    const radios = Array.from(shadow?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? []);
+    const radios = Array.from(
+      shadow?.querySelectorAll<HTMLButtonElement>('.bs-priority-group [role="radio"]') ?? [],
+    );
     expect(radios).toHaveLength(5);
     expect(mounted.element.getPriority()).toBe(BugPriority.P3);
 
@@ -1237,5 +1241,118 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
     const first = calls.find((c) => c.text === 'First line')!;
     const second = calls.find((c) => c.text === 'Second line')!;
     expect(second.y).toBeGreaterThan(first.y);
+  });
+
+  it('supports Feature report mode with adjusted P1–P5 labels, limited telemetry, unified discardable items list, no P* heading, and Title Enter safeguard', async () => {
+    let submittedPayload: IngestBugRequest | null = null;
+    const mockFetch = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/ingest/bugs')) {
+        submittedPayload = JSON.parse(String(init?.body)) as IngestBugRequest;
+        return new Response(
+          JSON.stringify({
+            bugId: 'feat_001',
+            status: BugStatus.Open,
+            createdAt: '2026-12-26T00:00:00.000Z',
+            uploadGrants: [],
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://api.bugsmasher.test',
+      ingestKey: 'bsk_live_feature_key',
+      captureConsole: true,
+      captureNetwork: true,
+      captureWasm: true,
+      fetchImpl: mockFetch,
+    });
+
+    try {
+      await mounted.element.open();
+      const shadow = mounted.element.shadowRoot!;
+
+      // No visible heading above P1-P5 buttons; radiogroup has aria-label
+      expect(shadow.querySelector('#bs-priority-label')).toBeNull();
+      expect(shadow.querySelector('.bs-priority-group')?.getAttribute('aria-label')).toBe(
+        'Priority level',
+      );
+
+      // Add two selected objects and verify unified discardable list below picker
+      mounted.element.setCaptureTarget({
+        kind: CaptureTargetKind.MarqueeGroup,
+        objects: [
+          {
+            id: 'obj-1',
+            kind: CaptureTargetKind.DomElement,
+            label: 'Header Nav',
+            tagName: 'nav',
+            attributes: {},
+          },
+          {
+            id: 'obj-2',
+            kind: CaptureTargetKind.DomElement,
+            label: 'Save Button',
+            tagName: 'button',
+            attributes: {},
+          },
+        ],
+      });
+      expect(shadow.querySelectorAll('[data-testid="bs-selected-object-chip"]')).toHaveLength(2);
+      shadow.querySelector<HTMLButtonElement>('[data-testid="bs-remove-object-btn"]')!.click();
+      expect(shadow.querySelectorAll('[data-testid="bs-selected-object-chip"]')).toHaveLength(1);
+      shadow.querySelector<HTMLButtonElement>('[data-testid="bs-remove-object-btn"]')!.click();
+      expect(shadow.querySelectorAll('[data-testid="bs-selected-object-chip"]')).toHaveLength(0);
+      expect(mounted.element.getCaptureMode()).toBe(WidgetCaptureMode.FullViewport);
+
+      // Switch to Feature mode -> P1–P5 labels update and log/network badges hide
+      shadow.querySelector<HTMLButtonElement>('[data-testid="bs-type-feature"]')!.click();
+      expect(mounted.element.getReportType()).toBe(ReportType.Feature);
+      expect(shadow.querySelector('[data-priority="p1"] .bs-priority-name')?.textContent).toBe(
+        'Must-Have',
+      );
+      expect(shadow.querySelector('[data-priority="p5"] .bs-priority-name')?.textContent).toBe(
+        'Idea',
+      );
+      expect(shadow.querySelector<HTMLElement>('[data-badge="logs"]')?.hidden).toBe(true);
+      expect(shadow.querySelector<HTMLElement>('[data-badge="network"]')?.hidden).toBe(true);
+      expect(shadow.querySelector<HTMLElement>('[data-badge="feature_scope"]')?.hidden).toBe(false);
+
+      // Plain Enter inside Title must do NOTHING
+      const titleInput = shadow.querySelector<HTMLInputElement>('#bs-title-input')!;
+      titleInput.value = 'Dark mode schedule toggle';
+      const plainEnterEvent = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      });
+      titleInput.dispatchEvent(plainEnterEvent);
+      expect(plainEnterEvent.defaultPrevented).toBe(true);
+      expect(mockFetch).not.toHaveBeenCalled();
+
+      // Ctrl+Enter inside Title submits Feature report with zero debug telemetry
+      titleInput.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(submittedPayload).not.toBeNull();
+      });
+      const payload = submittedPayload!;
+      expect(payload.reportType).toBe(ReportType.Feature);
+      expect(payload.reportSource).toBe(ReportSource.Widget);
+      expect(payload.appLogs).toBeUndefined();
+      expect(payload.networkLogs).toBeUndefined();
+      expect(payload.wasmDiagnostics).toBeUndefined();
+    } finally {
+      mounted.destroy();
+    }
   });
 });

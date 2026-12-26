@@ -15,7 +15,10 @@ import {
   Permission,
   priorityToSeverity,
   type Project,
+  ReportType,
   resolveBugPriority,
+  resolveReportSource,
+  resolveReportType,
   type UserRecord,
   UserRole,
   UserStatus,
@@ -35,6 +38,7 @@ import {
   type AdminSessionUser,
   type BugFilterCriteria,
   type BugTelemetryBundle,
+  type CreateAdHocReportInput,
   type CreatedMcpKeySecret,
   type CreateProjectInput,
   FilterAllOption,
@@ -97,6 +101,16 @@ export class AdminStore {
   );
   readonly canTriageBugs = computed<boolean>(() => this.hasPermission(Permission.BugsTriage));
   readonly canCommentBugs = computed<boolean>(() => this.hasPermission(Permission.BugsComment));
+  readonly canCreateBugs = computed<boolean>(() => this.hasPermission(Permission.BugsCreate));
+
+  // Ad hoc report creation state
+  readonly reportCreateBusy = signal<boolean>(false);
+  readonly reportCreateError = signal<string | null>(null);
+  readonly reportCreateNotice = signal<{
+    bugId: string;
+    reportType: ReportType;
+    title: string;
+  } | null>(null);
 
   // Users & Access Requests Signals
   readonly users = signal<UserRecord[]>([]);
@@ -164,6 +178,8 @@ export class AdminStore {
   // Bug Queue & Filtering Signals
   readonly filters = signal<BugFilterCriteria>({
     projectId: '',
+    reportType: FilterAllOption.All,
+    reportSource: FilterAllOption.All,
     platform: FilterAllOption.All,
     status: FilterAllOption.All,
     severity: FilterAllOption.All,
@@ -184,6 +200,8 @@ export class AdminStore {
       const projectId = params.slice('project:'.length);
       return this.bugsPort.listBugs({
         projectId,
+        reportType: FilterAllOption.All,
+        reportSource: FilterAllOption.All,
         platform: FilterAllOption.All,
         status: FilterAllOption.All,
         severity: FilterAllOption.All,
@@ -208,6 +226,18 @@ export class AdminStore {
 
     return list.filter((bug) => {
       if (criteria.projectId && bug.projectId !== criteria.projectId) {
+        return false;
+      }
+      if (
+        criteria.reportType !== FilterAllOption.All &&
+        resolveReportType(bug.reportType) !== criteria.reportType
+      ) {
+        return false;
+      }
+      if (
+        criteria.reportSource !== FilterAllOption.All &&
+        resolveReportSource(bug.reportSource) !== criteria.reportSource
+      ) {
         return false;
       }
       if (criteria.platform !== FilterAllOption.All && bug.platform !== criteria.platform) {
@@ -547,6 +577,8 @@ export class AdminStore {
   resetFilters(): void {
     this.filters.set({
       projectId: '',
+      reportType: FilterAllOption.All,
+      reportSource: FilterAllOption.All,
       platform: FilterAllOption.All,
       status: FilterAllOption.All,
       severity: FilterAllOption.All,
@@ -554,6 +586,32 @@ export class AdminStore {
       wasmFilter: WasmFilterMode.All,
       query: '',
     });
+  }
+
+  dismissReportCreateNotice(): void {
+    this.reportCreateNotice.set(null);
+  }
+
+  async createAdHocReport(input: CreateAdHocReportInput): Promise<BugReport | null> {
+    this.reportCreateBusy.set(true);
+    this.reportCreateError.set(null);
+    try {
+      const created = await this.bugsPort.createAdHocReport(input);
+      this.bugsResource.update((list) => [created, ...list.filter((b) => b.id !== created.id)]);
+      this.reportCreateNotice.set({
+        bugId: created.id,
+        reportType: resolveReportType(created.reportType),
+        title: created.title,
+      });
+      return created;
+    } catch (err: unknown) {
+      this.reportCreateError.set(
+        err instanceof Error ? err.message : 'Unable to create report. Please try again.',
+      );
+      return null;
+    } finally {
+      this.reportCreateBusy.set(false);
+    }
   }
 
   async openBugDetail(bugId: string): Promise<void> {

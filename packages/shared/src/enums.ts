@@ -22,6 +22,18 @@ export enum BugPriority {
   P5 = 'p5',
 }
 
+export enum ReportType {
+  Bug = 'bug',
+  Feature = 'feature',
+}
+
+export enum ReportSource {
+  Widget = 'widget',
+  AdminApp = 'admin_app',
+  NativeSdk = 'native_sdk',
+  Api = 'api',
+}
+
 export enum PriorityShape {
   Octagon = 'octagon',
   Triangle = 'triangle',
@@ -153,6 +165,7 @@ export enum UserStatus {
 
 export enum Permission {
   BugsRead = 'bugs:read',
+  BugsCreate = 'bugs:create',
   BugsTriage = 'bugs:triage',
   BugsComment = 'bugs:comment',
   ProjectsRead = 'projects:read',

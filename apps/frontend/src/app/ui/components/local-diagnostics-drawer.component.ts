@@ -3,6 +3,7 @@ import {
   Component,
   type ElementRef,
   inject,
+  signal,
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -26,43 +27,72 @@ import { hasOpenModalDialog, isPlainEscape } from '../keyboard-shortcuts';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '(document:keydown)': 'onDocumentKeydown($event)',
+    '(window:resize)': 'onWindowResize()',
   },
   template: `
-    <button
-      #toggleBtn
-      id="local-diag-toggle-btn"
-      type="button"
-      class="bs-diag-pill"
-      aria-label="Local Diagnostic Logs"
-      data-testid="local-diagnostics-toggle"
-      [attr.aria-expanded]="diagnostics.drawerOpen()"
-      aria-controls="bs-local-diagnostics-panel"
-      (click)="diagnostics.toggleDrawer()"
-    >
-      <svg
-        class="size-3.5 shrink-0"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
+    @if (diagnostics.pillVisible()) {
+      <button
+        #toggleBtn
+        id="local-diag-toggle-btn"
+        type="button"
+        class="bs-diag-pill bs-diag-pill-draggable"
+        [class.bs-diag-pill-dragging]="isDragging()"
+        [class.bs-diag-pill-custom-pos]="diagnostics.pillPosition() !== null"
+        [style.left.px]="diagnostics.pillPosition()?.x ?? null"
+        [style.top.px]="diagnostics.pillPosition()?.y ?? null"
+        aria-label="Debug Logs — Drag to move or click to open redacted client-side console and network logs for Bug Smasher"
+        title="Drag to move · Click to inspect redacted client-side console &amp; network logs for Bug Smasher (Ctrl+Shift+L)"
+        data-testid="local-diagnostics-toggle"
+        [attr.aria-expanded]="diagnostics.drawerOpen()"
+        aria-controls="bs-local-diagnostics-panel"
+        (pointerdown)="onPillPointerDown($event)"
+        (pointermove)="onPillPointerMove($event)"
+        (pointerup)="onPillPointerUp($event)"
+        (pointercancel)="onPillPointerCancel($event)"
+        (click)="onPillClick($event)"
       >
-        <polyline points="4 17 10 11 4 5" />
-        <line x1="12" x2="20" y1="19" y2="19" />
-      </svg>
-      <span><span class="bs-diag-label-full">Local </span>Logs</span>
-      <span hlmBadge [variant]="badgeVariants.Secondary" data-testid="local-diagnostics-count">
-        {{ diagnostics.totalCount() }}
-      </span>
-      @if (diagnostics.errorCount() > 0) {
-        <span hlmBadge [variant]="badgeVariants.Destructive" data-testid="local-diagnostics-errors">
-          {{ diagnostics.errorCount() }} err
+        <svg
+          class="size-3.5 shrink-0 opacity-60"
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <circle cx="9" cy="6" r="1.5" />
+          <circle cx="15" cy="6" r="1.5" />
+          <circle cx="9" cy="12" r="1.5" />
+          <circle cx="15" cy="12" r="1.5" />
+          <circle cx="9" cy="18" r="1.5" />
+          <circle cx="15" cy="18" r="1.5" />
+        </svg>
+        <svg
+          class="size-3.5 shrink-0"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="4 17 10 11 4 5" />
+          <line x1="12" x2="20" y1="19" y2="19" />
+        </svg>
+        <span><span class="bs-diag-label-full">Debug </span>Logs</span>
+        <span hlmBadge [variant]="badgeVariants.Secondary" data-testid="local-diagnostics-count">
+          {{ diagnostics.totalCount() }}
         </span>
-      }
-      <span class="bs-pill-hotkey">Ctrl+Shift+L</span>
-    </button>
+        @if (diagnostics.errorCount() > 0) {
+          <span
+            hlmBadge
+            [variant]="badgeVariants.Destructive"
+            data-testid="local-diagnostics-errors"
+          >
+            {{ diagnostics.errorCount() }} err
+          </span>
+        }
+        <span class="bs-pill-hotkey">Ctrl+Shift+L</span>
+      </button>
+    }
 
     @if (diagnostics.drawerOpen()) {
       <section
@@ -73,12 +103,42 @@ import { hasOpenModalDialog, isPlainEscape } from '../keyboard-shortcuts';
         data-testid="local-diagnostics-drawer"
       >
         <header class="bs-diag-header">
-          <div class="bs-row">
-            <strong class="bs-text-sm">Local Capture &amp; Network Diagnostics</strong>
-            <span hlmBadge [variant]="badgeVariants.Success">PII-Redacted</span>
+          <div class="bs-stack bs-gap-2xs">
+            <div class="bs-row">
+              <strong class="bs-text-sm">Local Debug Logs &amp; Network Diagnostics</strong>
+              <span hlmBadge [variant]="badgeVariants.Success">PII-Redacted</span>
+            </div>
+            <span class="bs-muted bs-text-xs">
+              Client-side console &amp; API capture for troubleshooting Bug Smasher &bull; Drag
+              button to move or hide in Settings
+            </span>
           </div>
 
           <div class="bs-row">
+            @if (diagnostics.pillPosition() !== null) {
+              <button
+                hlmBtn
+                type="button"
+                [size]="buttonSizes.Sm"
+                [variant]="buttonVariants.Outline"
+                data-testid="local-diag-reset-pos"
+                (click)="diagnostics.resetPillPosition()"
+              >
+                Reset Pos
+              </button>
+            }
+            @if (diagnostics.pillVisible()) {
+              <button
+                hlmBtn
+                type="button"
+                [size]="buttonSizes.Sm"
+                [variant]="buttonVariants.Outline"
+                data-testid="local-diag-hide-pill"
+                (click)="diagnostics.setPillVisible(false)"
+              >
+                Hide Button
+              </button>
+            }
             <button
               hlmBtn
               type="button"
@@ -373,6 +433,135 @@ export class LocalDiagnosticsDrawerComponent {
     LocalDiagnosticsTab.AppLogs,
     LocalDiagnosticsTab.Network,
   ];
+
+  readonly isDragging = signal<boolean>(false);
+  private dragPointerId: number | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragOriginLeft = 0;
+  private dragOriginTop = 0;
+  private movedDuringDrag = false;
+  private suppressNextClick = false;
+
+  private clampPosition(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): { x: number; y: number } {
+    const margin = 8;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const maxX = Math.max(margin, vw - width - margin);
+    const maxY = Math.max(margin, vh - height - margin);
+    return {
+      x: Math.min(Math.max(margin, x), maxX),
+      y: Math.min(Math.max(margin, y), maxY),
+    };
+  }
+
+  onWindowResize(): void {
+    const pos = this.diagnostics.pillPosition();
+    const btn = this.toggleBtn()?.nativeElement;
+    if (!pos || !btn) {
+      return;
+    }
+    const rect = btn.getBoundingClientRect();
+    const clamped = this.clampPosition(pos.x, pos.y, rect.width || 160, rect.height || 36);
+    if (clamped.x !== pos.x || clamped.y !== pos.y) {
+      this.diagnostics.setPillPosition(clamped);
+    }
+  }
+
+  onPillPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) {
+      return;
+    }
+    const btn = event.currentTarget as HTMLButtonElement | null;
+    if (!btn) {
+      return;
+    }
+    const rect = btn.getBoundingClientRect();
+    this.dragPointerId = event.pointerId;
+    this.dragStartX = event.clientX;
+    this.dragStartY = event.clientY;
+    this.dragOriginLeft = rect.left;
+    this.dragOriginTop = rect.top;
+    this.movedDuringDrag = false;
+    try {
+      btn.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without active capture
+    }
+  }
+
+  onPillPointerMove(event: PointerEvent): void {
+    if (this.dragPointerId !== event.pointerId) {
+      return;
+    }
+    const dx = event.clientX - this.dragStartX;
+    const dy = event.clientY - this.dragStartY;
+    if (!this.movedDuringDrag && Math.hypot(dx, dy) < 5) {
+      return;
+    }
+    const btn = event.currentTarget as HTMLButtonElement | null;
+    if (!btn) {
+      return;
+    }
+    this.movedDuringDrag = true;
+    this.isDragging.set(true);
+    const rect = btn.getBoundingClientRect();
+    const next = this.clampPosition(
+      this.dragOriginLeft + dx,
+      this.dragOriginTop + dy,
+      rect.width || 160,
+      rect.height || 36,
+    );
+    this.diagnostics.pillPosition.set(next);
+  }
+
+  onPillPointerUp(event: PointerEvent): void {
+    if (this.dragPointerId !== event.pointerId) {
+      return;
+    }
+    const btn = event.currentTarget as HTMLButtonElement | null;
+    if (btn) {
+      try {
+        btn.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignore if not captured
+      }
+    }
+    if (this.movedDuringDrag) {
+      const pos = this.diagnostics.pillPosition();
+      if (pos) {
+        this.diagnostics.setPillPosition(pos);
+      }
+      this.suppressNextClick = true;
+    }
+    this.dragPointerId = null;
+    this.movedDuringDrag = false;
+    this.isDragging.set(false);
+  }
+
+  onPillPointerCancel(event: PointerEvent): void {
+    if (this.dragPointerId !== event.pointerId) {
+      return;
+    }
+    this.dragPointerId = null;
+    this.movedDuringDrag = false;
+    this.isDragging.set(false);
+  }
+
+  onPillClick(event: MouseEvent): void {
+    if (this.suppressNextClick) {
+      this.suppressNextClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    this.diagnostics.toggleDrawer();
+  }
 
   onDocumentKeydown(event: KeyboardEvent): void {
     if (!this.diagnostics.drawerOpen() || !isPlainEscape(event) || hasOpenModalDialog()) {

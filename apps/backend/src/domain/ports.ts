@@ -15,6 +15,8 @@ import type {
   NetworkLogEntry,
   Permission,
   Project,
+  ReportSource,
+  ReportType,
   UserRecord,
   UserRole,
   UserStatus,
@@ -99,6 +101,8 @@ export interface BugTelemetry {
 export interface BugSearchFilter {
   projectId?: string;
   projectIds?: string[];
+  reportType?: ReportType;
+  reportSource?: ReportSource;
   platform?: BugPlatform;
   status?: BugStatus;
   severity?: BugSeverity;

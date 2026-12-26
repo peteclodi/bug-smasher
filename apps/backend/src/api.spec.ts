@@ -20,6 +20,8 @@ import {
   CanvasContextKind,
   CaptureTargetKind,
   LogLevel,
+  ReportSource,
+  ReportType,
   UserRole,
   UserStatus,
   type BugComment,
@@ -927,6 +929,123 @@ describe('Bug Smasher API — Security, BFF Auth, Ingest, Storage & Admin', () =
     const patched = (await patchRes.json()) as BugReport;
     expect(patched.priority).toBe(BugPriority.P1);
     expect(patched.severity).toBe(BugSeverity.Critical);
+  });
+
+  it('creates ad hoc Bug/Feature reports via POST /api/v1/bugs, enforces project access, and strips debug logs for Feature ingest', async () => {
+    const { session } = await loginAsAdmin(baseUrl);
+    const projRes = await fetch(`${baseUrl}/api/v1/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({ name: 'Direct App Project', platform: BugPlatform.Web }),
+    });
+    const project = (await projRes.json()) as ProjectWithKey;
+
+    // Ad hoc Feature report created directly in Admin App
+    const sha = sha256Hex(VALID_PNG_BYTES);
+    const createRes = await fetch(`${baseUrl}/api/v1/bugs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({
+        projectId: project.id,
+        reportType: ReportType.Feature,
+        title: 'Export CSV from queue',
+        description: 'Allow exporting filtered reports as CSV.',
+        priority: BugPriority.P2,
+        tags: ['export'],
+        artifacts: [
+          {
+            artifactId: 'custom-att-1',
+            kind: ArtifactKind.Custom,
+            filename: 'mockup.png',
+            mimeType: ArtifactMimeType.Png,
+            sizeBytes: VALID_PNG_BYTES.byteLength,
+            sha256: sha,
+          },
+        ],
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as IngestBugResponse;
+    expect(created.uploadGrants).toHaveLength(1);
+
+    const uploadRes = await fetch(created.uploadGrants[0]!.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': ArtifactMimeType.Png },
+      body: VALID_PNG_BYTES,
+    });
+    expect(uploadRes.status).toBe(200);
+
+    const finalizeRes = await fetch(`${baseUrl}/api/v1/bugs/${created.bugId}/finalize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: session.cookieHeader,
+        'X-CSRF-Token': session.csrfToken,
+      },
+      body: JSON.stringify({
+        bugId: created.bugId,
+        uploadedArtifactIds: ['custom-att-1'],
+      }),
+    });
+    expect(finalizeRes.status).toBe(200);
+
+    const detailRes = await fetch(`${baseUrl}/api/v1/bugs/${created.bugId}`, {
+      headers: { Cookie: session.cookieHeader },
+    });
+    const detail = (await detailRes.json()) as BugReport;
+    expect(detail.reportType).toBe(ReportType.Feature);
+    expect(detail.reportSource).toBe(ReportSource.AdminApp);
+    expect(detail.artifacts[0]?.verified).toBe(true);
+
+    // Filter by reportType=feature & reportSource=admin_app
+    const listRes = await fetch(
+      `${baseUrl}/api/v1/bugs?reportType=feature&reportSource=admin_app`,
+      { headers: { Cookie: session.cookieHeader } },
+    );
+    const listBody = (await listRes.json()) as { bugs: BugReport[] };
+    expect(listBody.bugs.some((b) => b.id === created.bugId)).toBe(true);
+
+    // Widget Feature ingest strips debug telemetry even if supplied by stale client
+    const featIngestRes = await fetch(`${baseUrl}/api/v1/ingest/bugs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bug-Smasher-Key': project.ingestKey,
+      },
+      body: JSON.stringify({
+        reportType: ReportType.Feature,
+        title: 'Widget feature request',
+        description: 'Should omit app/network logs.',
+        priority: BugPriority.P4,
+        platform: BugPlatform.Web,
+        environment: { platform: BugPlatform.Web },
+        appLogs: [
+          {
+            timestamp: '2026-12-26T00:00:00.000Z',
+            level: LogLevel.Error,
+            source: 'console',
+            message: 'Should be stripped',
+          },
+        ],
+        artifacts: [],
+      }),
+    });
+    expect(featIngestRes.status).toBe(201);
+    const featIngested = (await featIngestRes.json()) as IngestBugResponse;
+    const featTelRes = await fetch(`${baseUrl}/api/v1/bugs/${featIngested.bugId}/telemetry`, {
+      headers: { Cookie: session.cookieHeader },
+    });
+    const featTel = (await featTelRes.json()) as { appLogs: unknown[]; networkLogs: unknown[] };
+    expect(featTel.appLogs).toEqual([]);
+    expect(featTel.networkLogs).toEqual([]);
   });
 });
 

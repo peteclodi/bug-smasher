@@ -4,6 +4,77 @@ import { LogCapture, type LogAttributes, NetworkCapture } from '@bug-smasher/web
 import { FilterAllOption, LocalDiagnosticsTab } from '../domain/view-models';
 
 const DEFAULT_SYNC_INTERVAL_MS = 1000;
+export const DIAG_PILL_VISIBLE_KEY = 'bs_diag_pill_visible';
+export const DIAG_PILL_POS_KEY = 'bs_diag_pill_pos';
+
+export interface FloatingPillPosition {
+  x: number;
+  y: number;
+}
+
+function readBoolStorage(key: string, fallback: boolean): boolean {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return fallback;
+    }
+    const raw = localStorage.getItem(key);
+    if (raw === 'true') {
+      return true;
+    }
+    if (raw === 'false') {
+      return false;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readPosStorage(key: string): FloatingPillPosition | null {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return null;
+    }
+    const raw = localStorage.getItem(key);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      typeof (parsed as { x?: unknown }).x === 'number' &&
+      typeof (parsed as { y?: unknown }).y === 'number' &&
+      Number.isFinite((parsed as { x: number }).x) &&
+      Number.isFinite((parsed as { y: number }).y)
+    ) {
+      return { x: (parsed as { x: number }).x, y: (parsed as { y: number }).y };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage quota/blocked-site errors
+  }
+}
+
+function removeStorage(key: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota/blocked-site errors
+  }
+}
 
 @Injectable({ providedIn: 'root' })
 export class LocalDiagnosticsService {
@@ -23,6 +94,8 @@ export class LocalDiagnosticsService {
   private keydownHandler: ((event: KeyboardEvent) => void) | null = null;
 
   readonly drawerOpen = signal<boolean>(false);
+  readonly pillVisible = signal<boolean>(readBoolStorage(DIAG_PILL_VISIBLE_KEY, true));
+  readonly pillPosition = signal<FloatingPillPosition | null>(readPosStorage(DIAG_PILL_POS_KEY));
   readonly activeTab = signal<LocalDiagnosticsTab>(LocalDiagnosticsTab.AppLogs);
   readonly levelFilter = signal<LogLevel | FilterAllOption>(FilterAllOption.All);
   readonly searchQuery = signal<string>('');
@@ -138,6 +211,27 @@ export class LocalDiagnosticsService {
 
   closeDrawer(): void {
     this.drawerOpen.set(false);
+  }
+
+  setPillVisible(visible: boolean): void {
+    this.pillVisible.set(visible);
+    writeStorage(DIAG_PILL_VISIBLE_KEY, String(visible));
+  }
+
+  setPillPosition(pos: FloatingPillPosition | null): void {
+    this.pillPosition.set(pos);
+    if (pos) {
+      writeStorage(
+        DIAG_PILL_POS_KEY,
+        JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) }),
+      );
+    } else {
+      removeStorage(DIAG_PILL_POS_KEY);
+    }
+  }
+
+  resetPillPosition(): void {
+    this.setPillPosition(null);
   }
 
   setTab(tab: LocalDiagnosticsTab): void {

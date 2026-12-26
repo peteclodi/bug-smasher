@@ -2,8 +2,9 @@ import { ChangeDetectionStrategy, Component, computed, Input, signal } from '@an
 import {
   BugPriority,
   type BugPriorityMeta,
-  getBugPriorityMeta,
+  getPriorityMeta,
   PriorityShape,
+  ReportType,
 } from '@bug-smasher/shared';
 
 @Component({
@@ -66,14 +67,22 @@ export class PriorityBadgeComponent {
   readonly shapes = PriorityShape;
 
   private readonly _priority = signal<BugPriority>(BugPriority.P3);
+  private readonly _reportType = signal<ReportType>(ReportType.Bug);
   protected readonly showLabel = signal<boolean>(true);
   protected readonly showDescription = signal<boolean>(false);
 
-  readonly meta = computed<BugPriorityMeta>(() => getBugPriorityMeta(this._priority()));
+  readonly meta = computed<BugPriorityMeta>(() =>
+    getPriorityMeta(this._priority(), this._reportType()),
+  );
 
   @Input({ required: true })
   set priority(value: BugPriority) {
     this._priority.set(value);
+  }
+
+  @Input()
+  set reportType(value: ReportType) {
+    this._reportType.set(value);
   }
 
   @Input()

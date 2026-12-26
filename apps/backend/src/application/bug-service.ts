@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import {
+  AdminCreateReportRequestSchema,
+  ArtifactKind,
   ArtifactMimeType,
   BugStatus,
   CommentAuthorType,
@@ -7,6 +9,8 @@ import {
   IngestBugRequestSchema,
   MAX_ARTIFACT_BYTES,
   McpScope,
+  ReportSource,
+  ReportType,
   WidgetConfigSchema,
   WidgetCorner,
   WidgetTheme,
@@ -420,10 +424,15 @@ export class BugService {
 
     const priority = resolveBugPriority(parsed.priority, parsed.severity);
     const severity = parsed.severity ?? priorityToSeverity(priority);
+    const reportType = parsed.reportType ?? ReportType.Bug;
+    const reportSource = parsed.reportSource ?? ReportSource.Widget;
+    const isFeature = reportType === ReportType.Feature;
 
     const bug: BugReport = {
       id: bugId,
       projectId: project.id,
+      reportType,
+      reportSource,
       title: parsed.title.trim(),
       description: parsed.description,
       severity,
@@ -432,7 +441,7 @@ export class BugService {
       platform: parsed.platform,
       environment: sanitizedEnv,
       captureTarget: sanitizeCaptureTarget(parsed.captureTarget),
-      wasmDiagnostics: sanitizeWasmDiagnostics(parsed.wasmDiagnostics),
+      wasmDiagnostics: isFeature ? undefined : sanitizeWasmDiagnostics(parsed.wasmDiagnostics),
       artifacts: artifactRefs,
       tags: parsed.tags ?? [],
       reporterEmail: parsed.reporterEmail,
@@ -443,8 +452,8 @@ export class BugService {
 
     await this.repo.createBug(bug);
 
-    const appLogs = sanitizeAppLogs(parsed.appLogs);
-    const networkLogs = sanitizeNetworkLogs(parsed.networkLogs);
+    const appLogs = isFeature ? [] : sanitizeAppLogs(parsed.appLogs);
+    const networkLogs = isFeature ? [] : sanitizeNetworkLogs(parsed.networkLogs);
     await this.repo.saveBugTelemetry({
       bugId,
       projectId: project.id,
@@ -455,6 +464,112 @@ export class BugService {
 
     const resolvedDashboardBase = (dashboardBaseUrl || baseUrl).replace(/\/+$/, '');
 
+    return {
+      bugId,
+      status: bug.status,
+      uploadGrants,
+      createdAt: now,
+      dashboardUrl: `${resolvedDashboardBase}/bugs/${encodeURIComponent(bugId)}`,
+    };
+  }
+
+  public async createAdminReport(
+    project: Project,
+    rawBody: unknown,
+    actor: AuditActor,
+    reporterEmail: string | undefined,
+    baseUrl: string,
+    dashboardBaseUrl?: string,
+  ): Promise<IngestBugResponse> {
+    const parsed = AdminCreateReportRequestSchema.parse(rawBody);
+    const now = new Date().toISOString();
+    const bugId = `bug_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+
+    const seenArtifactIds = new Set<string>();
+    const uploadGrants: ArtifactUploadGrant[] = [];
+    const artifactRefs: ArtifactRef[] = [];
+
+    for (const item of parsed.artifacts) {
+      if (seenArtifactIds.has(item.artifactId)) {
+        throw new AppError(
+          400,
+          AppErrorCode.BadRequest,
+          `Duplicate artifactId "${item.artifactId}" in manifest`,
+        );
+      }
+      seenArtifactIds.add(item.artifactId);
+
+      const grant = await this.storage.createUploadGrant({
+        projectId: project.id,
+        bugId,
+        artifactId: item.artifactId,
+        filename: item.filename,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        sha256: item.sha256,
+        baseUrl,
+      });
+
+      uploadGrants.push(grant);
+      artifactRefs.push({
+        ...item,
+        kind: item.kind === ArtifactKind.Screenshot ? ArtifactKind.Custom : item.kind,
+        gcsPath: grant.gcsPath,
+        verified: false,
+      });
+    }
+
+    const platform = parsed.platform ?? project.platform;
+    const priority = parsed.priority;
+    const severity = priorityToSeverity(priority);
+
+    const bug: BugReport = {
+      id: bugId,
+      projectId: project.id,
+      reportType: parsed.reportType,
+      reportSource: ReportSource.AdminApp,
+      title: parsed.title,
+      description: parsed.description,
+      severity,
+      priority,
+      status: BugStatus.Open,
+      platform,
+      environment: {
+        platform,
+        appVersion: 'admin-dashboard',
+      },
+      artifacts: artifactRefs,
+      tags: parsed.tags ?? [],
+      reporterEmail,
+      createdAt: now,
+      updatedAt: now,
+      ...(parsed.artifacts.length === 0 ? { finalizedAt: now } : {}),
+      commentCount: 0,
+    };
+
+    await this.repo.createBug(bug);
+    await this.repo.saveBugTelemetry({
+      bugId,
+      projectId: project.id,
+      appLogs: [],
+      networkLogs: [],
+      updatedAt: now,
+    });
+    await this.recordAudit({
+      projectId: project.id,
+      actor,
+      action: 'bug.create_ad_hoc',
+      resourceType: 'bug',
+      resourceId: bugId,
+      metadata: {
+        reportType: parsed.reportType,
+        reportSource: ReportSource.AdminApp,
+        priority,
+        artifactCount: parsed.artifacts.length,
+      },
+    });
+
+    const resolvedDashboardBase = (dashboardBaseUrl || baseUrl).replace(/\/+$/, '');
     return {
       bugId,
       status: bug.status,

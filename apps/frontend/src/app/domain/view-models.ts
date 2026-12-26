@@ -10,9 +10,12 @@ import {
   type NetworkLogEntry,
   type Permission,
   type Project,
+  ReportSource,
+  ReportType,
   type UserRole,
   type WidgetConfig,
 } from '@bug-smasher/shared';
+import type { AttachedImageInput } from '@bug-smasher/web-sdk';
 
 export enum AdminRoute {
   Login = 'login',
@@ -20,6 +23,7 @@ export enum AdminRoute {
   Projects = 'projects',
   McpConsole = 'mcp',
   Users = 'users',
+  Settings = 'settings',
 }
 
 export enum InspectorTab {
@@ -120,12 +124,25 @@ export interface AuthSessionResponse {
 
 export interface BugFilterCriteria {
   projectId: string;
+  reportType: ReportType | FilterAllOption;
+  reportSource: ReportSource | FilterAllOption;
   platform: BugPlatform | FilterAllOption;
   status: BugStatus | FilterAllOption;
   severity: BugSeverity | FilterAllOption;
   priority: BugPriority | FilterAllOption;
   wasmFilter: WasmFilterMode;
   query: string;
+}
+
+export interface CreateAdHocReportInput {
+  projectId: string;
+  reportType: ReportType;
+  title: string;
+  description: string;
+  priority: BugPriority;
+  platform?: BugPlatform;
+  tags?: string[];
+  attachments?: AttachedImageInput[];
 }
 
 export interface NativeDiagnosticsSummary {

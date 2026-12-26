@@ -13,6 +13,7 @@ import type {
   AuthSessionResponse,
   BugFilterCriteria,
   BugTelemetryBundle,
+  CreateAdHocReportInput,
   CreatedMcpKeySecret,
   CreateMcpKeyInput,
   CreateProjectInput,
@@ -34,6 +35,7 @@ export abstract class AdminAuthPort {
 
 export abstract class AdminBugsPort {
   abstract listBugs(filters: BugFilterCriteria): Promise<BugReport[]>;
+  abstract createAdHocReport(input: CreateAdHocReportInput): Promise<BugReport>;
   abstract getBugById(bugId: string): Promise<BugReport | null>;
   abstract getBugTelemetry(bugId: string): Promise<BugTelemetryBundle>;
   abstract updateBugTriage(input: UpdateBugTriageInput): Promise<BugReport>;

@@ -12,6 +12,8 @@ import type {
   CommentAuthorType,
   LogLevel,
   McpScope,
+  ReportSource,
+  ReportType,
   UserRole,
   UserStatus,
   WidgetCorner,
@@ -164,6 +166,8 @@ export interface ArtifactRef extends ArtifactManifestItem {
 export interface BugReport {
   id: string;
   projectId: string;
+  reportType?: ReportType;
+  reportSource?: ReportSource;
   title: string;
   description: string;
   severity: BugSeverity;
@@ -229,6 +233,8 @@ export interface AuditLogEntry {
 
 export interface IngestBugRequest {
   projectId?: string;
+  reportType?: ReportType;
+  reportSource?: ReportSource;
   title: string;
   description: string;
   severity?: BugSeverity;
@@ -257,6 +263,17 @@ export interface IngestBugResponse {
   uploadGrants: ArtifactUploadGrant[];
   createdAt: string;
   dashboardUrl?: string;
+}
+
+export interface AdminCreateReportRequest {
+  projectId: string;
+  reportType?: ReportType;
+  title: string;
+  description?: string;
+  priority?: BugPriority;
+  platform?: BugPlatform;
+  tags?: string[];
+  artifacts?: ArtifactManifestItem[];
 }
 
 export interface FinalizeBugRequest {

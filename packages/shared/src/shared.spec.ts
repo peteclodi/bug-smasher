@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AdminCreateReportRequestSchema,
   AppCapability,
   AppParadigm,
   ArtifactKind,
@@ -15,9 +16,11 @@ import {
   CanvasContextKind,
   CaptureTargetKind,
   deriveLegacyMcpProjectId,
+  FEATURE_PRIORITY_META,
   FinalizeBugRequestSchema,
   getBugPriorityMeta,
   getPermissionsForRole,
+  getPriorityMeta,
   hasPermission,
   IngestBugRequestSchema,
   IngestBugResponseSchema,
@@ -31,8 +34,12 @@ import {
   redactHeaders,
   redactPii,
   redactUrl,
+  ReportSource,
+  ReportType,
   resolveBugPriority,
   resolveMcpKeyProjectIds,
+  resolveReportSource,
+  resolveReportType,
   sanitizeAttributes,
   severityToPriority,
   UserRole,
@@ -290,10 +297,33 @@ describe('@bug-smasher/shared RBAC matrix & project scoping', () => {
     expect(hasPermission(UserRole.Triager, Permission.UsersManage)).toBe(false);
 
     expect(hasPermission(UserRole.Viewer, Permission.BugsRead)).toBe(true);
+    expect(hasPermission(UserRole.Viewer, Permission.BugsCreate)).toBe(true);
     expect(hasPermission(UserRole.Viewer, Permission.ProjectsRead)).toBe(true);
     expect(hasPermission(UserRole.Viewer, Permission.BugsTriage)).toBe(false);
     expect(hasPermission(UserRole.Viewer, Permission.BugsComment)).toBe(false);
     expect(hasPermission(UserRole.Viewer, Permission.UsersRead)).toBe(false);
+  });
+
+  it('defines ReportType, ReportSource, feature priority metadata, and AdminCreateReportRequestSchema', () => {
+    expect(resolveReportType(undefined)).toBe(ReportType.Bug);
+    expect(resolveReportType(ReportType.Feature)).toBe(ReportType.Feature);
+    expect(resolveReportSource(undefined)).toBe(ReportSource.Widget);
+    expect(resolveReportSource(ReportSource.AdminApp)).toBe(ReportSource.AdminApp);
+
+    expect(getPriorityMeta(BugPriority.P1, ReportType.Bug).label).toBe('Critical');
+    expect(getPriorityMeta(BugPriority.P1, ReportType.Feature).label).toBe('Must-Have');
+    expect(FEATURE_PRIORITY_META[BugPriority.P5].label).toBe('Idea');
+
+    const parsed = AdminCreateReportRequestSchema.safeParse({
+      projectId: 'proj_demo',
+      reportType: ReportType.Feature,
+      title: 'Add keyboard shortcut cheatsheet',
+      description: 'Show shortcuts in settings.',
+      priority: BugPriority.P2,
+      tags: ['ux'],
+      artifacts: [],
+    });
+    expect(parsed.success).toBe(true);
   });
 
   it('evaluates project scope access cleanly', () => {

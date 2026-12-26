@@ -19,10 +19,14 @@ import {
   LogLevel,
   type McpKeySummary,
   McpScope,
+  priorityToSeverity,
   type Project,
   type ProjectWithKey,
   redactHeaders,
   redactUrl,
+  ReportSource,
+  resolveReportSource,
+  resolveReportType,
   type UserRecord,
   UserRole,
   UserStatus,
@@ -42,6 +46,7 @@ import {
   type AuthSessionResponse,
   type BugFilterCriteria,
   type BugTelemetryBundle,
+  type CreateAdHocReportInput,
   type CreatedMcpKeySecret,
   type CreateMcpKeyInput,
   type CreateProjectInput,
@@ -677,6 +682,18 @@ export class MockAdminBugsAdapter extends AdminBugsPort {
       if (filters.platform !== FilterAllOption.All && bug.platform !== filters.platform) {
         return false;
       }
+      if (
+        filters.reportType !== FilterAllOption.All &&
+        resolveReportType(bug.reportType) !== filters.reportType
+      ) {
+        return false;
+      }
+      if (
+        filters.reportSource !== FilterAllOption.All &&
+        resolveReportSource(bug.reportSource) !== filters.reportSource
+      ) {
+        return false;
+      }
       if (filters.status !== FilterAllOption.All && bug.status !== filters.status) {
         return false;
       }
@@ -698,6 +715,36 @@ export class MockAdminBugsAdapter extends AdminBugsPort {
       }
       return true;
     });
+  }
+
+  override async createAdHocReport(input: CreateAdHocReportInput): Promise<BugReport> {
+    const now = new Date().toISOString();
+    const id = `bug-adhoc-${Date.now()}`;
+    const platform = input.platform ?? BugPlatform.Web;
+    const created: BugReport = {
+      id,
+      projectId: input.projectId,
+      reportType: input.reportType,
+      reportSource: ReportSource.AdminApp,
+      title: input.title,
+      description: input.description,
+      priority: input.priority,
+      severity: priorityToSeverity(input.priority),
+      status: BugStatus.Open,
+      platform,
+      environment: {
+        platform,
+        appVersion: 'admin-dashboard',
+      },
+      artifacts: [],
+      tags: input.tags ?? [],
+      createdAt: now,
+      updatedAt: now,
+      finalizedAt: now,
+      commentCount: 0,
+    };
+    this.bugs = [created, ...this.bugs];
+    return created;
   }
 
   override async getBugById(bugId: string): Promise<BugReport | null> {

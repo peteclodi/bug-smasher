@@ -10,22 +10,27 @@ import {
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import {
-  BUG_PRIORITY_META,
   BUG_PRIORITY_ORDER,
   BugPlatform,
   BugPriority,
   BugStatus,
+  getPriorityMeta,
+  ReportSource,
+  ReportType,
   resolveBugPriority,
+  resolveReportSource,
+  resolveReportType,
   type BugReport,
 } from '@bug-smasher/shared';
 import { AdminStore } from '../../application/admin.store';
 import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-models';
+import { CreateReportDialogComponent } from '../components/create-report-dialog.component';
 import { PriorityBadgeComponent } from '../components/priority-badge.component';
 import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard-shortcuts';
 
 @Component({
   selector: 'bs-bug-queue-page',
-  imports: [FormsModule, RouterLink, PriorityBadgeComponent],
+  imports: [FormsModule, RouterLink, PriorityBadgeComponent, CreateReportDialogComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '(document:keydown)': 'onDocumentKeydown($event)',
@@ -40,7 +45,7 @@ import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard
       </div>
       <div class="bs-row">
         <span class="bs-badge bs-badge-accent" data-testid="bug-count">
-          {{ store.filteredBugs().length }} bugs shown
+          {{ store.filteredBugs().length }} reports shown
         </span>
         <button
           type="button"
@@ -50,8 +55,47 @@ import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard
         >
           Reset Filters
         </button>
+        @if (store.canCreateBugs() && store.projects().length > 0) {
+          <button
+            type="button"
+            class="bs-btn bs-btn-primary bs-btn-sm"
+            data-testid="open-create-report-btn"
+            (click)="openCreateReport()"
+          >
+            + New Report
+          </button>
+        }
       </div>
     </header>
+
+    <bs-create-report-dialog #createReportDialog />
+
+    @if (store.reportCreateNotice(); as createdNotice) {
+      <section class="bs-banner" role="status" data-testid="report-created-banner">
+        <span>
+          Created
+          {{ createdNotice.reportType === reportTypes.Feature ? 'feature request' : 'bug report' }}
+          <strong>{{ createdNotice.title }}</strong> (<code>{{ createdNotice.bugId }}</code
+          >)
+        </span>
+        <div class="bs-row">
+          <a
+            [routerLink]="['/', routes.Bugs, createdNotice.bugId]"
+            class="bs-btn bs-btn-sm"
+            data-testid="created-report-link"
+          >
+            Open Report
+          </a>
+          <button
+            type="button"
+            class="bs-btn bs-btn-sm"
+            (click)="store.dismissReportCreateNotice()"
+          >
+            Dismiss
+          </button>
+        </div>
+      </section>
+    }
 
     <search class="bs-card bs-stack" aria-label="Bug queue filters">
       <div class="bs-field">
@@ -112,6 +156,38 @@ import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard
               @for (proj of store.projects(); track proj.id) {
                 <option [value]="proj.id">{{ proj.name }}</option>
               }
+            </select>
+          </div>
+
+          <div class="bs-field">
+            <label class="bs-label" for="filter-type">Type</label>
+            <select
+              id="filter-type"
+              class="bs-select"
+              data-testid="filter-type"
+              [ngModel]="store.filters().reportType"
+              (ngModelChange)="onReportTypeFilterChange($event)"
+            >
+              <option [value]="allOption">All Types</option>
+              <option [value]="reportTypes.Bug">Bug Report</option>
+              <option [value]="reportTypes.Feature">Feature Request</option>
+            </select>
+          </div>
+
+          <div class="bs-field">
+            <label class="bs-label" for="filter-source">Source</label>
+            <select
+              id="filter-source"
+              class="bs-select"
+              data-testid="filter-source"
+              [ngModel]="store.filters().reportSource"
+              (ngModelChange)="onReportSourceFilterChange($event)"
+            >
+              <option [value]="allOption">All Sources</option>
+              <option [value]="reportSources.Widget">Widget</option>
+              <option [value]="reportSources.AdminApp">Admin App</option>
+              <option [value]="reportSources.NativeSdk">Native SDK</option>
+              <option [value]="reportSources.Api">API</option>
             </select>
           </div>
 
@@ -239,6 +315,17 @@ import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard
                     {{ bug.title }}
                   </a>
                   <div class="bs-row">
+                    <span
+                      class="bs-badge"
+                      [class.bs-badge-feature]="bugReportType(bug) === reportTypes.Feature"
+                      [class.bs-badge-bug]="bugReportType(bug) === reportTypes.Bug"
+                      data-testid="report-type-badge"
+                    >
+                      {{ bugReportType(bug) === reportTypes.Feature ? 'Feature' : 'Bug' }}
+                    </span>
+                    <span class="bs-badge bs-badge-source" data-testid="report-source-badge">
+                      {{ formatSourceLabel(bugReportSource(bug)) }}
+                    </span>
                     <span class="bs-mono bs-muted bs-text-xs">{{ bug.id }}</span>
                     @if ((bug.wasmDiagnostics?.panicCount ?? 0) > 0) {
                       <span class="bs-badge bs-badge-wasm">
@@ -258,7 +345,10 @@ import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard
 
               <td>
                 <div class="bs-stack bs-gap-xs">
-                  <bs-priority-badge [priority]="bugPriority(bug)" />
+                  <bs-priority-badge
+                    [priority]="bugPriority(bug)"
+                    [reportType]="bugReportType(bug)"
+                  />
                   <select
                     class="bs-select bs-min-w-severity"
                     [attr.aria-label]="'Priority for ' + bug.title"
@@ -267,7 +357,7 @@ import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard
                     (ngModelChange)="onQuickPriority(bug.id, $event)"
                   >
                     @for (prio of priorities; track prio) {
-                      <option [value]="prio">{{ priorityLabel(prio) }}</option>
+                      <option [value]="prio">{{ priorityLabel(prio, bugReportType(bug)) }}</option>
                     }
                   </select>
                 </div>
@@ -319,10 +409,17 @@ import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard
 export class BugQueuePageComponent {
   readonly store = inject(AdminStore);
   private readonly searchInputRef = viewChild<ElementRef<HTMLInputElement>>('searchInput');
+  private readonly createDialogRef = viewChild<CreateReportDialogComponent>('createReportDialog');
   readonly routes = AdminRoute;
   readonly allOption = FilterAllOption.All;
   readonly wasmModes = WasmFilterMode;
+  readonly reportTypes = ReportType;
+  readonly reportSources = ReportSource;
   readonly filtersExpanded = signal<boolean>(this.readDefaultFiltersExpanded());
+
+  openCreateReport(): void {
+    this.createDialogRef()?.open(this.store.filters().projectId || undefined);
+  }
 
   onDocumentKeydown(event: KeyboardEvent): void {
     if (
@@ -355,6 +452,12 @@ export class BugQueuePageComponent {
     const f = this.store.filters();
     let count = 0;
     if (f.projectId) {
+      count += 1;
+    }
+    if (f.reportType !== FilterAllOption.All) {
+      count += 1;
+    }
+    if (f.reportSource !== FilterAllOption.All) {
       count += 1;
     }
     if (f.platform !== FilterAllOption.All) {
@@ -408,17 +511,47 @@ export class BugQueuePageComponent {
     return resolveBugPriority(bug.priority, bug.severity);
   }
 
-  priorityLabel(prio: BugPriority): string {
-    const meta = BUG_PRIORITY_META[prio];
+  bugReportType(bug: BugReport): ReportType {
+    return resolveReportType(bug.reportType);
+  }
+
+  bugReportSource(bug: BugReport): ReportSource {
+    return resolveReportSource(bug.reportSource);
+  }
+
+  formatSourceLabel(source: ReportSource): string {
+    switch (source) {
+      case ReportSource.AdminApp:
+        return 'Admin App';
+      case ReportSource.NativeSdk:
+        return 'Native SDK';
+      case ReportSource.Api:
+        return 'API';
+      case ReportSource.Widget:
+      default:
+        return 'Widget';
+    }
+  }
+
+  priorityLabel(prio: BugPriority, reportType: ReportType = ReportType.Bug): string {
+    const meta = getPriorityMeta(prio, reportType);
     return `${meta.code} · ${meta.label}`;
   }
 
-  priorityDescription(prio: BugPriority): string {
-    return BUG_PRIORITY_META[prio].description;
+  priorityDescription(prio: BugPriority, reportType: ReportType = ReportType.Bug): string {
+    return getPriorityMeta(prio, reportType).description;
   }
 
   onProjectChange(projectId: string): void {
     this.store.updateFilters({ projectId });
+  }
+
+  onReportTypeFilterChange(reportType: ReportType | FilterAllOption): void {
+    this.store.updateFilters({ reportType });
+  }
+
+  onReportSourceFilterChange(reportSource: ReportSource | FilterAllOption): void {
+    this.store.updateFilters({ reportSource });
   }
 
   onPlatformChange(platform: BugPlatform | FilterAllOption): void {

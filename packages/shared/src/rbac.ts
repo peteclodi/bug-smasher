@@ -3,6 +3,7 @@ import { Permission, UserRole } from './enums.js';
 export const ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly Permission[]>> = {
   [UserRole.Admin]: [
     Permission.BugsRead,
+    Permission.BugsCreate,
     Permission.BugsTriage,
     Permission.BugsComment,
     Permission.ProjectsRead,
@@ -15,12 +16,13 @@ export const ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly Permission[]>>
   ],
   [UserRole.Triager]: [
     Permission.BugsRead,
+    Permission.BugsCreate,
     Permission.BugsTriage,
     Permission.BugsComment,
     Permission.ProjectsRead,
     Permission.McpPlaygroundInvoke,
   ],
-  [UserRole.Viewer]: [Permission.BugsRead, Permission.ProjectsRead],
+  [UserRole.Viewer]: [Permission.BugsRead, Permission.BugsCreate, Permission.ProjectsRead],
 };
 
 export function getPermissionsForRole(role: UserRole): Permission[] {

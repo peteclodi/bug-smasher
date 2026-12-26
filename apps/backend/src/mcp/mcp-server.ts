@@ -11,9 +11,13 @@ import {
   BugStatus,
   CommentAuthorType,
   McpScope,
+  ReportSource,
+  ReportType,
   UserRole,
   canAccessProject,
   resolveBugPriority,
+  resolveReportSource,
+  resolveReportType,
   type BugReport,
   type McpToolInvocationResult,
 } from '@bug-smasher/shared';
@@ -55,10 +59,12 @@ export const MCP_TOOL_CATALOG: readonly McpToolMetadata[] = [
   {
     name: McpToolName.SearchBugs,
     description:
-      'Search and filter bug reports by projectId, platform, status, priority (p1..p5), severity, hasWasmError, or text query.',
+      'Search and filter bug/feature reports by projectId, reportType (bug|feature), reportSource (widget|admin_app|native_sdk|api), platform, status, priority (p1..p5), severity, hasWasmError, or text query.',
     requiredScope: McpScope.Read,
     parameters: {
       projectId: 'string (optional)',
+      reportType: 'ReportType enum: bug | feature (optional)',
+      reportSource: 'ReportSource enum: widget | admin_app | native_sdk | api (optional)',
       platform: 'BugPlatform enum (optional)',
       status: 'BugStatus enum (optional)',
       priority: 'BugPriority enum p1..p5 (optional)',
@@ -137,6 +143,8 @@ export interface McpPrincipal {
 
 const SearchBugsArgsSchema = z.object({
   projectId: z.string().min(1).max(128).optional(),
+  reportType: z.enum(ReportType).optional(),
+  reportSource: z.enum(ReportSource).optional(),
   platform: z.enum(BugPlatform).optional(),
   status: z.enum(BugStatus).optional(),
   priority: z.enum(BugPriority).optional(),
@@ -288,6 +296,8 @@ async function executeTool(
           platform: args.platform,
           status: args.status,
           priority: args.priority,
+          reportType: args.reportType,
+          reportSource: args.reportSource,
           severity: args.severity,
           hasWasmError: args.hasWasmError,
           query: args.query,
@@ -303,6 +313,8 @@ async function executeTool(
                   bugs: bugs.map((b) => ({
                     id: b.id,
                     projectId: b.projectId,
+                    reportType: resolveReportType(b.reportType),
+                    reportSource: resolveReportSource(b.reportSource),
                     title: b.title,
                     status: b.status,
                     priority: resolveBugPriority(b.priority, b.severity),

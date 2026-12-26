@@ -16,7 +16,7 @@ export const DefaultQueueAndTriage: Story = {
     const canvas = within(canvasElement);
 
     await waitFor(async () => {
-      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('4 bugs shown');
+      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('4 reports shown');
     });
 
     // Filter by WASM platform and P1 Critical priority
@@ -27,7 +27,7 @@ export const DefaultQueueAndTriage: Story = {
     await userEvent.selectOptions(prioritySelect, BugPriority.P1);
 
     await waitFor(async () => {
-      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('1 bugs shown');
+      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('1 reports shown');
     });
     await expect(canvas.getByTestId('bug-row-bug-wasm-panic-001')).toBeInTheDocument();
 
@@ -42,7 +42,7 @@ export const DefaultQueueAndTriage: Story = {
     // Reset filters and verify full queue returns
     await userEvent.click(canvas.getByTestId('reset-filters-btn'));
     await waitFor(async () => {
-      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('4 bugs shown');
+      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('4 reports shown');
     });
   },
 };
@@ -52,14 +52,14 @@ export const WasmErrorFilterOnly: Story = {
     const canvas = within(canvasElement);
 
     await waitFor(async () => {
-      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('4 bugs shown');
+      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('4 reports shown');
     });
 
     const wasmCheckbox = canvas.getByTestId('filter-wasm-checkbox');
     await userEvent.click(wasmCheckbox);
 
     await waitFor(async () => {
-      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('1 bugs shown');
+      await expect(canvas.getByTestId('bug-count')).toHaveTextContent('1 reports shown');
     });
   },
 };

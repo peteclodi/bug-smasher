@@ -7,6 +7,7 @@ import fastifyHelmet from '@fastify/helmet';
 import fastifyRateLimit from '@fastify/rate-limit';
 import { z } from 'zod';
 import {
+  AdminCreateReportRequestSchema,
   ArtifactMimeType,
   BugPlatform,
   BugPriority,
@@ -18,6 +19,8 @@ import {
   MAX_ARTIFACT_BYTES,
   McpScope,
   Permission,
+  ReportSource,
+  ReportType,
   resolveMcpKeyProjectIds,
   UserRole,
   UserStatus,
@@ -107,6 +110,8 @@ const SnippetQuerySchema = z.object({
 
 const BugSearchQuerySchema = z.object({
   projectId: z.string().min(1).max(128).optional(),
+  reportType: z.enum(ReportType).optional(),
+  reportSource: z.enum(ReportSource).optional(),
   platform: z.enum(BugPlatform).optional(),
   status: z.enum(BugStatus).optional(),
   severity: z.enum(BugSeverity).optional(),
@@ -850,6 +855,37 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       const bugs = await bugService.searchBugs(filter);
       const scoped = bugs.filter((bug) => canAccessProject(user.projectIds, bug.projectId));
       return { bugs: scoped };
+    },
+  );
+
+  app.post(
+    '/api/v1/bugs',
+    { preHandler: requirePermission(Permission.BugsCreate) },
+    async (request, reply) => {
+      const parsed = AdminCreateReportRequestSchema.parse(request.body);
+      assertProjectAccess(request, parsed.projectId);
+      const project = await bugService.getProject(parsed.projectId);
+      const result = await bugService.createAdminReport(
+        project,
+        parsed,
+        actorFromRequest(request),
+        request.authSession?.user.email,
+        resolveRuntimeBaseUrl(app, config),
+        resolveDashboardBaseUrl(app, config),
+      );
+      return reply.code(201).send(result);
+    },
+  );
+
+  app.post(
+    '/api/v1/bugs/:bugId/finalize',
+    { preHandler: requirePermission(Permission.BugsCreate) },
+    async (request) => {
+      const { bugId } = request.params as { bugId: string };
+      const existing = await bugService.getBug(bugId);
+      assertProjectAccess(request, existing.projectId);
+      const project = await bugService.getProject(existing.projectId);
+      return bugService.finalizeBug(project, bugId, request.body);
     },
   );
 

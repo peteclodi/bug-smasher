@@ -1,11 +1,13 @@
 import {
   AppCapability,
   AppParadigm,
-  BUG_PRIORITY_META,
   BUG_PRIORITY_ORDER,
   BugPriority,
   CaptureTargetKind,
+  getPriorityMeta,
   PriorityShape,
+  ReportSource,
+  ReportType,
   WidgetCorner,
   WidgetTheme,
   priorityToSeverity,
@@ -761,6 +763,7 @@ const WIDGET_STYLES = `
 
 .bs-trigger:focus-visible,
 .bs-btn:focus-visible,
+.bs-type-btn:focus-visible,
 .bs-mode-btn:focus-visible,
 .bs-close-btn:focus-visible,
 .bs-dropzone-btn:focus-visible,
@@ -1076,32 +1079,87 @@ dialog.bs-dialog[open]::backdrop {
   white-space: nowrap;
 }
 
-/* Project-Type-Aware Segmented Capture Control */
-.bs-modes {
+/* Report Type Segmented Toggle (Bug | Feature) */
+.bs-type-toggle {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--bs-border-strong);
+  border-radius: 9px;
+  background: var(--bs-bg-elevated);
+}
+
+.bs-type-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--bs-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.bs-type-btn:hover {
+  color: var(--bs-text);
+  background: var(--bs-surface);
+}
+
+.bs-type-btn[aria-checked="true"][data-type="bug"] {
+  background: var(--bs-danger-bg);
+  border-color: var(--bs-danger-border);
+  color: var(--bs-danger);
+}
+
+.bs-type-btn[aria-checked="true"][data-type="feature"] {
+  background: var(--bs-accent-soft);
+  border-color: var(--bs-accent-border);
+  color: var(--bs-accent);
+}
+
+/* Compact Project-Type-Aware Capture Pickers (kept slim so P*, Title & Description dominate) */
+.bs-picker-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bs-modes {
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
-  padding: 4px;
+  padding: 3px;
   border: 1px solid var(--bs-border);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--bs-bg-elevated);
 }
 
 .bs-mode-btn {
+  flex: 1 1 auto;
   display: inline-flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 8px 6px;
+  min-height: 28px;
+  padding: 4px 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--bs-text-secondary);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
@@ -1122,9 +1180,9 @@ dialog.bs-dialog[open]::backdrop {
 
 .bs-mode-hint {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   color: var(--bs-muted);
-  line-height: 1.4;
+  line-height: 1.35;
   text-wrap: pretty;
   overflow-wrap: break-word;
 }
@@ -1133,21 +1191,20 @@ dialog.bs-dialog[open]::backdrop {
 .bs-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .bs-badge {
-  flex: 1 1 auto;
-  min-width: 72px;
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 3px 7px;
+  border-radius: 999px;
   border: 1px solid var(--bs-border);
   background: var(--bs-bg-elevated);
   color: var(--bs-text-secondary);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -1158,6 +1215,12 @@ dialog.bs-dialog[open]::backdrop {
 }
 
 .bs-badge[data-active="true"] {
+  background: var(--bs-accent-soft);
+  border-color: var(--bs-accent-border);
+  color: var(--bs-accent);
+}
+
+.bs-badge[data-badge="feature_scope"] {
   background: var(--bs-accent-soft);
   border-color: var(--bs-accent-border);
   color: var(--bs-accent);
@@ -1207,8 +1270,14 @@ dialog.bs-dialog[open]::backdrop {
 }
 
 .bs-textarea {
-  min-height: 92px;
+  min-height: 112px;
   resize: vertical;
+}
+
+#bs-title-input {
+  font-size: 14px;
+  font-weight: 500;
+  padding: 10px 12px;
 }
 
 /* Bold, WCAG-AA/AAA-Verified P1–P5 Priority Radiogroup (above Title) */
@@ -1423,27 +1492,28 @@ dialog.bs-dialog[open]::backdrop {
   }
 }
 
-/* Paste / Drag-and-Drop Image Attachments Zone */
+/* Compact Paste / Drag-and-Drop Bar + Unified Selected Objects & Attached Images List */
 .bs-dropzone {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .bs-dropzone-btn {
   width: 100%;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 14px 12px;
-  border: 1.5px dashed var(--bs-border-strong);
-  border-radius: 10px;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px dashed var(--bs-border-strong);
+  border-radius: 8px;
   background: var(--bs-bg-elevated);
   color: var(--bs-text-secondary);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 600;
   text-align: center;
   cursor: pointer;
@@ -1458,7 +1528,7 @@ dialog.bs-dialog[open]::backdrop {
 }
 
 .bs-dropzone-sub {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   color: var(--bs-muted);
 }
@@ -1467,23 +1537,50 @@ dialog.bs-dialog[open]::backdrop {
   display: none;
 }
 
-.bs-attachment-list {
+.bs-captured-items {
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
 
-.bs-attachment-chip {
+.bs-captured-items[hidden] {
+  display: none;
+}
+
+.bs-item-chip {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--bs-accent-border);
+  padding: 5px 6px 5px 9px;
+  border: 1px solid var(--bs-border-strong);
   border-radius: 8px;
-  background: var(--bs-accent-soft);
+  background: var(--bs-bg-elevated);
   color: var(--bs-text);
-  font-size: 12px;
+  font-size: 11.5px;
+}
+
+.bs-item-chip[data-kind="object"] {
+  border-color: var(--bs-accent-border);
+  background: var(--bs-accent-soft);
+}
+
+.bs-item-chip[data-kind="image"] {
+  border-color: var(--bs-border-strong);
+  background: var(--bs-surface);
+}
+
+.bs-item-kind-pill {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bs-bg);
+  border: 1px solid var(--bs-border);
+  color: var(--bs-text-secondary);
+  flex-shrink: 0;
 }
 
 .bs-attachment-meta {
@@ -1502,7 +1599,7 @@ dialog.bs-dialog[open]::backdrop {
 }
 
 .bs-attachment-size {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--bs-muted);
   white-space: nowrap;
   flex-shrink: 0;
@@ -1786,6 +1883,7 @@ dialog.bs-dialog[open]::backdrop {
   .bs-trigger,
   .bs-close-btn,
   .bs-btn,
+  .bs-type-btn,
   .bs-mode-btn,
   .bs-priority-btn,
   .bs-dropzone-btn,
@@ -1924,6 +2022,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private triggerLabel = 'Report Bug';
   private parsedHotkey: ParsedHotkey = parseHotkey('Ctrl+Shift+B');
   private toastDurationMs = DEFAULT_TOAST_DURATION_MS;
+  private reportType: ReportType = ReportType.Bug;
   private captureMode: WidgetCaptureMode = WidgetCaptureMode.FullViewport;
   private selectedPriority: BugPriority = BugPriority.P3;
   private hostProfile: HostAppProfile | null = null;
@@ -1937,10 +2036,12 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private triggerBtn!: HTMLButtonElement;
   private triggerTextSpan!: HTMLSpanElement;
   private dialogEl!: HTMLDialogElement;
+  private headingEl!: HTMLHeadingElement;
   private subtitleEl!: HTMLParagraphElement;
   private profileStripEl!: HTMLDivElement;
   private profileSummaryEl!: HTMLSpanElement;
   private profileChipsEl!: HTMLDivElement;
+  private typeButtons = new Map<ReportType, HTMLButtonElement>();
   private modeButtons = new Map<WidgetCaptureMode, HTMLButtonElement>();
   private modeHint!: HTMLParagraphElement;
   private objectsBadge!: HTMLSpanElement;
@@ -1949,6 +2050,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private canvasBadge!: HTMLSpanElement;
   private wasmBadge!: HTMLSpanElement;
   private imagesBadge!: HTMLSpanElement;
+  private featureScopeBadge!: HTMLSpanElement;
   private formEl!: HTMLFormElement;
   private priorityButtons = new Map<BugPriority, HTMLButtonElement>();
   private priorityDescEl!: HTMLDivElement;
@@ -1956,10 +2058,11 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   private descriptionInput!: HTMLTextAreaElement;
   private dropzoneBtn!: HTMLButtonElement;
   private fileInput!: HTMLInputElement;
-  private attachmentListEl!: HTMLDivElement;
+  private capturedItemsEl!: HTMLDivElement;
   private attachmentErrorEl!: HTMLParagraphElement;
   private statusRegion!: HTMLDivElement;
   private submitBtn!: HTMLButtonElement;
+  private submitTextEl!: HTMLSpanElement;
   private toastRegionEl!: HTMLDivElement;
   private toastEl!: HTMLDivElement;
   private toastTextSpan!: HTMLSpanElement;
@@ -2054,9 +2157,71 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     return this.selectedPriority;
   }
 
+  public getReportType(): ReportType {
+    return this.reportType;
+  }
+
+  public setReportType(type: ReportType): void {
+    this.reportType = type;
+    const isFeature = type === ReportType.Feature;
+    for (const [btnType, btn] of this.typeButtons.entries()) {
+      const checked = btnType === type;
+      btn.setAttribute('aria-checked', checked ? 'true' : 'false');
+      btn.setAttribute('tabindex', checked ? '0' : '-1');
+    }
+    this.headingEl.textContent = isFeature ? 'Request a Feature' : 'Report a Bug';
+    this.subtitleEl.textContent = isFeature
+      ? 'Visual context & reference items only (no logs or crash dumps)'
+      : getSubtitleForProfile(this.hostProfile);
+    this.titleInput.placeholder = isFeature
+      ? 'Summarize the feature or improvement'
+      : 'Briefly summarize the issue';
+    this.descriptionInput.placeholder = isFeature
+      ? 'Why is this valuable? Describe desired behavior or workflow'
+      : 'Steps to reproduce, expected vs actual behavior';
+    this.submitTextEl.textContent = isFeature ? 'Submit Feature' : 'Submit Bug';
+
+    // Update all priority button labels & aria-labels to match Bug vs Feature
+    for (const prio of BUG_PRIORITY_ORDER) {
+      const btn = this.priorityButtons.get(prio);
+      if (!btn) {
+        continue;
+      }
+      const meta = getPriorityMeta(prio, type);
+      btn.setAttribute('aria-label', `${meta.code} ${meta.label}: ${meta.description}`);
+      const nameSpan = btn.querySelector('.bs-priority-name');
+      if (nameSpan) {
+        nameSpan.textContent = meta.shortLabel;
+      }
+    }
+    this.setPriority(this.selectedPriority);
+    this.refreshBadges();
+  }
+
+  public removeCapturedObject(objectId: string): void {
+    if (!this.captureTarget) {
+      return;
+    }
+    const remaining = this.captureTarget.objects.filter((obj) => obj.id !== objectId);
+    if (remaining.length === 0) {
+      this.captureTarget = {
+        kind: CaptureTargetKind.FullViewport,
+        objects: [],
+      };
+      this.setCaptureMode(WidgetCaptureMode.FullViewport);
+    } else {
+      this.captureTarget = {
+        ...this.captureTarget,
+        objects: remaining,
+      };
+    }
+    this.renderCapturedItems();
+    this.refreshBadges();
+  }
+
   public setPriority(priority: BugPriority): void {
     this.selectedPriority = priority;
-    const meta = BUG_PRIORITY_META[priority];
+    const meta = getPriorityMeta(priority, this.reportType);
     for (const [btnPriority, btn] of this.priorityButtons.entries()) {
       const checked = btnPriority === priority;
       btn.setAttribute('aria-checked', checked ? 'true' : 'false');
@@ -2098,6 +2263,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
 
   public setCaptureTarget(target: CaptureTarget | undefined): void {
     this.captureTarget = target;
+    this.renderCapturedItems();
     this.refreshBadges();
   }
 
@@ -2112,6 +2278,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
         kind: CaptureTargetKind.FullViewport,
         objects: [],
       };
+      this.renderCapturedItems();
       this.refreshBadges();
     }
   }
@@ -2326,7 +2493,10 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     }
     const profile = this.client.getHostAppProfile(this.ownerDocument);
     this.hostProfile = profile;
-    this.subtitleEl.textContent = getSubtitleForProfile(profile);
+    this.subtitleEl.textContent =
+      this.reportType === ReportType.Feature
+        ? 'Visual context & reference items only (no logs or crash dumps)'
+        : getSubtitleForProfile(profile);
     this.profileSummaryEl.textContent = profile.summary;
 
     const doc = this.ownerDocument;
@@ -2376,17 +2546,22 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   }
 
   private refreshBadges(): void {
+    const isFeature = this.reportType === ReportType.Feature;
     const objectCount = this.captureTarget?.objects.length ?? 0;
     const logCount = this.client?.getAppLogs().length ?? 0;
     const netCount = this.client?.getNetworkLogs().length ?? 0;
-    const hasWasm = this.hostProfile?.capabilities.includes(AppCapability.WasmRuntime) ?? false;
+    const hasWasm =
+      !isFeature && (this.hostProfile?.capabilities.includes(AppCapability.WasmRuntime) ?? false);
     const wasmCount = hasWasm ? (this.client?.getWasmDiagnostics().modules.length ?? 0) : 0;
     const imgCount = this.attachedImages.length;
 
+    this.featureScopeBadge.hidden = !isFeature;
     this.objectsBadge.textContent = `Objects: ${objectCount}`;
     this.objectsBadge.setAttribute('data-active', objectCount > 0 ? 'true' : 'false');
+    this.logsBadge.hidden = isFeature;
     this.logsBadge.textContent = `Logs: ${logCount}`;
     this.logsBadge.setAttribute('data-active', logCount > 0 ? 'true' : 'false');
+    this.networkBadge.hidden = isFeature;
     this.networkBadge.textContent = `Network: ${netCount}`;
     this.networkBadge.setAttribute('data-active', netCount > 0 ? 'true' : 'false');
     this.imagesBadge.hidden = imgCount === 0;
@@ -2397,25 +2572,67 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       this.wasmBadge.textContent = `WASM: ${wasmCount}`;
       this.wasmBadge.setAttribute('data-active', wasmCount > 0 ? 'true' : 'false');
     }
+    this.renderCapturedItems();
   }
 
-  private renderAttachedImages(): void {
+  private renderCapturedItems(): void {
+    if (!this.capturedItemsEl) {
+      return;
+    }
     const doc = this.ownerDocument;
-    this.attachmentListEl.replaceChildren();
+    const objects = this.captureTarget?.objects ?? [];
+    this.capturedItemsEl.replaceChildren();
+    this.capturedItemsEl.hidden = objects.length === 0 && this.attachedImages.length === 0;
+
+    for (const obj of objects) {
+      const chip = doc.createElement('div');
+      chip.className = 'bs-item-chip';
+      chip.setAttribute('data-kind', 'object');
+      chip.setAttribute('data-testid', 'bs-selected-object-chip');
+
+      const meta = doc.createElement('span');
+      meta.className = 'bs-attachment-meta';
+      const kindPill = doc.createElement('span');
+      kindPill.className = 'bs-item-kind-pill';
+      kindPill.textContent = obj.tagName || obj.kind.replace(/_/g, ' ');
+      const name = doc.createElement('span');
+      name.className = 'bs-attachment-name';
+      const displayLabel = obj.label || obj.selector || obj.id;
+      name.textContent = displayLabel;
+      meta.append(kindPill, name);
+
+      const removeBtn = doc.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'bs-chip-remove';
+      removeBtn.setAttribute('data-testid', 'bs-remove-object-btn');
+      removeBtn.setAttribute('aria-label', `Remove selected item ${displayLabel}`);
+      removeBtn.appendChild(createCloseSvgIcon(doc, 13));
+      removeBtn.addEventListener('click', () => {
+        this.removeCapturedObject(obj.id);
+      });
+
+      chip.append(meta, removeBtn);
+      this.capturedItemsEl.appendChild(chip);
+    }
+
     this.attachedImages.forEach((img, index) => {
       const chip = doc.createElement('div');
-      chip.className = 'bs-attachment-chip';
+      chip.className = 'bs-item-chip';
+      chip.setAttribute('data-kind', 'image');
       chip.setAttribute('data-testid', 'bs-attachment-chip');
 
       const meta = doc.createElement('span');
       meta.className = 'bs-attachment-meta';
+      const kindPill = doc.createElement('span');
+      kindPill.className = 'bs-item-kind-pill';
+      kindPill.textContent = 'IMG';
       const name = doc.createElement('span');
       name.className = 'bs-attachment-name';
       name.textContent = img.filename;
       const size = doc.createElement('span');
       size.className = 'bs-attachment-size';
       size.textContent = formatByteSize(img.bytes.byteLength);
-      meta.append(name, size);
+      meta.append(kindPill, name, size);
 
       const removeBtn = doc.createElement('button');
       removeBtn.type = 'button';
@@ -2424,12 +2641,11 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       removeBtn.appendChild(createCloseSvgIcon(doc, 13));
       removeBtn.addEventListener('click', () => {
         this.attachedImages.splice(index, 1);
-        this.renderAttachedImages();
         this.refreshBadges();
       });
 
       chip.append(meta, removeBtn);
-      this.attachmentListEl.appendChild(chip);
+      this.capturedItemsEl.appendChild(chip);
     });
   }
 
@@ -2466,7 +2682,6 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     if (errors.length > 0) {
       this.setAttachmentError(errors[0] ?? 'Some images could not be attached.');
     }
-    this.renderAttachedImages();
     this.refreshBadges();
   }
 
@@ -2539,9 +2754,12 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     }
     this.titleInput.removeAttribute('aria-invalid');
 
+    const reportType = this.reportType;
+    const isFeature = reportType === ReportType.Feature;
     const priority = this.selectedPriority;
     const severity = priorityToSeverity(priority);
-    const hasWasm = this.hostProfile?.capabilities.includes(AppCapability.WasmRuntime) ?? false;
+    const hasWasm =
+      !isFeature && (this.hostProfile?.capabilities.includes(AppCapability.WasmRuntime) ?? false);
 
     this.submitting = true;
     this.submitBtn.disabled = true;
@@ -2554,12 +2772,14 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       const result = await this.client.captureAndSubmit({
         title,
         description,
+        reportType,
+        reportSource: ReportSource.Widget,
         priority,
         severity,
         captureTarget: this.captureTarget,
         includeScreenshot: true,
-        includeAppLogs: true,
-        includeNetworkLogs: true,
+        includeAppLogs: !isFeature,
+        includeNetworkLogs: !isFeature,
         includeWasmDiagnostics: hasWasm,
         screenshot: this.capturedScreenshot,
         attachments: this.attachedImages.length > 0 ? this.attachedImages : undefined,
@@ -2567,7 +2787,10 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
           if (stage === SubmissionStage.Failed) {
             this.setStatus(detail ?? 'Submission failed.', 'error');
           } else if (stage === SubmissionStage.Completed) {
-            this.setStatus(`Submitted! Bug ID: ${detail ?? ''}`, 'success');
+            this.setStatus(
+              `Submitted! ${isFeature ? 'Feature' : 'Bug'} ID: ${detail ?? ''}`,
+              'success',
+            );
           } else {
             this.setStatus(detail ?? `Status: ${stage}`, 'progress');
           }
@@ -2580,14 +2803,14 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
         result.bugId,
       );
 
-      this.setStatus(`Submitted! Bug ID: ${result.bugId}`, 'success');
+      this.setStatus(`Submitted! ${isFeature ? 'Feature' : 'Bug'} ID: ${result.bugId}`, 'success');
       this.titleInput.value = '';
       this.descriptionInput.value = '';
       this.attachedImages = [];
-      this.renderAttachedImages();
       this.setAttachmentError('');
       this.capturedScreenshot = undefined;
       this.setPriority(BugPriority.P3);
+      this.setReportType(ReportType.Bug);
       this.setCaptureMode(WidgetCaptureMode.FullViewport);
       this.onSubmitted?.(result);
       this.close();
@@ -2738,14 +2961,14 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     brandMark.appendChild(createBugSvgIcon(doc, 18));
 
     const titleWrap = doc.createElement('div');
-    const heading = doc.createElement('h1');
-    heading.id = 'bs-dialog-title';
-    heading.className = 'bs-title';
-    heading.textContent = 'Report a Bug';
+    this.headingEl = doc.createElement('h1');
+    this.headingEl.id = 'bs-dialog-title';
+    this.headingEl.className = 'bs-title';
+    this.headingEl.textContent = 'Report a Bug';
     this.subtitleEl = doc.createElement('p');
     this.subtitleEl.className = 'bs-subtitle';
     this.subtitleEl.textContent = 'Auto-captures screenshot, logs & diagnostics';
-    titleWrap.append(heading, this.subtitleEl);
+    titleWrap.append(this.headingEl, this.subtitleEl);
     brand.append(brandMark, titleWrap);
 
     const closeBtn = doc.createElement('button');
@@ -2784,7 +3007,47 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     const body = doc.createElement('div');
     body.className = 'bs-body';
 
-    // 0. Detected App Capability Profile Strip
+    // 0. Report Type Segmented Control (Bug | Feature)
+    const typeToggle = doc.createElement('div');
+    typeToggle.className = 'bs-type-toggle';
+    typeToggle.setAttribute('role', 'radiogroup');
+    typeToggle.setAttribute('aria-label', 'Report type');
+
+    const typeSpecs: ReadonlyArray<{ type: ReportType; label: string }> = [
+      { type: ReportType.Bug, label: 'Bug Report' },
+      { type: ReportType.Feature, label: 'Feature Request' },
+    ];
+    for (const spec of typeSpecs) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bs-type-btn';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('data-type', spec.type);
+      btn.setAttribute('data-testid', `bs-type-${spec.type}`);
+      btn.setAttribute('aria-checked', spec.type === this.reportType ? 'true' : 'false');
+      btn.setAttribute('tabindex', spec.type === this.reportType ? '0' : '-1');
+      btn.textContent = spec.label;
+      btn.addEventListener('click', () => {
+        this.setReportType(spec.type);
+      });
+      btn.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (
+          event.key === 'ArrowRight' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown'
+        ) {
+          event.preventDefault();
+          const next = spec.type === ReportType.Bug ? ReportType.Feature : ReportType.Bug;
+          this.setReportType(next);
+          this.typeButtons.get(next)?.focus();
+        }
+      });
+      this.typeButtons.set(spec.type, btn);
+      typeToggle.appendChild(btn);
+    }
+
+    // 1. Detected App Capability Profile Strip
     this.profileStripEl = doc.createElement('div');
     this.profileStripEl.className = 'bs-profile-strip';
     this.profileStripEl.setAttribute('data-testid', 'bs-profile-strip');
@@ -2795,12 +3058,9 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.profileChipsEl.className = 'bs-profile-chips';
     this.profileStripEl.append(this.profileSummaryEl, this.profileChipsEl);
 
-    // 1. Project-Type-Aware Capture Mode Section
+    // 2. Compact Pickers (Capture Modes + Attach Image) + Unified Selected Items & Images List
     const captureSection = doc.createElement('div');
-    captureSection.className = 'bs-section';
-    const captureLabel = doc.createElement('span');
-    captureLabel.className = 'bs-section-label';
-    captureLabel.textContent = 'Capture Scope';
+    captureSection.className = 'bs-picker-row';
 
     const modeBar = doc.createElement('div');
     modeBar.className = 'bs-modes';
@@ -2829,11 +3089,60 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.modeHint.className = 'bs-mode-hint';
     this.modeHint.textContent = getModeHintForProfile(this.captureMode, null);
 
-    captureSection.append(captureLabel, modeBar, this.modeHint);
+    // Compact image dropzone directly beneath capture mode buttons
+    const dropzoneSection = doc.createElement('div');
+    dropzoneSection.className = 'bs-dropzone';
 
-    // 2. Auto-Captured Telemetry Summary Bar (read-only — no user capture toggles)
+    this.dropzoneBtn = doc.createElement('button');
+    this.dropzoneBtn.type = 'button';
+    this.dropzoneBtn.className = 'bs-dropzone-btn';
+    this.dropzoneBtn.setAttribute('data-testid', 'bs-image-dropzone');
+    this.dropzoneBtn.setAttribute('data-drag-active', 'false');
+    this.dropzoneBtn.appendChild(createUploadImageSvgIcon(doc));
+    const dzText = doc.createElement('span');
+    dzText.textContent = `Add image (paste, drop, or browse · max ${MAX_ATTACHED_IMAGES})`;
+    this.dropzoneBtn.appendChild(dzText);
+    this.dropzoneBtn.addEventListener('click', () => {
+      this.fileInput.click();
+    });
+
+    this.fileInput = doc.createElement('input');
+    this.fileInput.type = 'file';
+    this.fileInput.className = 'bs-file-input';
+    this.fileInput.accept = 'image/png,image/jpeg,image/webp';
+    this.fileInput.multiple = true;
+    this.fileInput.tabIndex = -1;
+    this.fileInput.setAttribute('aria-hidden', 'true');
+    this.fileInput.setAttribute('data-testid', 'bs-image-file-input');
+    this.fileInput.addEventListener('change', () => {
+      const files = this.fileInput.files ? Array.from(this.fileInput.files) : [];
+      this.fileInput.value = '';
+      void this.ingestImageFiles(files);
+    });
+
+    this.attachmentErrorEl = doc.createElement('p');
+    this.attachmentErrorEl.className = 'bs-attachment-error';
+    this.attachmentErrorEl.setAttribute('role', 'alert');
+
+    dropzoneSection.append(this.dropzoneBtn, this.fileInput, this.attachmentErrorEl);
+
+    // Unified Selected Objects + Additional Images List directly below pickers
+    this.capturedItemsEl = doc.createElement('div');
+    this.capturedItemsEl.className = 'bs-captured-items';
+    this.capturedItemsEl.setAttribute('data-testid', 'bs-captured-items');
+    this.capturedItemsEl.setAttribute('role', 'list');
+    this.capturedItemsEl.setAttribute('aria-label', 'Selected items and attached images');
+    this.capturedItemsEl.hidden = true;
+
+    // Auto-Captured Telemetry Summary Bar
     const badgesRow = doc.createElement('div');
     badgesRow.className = 'bs-badges';
+
+    this.featureScopeBadge = doc.createElement('span');
+    this.featureScopeBadge.className = 'bs-badge';
+    this.featureScopeBadge.setAttribute('data-badge', 'feature_scope');
+    this.featureScopeBadge.textContent = 'Visual context only';
+    this.featureScopeBadge.hidden = true;
 
     this.objectsBadge = doc.createElement('span');
     this.objectsBadge.className = 'bs-badge';
@@ -2869,6 +3178,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.imagesBadge.hidden = true;
 
     badgesRow.append(
+      this.featureScopeBadge,
       this.objectsBadge,
       this.logsBadge,
       this.networkBadge,
@@ -2877,24 +3187,22 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       this.imagesBadge,
     );
 
-    // 3. Report Fields — P1–P5 Priority placed ABOVE Title
+    captureSection.append(modeBar, dropzoneSection, this.capturedItemsEl, badgesRow, this.modeHint);
+
+    // 3. Prominent Primary Authoring Area: P1–P5 (no visible heading!) + Title + Description
     const fields = doc.createElement('div');
     fields.className = 'bs-fields';
 
     const priorityField = doc.createElement('div');
     priorityField.className = 'bs-field';
-    const priorityLabel = doc.createElement('span');
-    priorityLabel.id = 'bs-priority-label';
-    priorityLabel.className = 'bs-label';
-    priorityLabel.textContent = 'Priority (P1 Critical – P5 Trivial)';
 
     const priorityGroup = doc.createElement('div');
     priorityGroup.className = 'bs-priority-group';
     priorityGroup.setAttribute('role', 'radiogroup');
-    priorityGroup.setAttribute('aria-labelledby', 'bs-priority-label');
+    priorityGroup.setAttribute('aria-label', 'Priority level');
 
     for (const prio of BUG_PRIORITY_ORDER) {
-      const meta = BUG_PRIORITY_META[prio];
+      const meta = getPriorityMeta(prio, this.reportType);
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'bs-priority-btn';
@@ -2945,7 +3253,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.priorityDescEl.setAttribute('aria-live', 'polite');
     this.setPriority(this.selectedPriority);
 
-    priorityField.append(priorityLabel, priorityGroup, this.priorityDescEl);
+    priorityField.append(priorityGroup, this.priorityDescEl);
 
     const titleField = doc.createElement('div');
     titleField.className = 'bs-field';
@@ -2968,6 +3276,12 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
         this.titleInput.removeAttribute('aria-invalid');
       }
     });
+    // Safeguard: plain Enter inside Title must do nothing; only Ctrl/Cmd+Enter submits.
+    this.titleInput.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (!event.isComposing && event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+      }
+    });
     titleField.append(titleLabel, this.titleInput);
 
     const descField = doc.createElement('div');
@@ -2985,72 +3299,12 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
 
     fields.append(priorityField, titleField, descField);
 
-    // 4. Paste / Drag-and-Drop Extra Images Section (no inline preview in widget)
-    const dropzoneSection = doc.createElement('div');
-    dropzoneSection.className = 'bs-dropzone';
-
-    const dropLabel = doc.createElement('span');
-    dropLabel.className = 'bs-section-label';
-    dropLabel.textContent = 'Extra Images (Optional)';
-
-    this.dropzoneBtn = doc.createElement('button');
-    this.dropzoneBtn.type = 'button';
-    this.dropzoneBtn.className = 'bs-dropzone-btn';
-    this.dropzoneBtn.setAttribute('data-testid', 'bs-image-dropzone');
-    this.dropzoneBtn.setAttribute('data-drag-active', 'false');
-    this.dropzoneBtn.appendChild(createUploadImageSvgIcon(doc));
-    const dzText = doc.createElement('span');
-    dzText.textContent = 'Paste, drag & drop, or browse images';
-    const dzSub = doc.createElement('span');
-    dzSub.className = 'bs-dropzone-sub';
-    dzSub.textContent = `PNG, JPEG, or WebP · up to ${MAX_ATTACHED_IMAGES} files (previewed in dashboard)`;
-    this.dropzoneBtn.append(dzText, dzSub);
-    this.dropzoneBtn.addEventListener('click', () => {
-      this.fileInput.click();
-    });
-
-    this.fileInput = doc.createElement('input');
-    this.fileInput.type = 'file';
-    this.fileInput.className = 'bs-file-input';
-    this.fileInput.accept = 'image/png,image/jpeg,image/webp';
-    this.fileInput.multiple = true;
-    this.fileInput.tabIndex = -1;
-    this.fileInput.setAttribute('aria-hidden', 'true');
-    this.fileInput.setAttribute('data-testid', 'bs-image-file-input');
-    this.fileInput.addEventListener('change', () => {
-      const files = this.fileInput.files ? Array.from(this.fileInput.files) : [];
-      this.fileInput.value = '';
-      void this.ingestImageFiles(files);
-    });
-
-    this.attachmentListEl = doc.createElement('div');
-    this.attachmentListEl.className = 'bs-attachment-list';
-
-    this.attachmentErrorEl = doc.createElement('p');
-    this.attachmentErrorEl.className = 'bs-attachment-error';
-    this.attachmentErrorEl.setAttribute('role', 'alert');
-
-    dropzoneSection.append(
-      dropLabel,
-      this.dropzoneBtn,
-      this.fileInput,
-      this.attachmentErrorEl,
-      this.attachmentListEl,
-    );
-
     this.statusRegion = doc.createElement('div');
     this.statusRegion.className = 'bs-status';
     this.statusRegion.setAttribute('role', 'status');
     this.statusRegion.setAttribute('aria-live', 'polite');
 
-    body.append(
-      this.profileStripEl,
-      captureSection,
-      badgesRow,
-      fields,
-      dropzoneSection,
-      this.statusRegion,
-    );
+    body.append(typeToggle, fields, captureSection, this.profileStripEl, this.statusRegion);
 
     // Sticky Footer
     const footer = doc.createElement('footer');
@@ -3073,9 +3327,9 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.submitBtn.type = 'submit';
     this.submitBtn.className = 'bs-btn bs-btn-primary';
     this.submitBtn.appendChild(createSendSvgIcon(doc));
-    const submitText = doc.createElement('span');
-    submitText.textContent = 'Submit Bug';
-    this.submitBtn.appendChild(submitText);
+    this.submitTextEl = doc.createElement('span');
+    this.submitTextEl.textContent = 'Submit Bug';
+    this.submitBtn.appendChild(this.submitTextEl);
 
     footerActions.append(cancelBtn, this.submitBtn);
     footer.append(footerHint, footerActions);

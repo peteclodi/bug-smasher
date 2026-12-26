@@ -64,4 +64,22 @@ describe('LocalDiagnosticsService', () => {
     expect(service.totalCount()).toBe(0);
     expect(service.errorCount()).toBe(0);
   });
+
+  it('persists floating pill visibility and position cleanly with reset', () => {
+    localStorage.clear();
+    service.setPillPosition({ x: 320, y: 180 });
+    expect(service.pillPosition()).toEqual({ x: 320, y: 180 });
+    expect(JSON.parse(localStorage.getItem('bs_diag_pill_pos') ?? 'null')).toEqual({
+      x: 320,
+      y: 180,
+    });
+
+    service.setPillVisible(false);
+    expect(service.pillVisible()).toBe(false);
+    expect(localStorage.getItem('bs_diag_pill_visible')).toBe('false');
+
+    service.resetPillPosition();
+    expect(service.pillPosition()).toBeNull();
+    expect(localStorage.getItem('bs_diag_pill_pos')).toBeNull();
+  });
 });

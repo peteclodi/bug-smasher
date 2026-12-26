@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AdminStore } from '../../application/admin.store';
-import { ThemeSwitcherComponent } from '../components/theme-switcher.component';
 import {
   HlmAlertDirective,
   HlmAlertVariant,
@@ -21,14 +20,9 @@ import { isModEnter } from '../keyboard-shortcuts';
     HlmInputDirective,
     HlmAlertDirective,
     HlmBadgeDirective,
-    ThemeSwitcherComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="bs-login-theme-corner">
-      <bs-theme-switcher />
-    </div>
-
     <main id="main-content" class="bs-login-wrap">
       <section class="bs-card bs-login-card" aria-labelledby="login-heading">
         <div class="bs-brand bs-px-0 bs-mb-md">

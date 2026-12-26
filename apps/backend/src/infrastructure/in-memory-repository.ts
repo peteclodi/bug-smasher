@@ -4,6 +4,8 @@ import {
   WidgetTheme,
   canMcpKeyAccessProject,
   resolveBugPriority,
+  resolveReportSource,
+  resolveReportType,
   type ArtifactRef,
   type AuditLogEntry,
   type BugComment,
@@ -177,6 +179,12 @@ export class InMemoryBugRepository implements BugRepositoryPort {
         return false;
       }
       if (filter.priority && resolveBugPriority(bug.priority, bug.severity) !== filter.priority) {
+        return false;
+      }
+      if (filter.reportType && resolveReportType(bug.reportType) !== filter.reportType) {
+        return false;
+      }
+      if (filter.reportSource && resolveReportSource(bug.reportSource) !== filter.reportSource) {
         return false;
       }
       if (filter.hasWasmError !== undefined && bugHasWasmError(bug) !== filter.hasWasmError) {

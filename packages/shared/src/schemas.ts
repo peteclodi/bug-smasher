@@ -13,6 +13,8 @@ import {
   CommentAuthorType,
   LogLevel,
   McpScope,
+  ReportSource,
+  ReportType,
   WidgetCorner,
   WidgetTheme,
 } from './enums.js';
@@ -176,6 +178,8 @@ export const ArtifactRefSchema = ArtifactManifestItemSchema.extend({
 export const BugReportSchema = z.object({
   id: z.string().min(1).max(128),
   projectId: z.string().min(1).max(128),
+  reportType: z.enum(ReportType).optional(),
+  reportSource: z.enum(ReportSource).optional(),
   title: z.string().min(1).max(256),
   description: z.string().max(32768),
   severity: z.enum(BugSeverity),
@@ -242,6 +246,8 @@ export const AuditLogEntrySchema = z.object({
 export const IngestBugRequestSchema = z
   .object({
     projectId: z.string().min(1).max(128).optional(),
+    reportType: z.enum(ReportType).optional(),
+    reportSource: z.enum(ReportSource).optional(),
     title: z.string().min(1).max(256),
     description: z.string().max(32768),
     severity: z.enum(BugSeverity).optional(),
@@ -285,6 +291,28 @@ export const IngestBugResponseSchema = z.object({
   createdAt: z.string().min(1).max(64),
   dashboardUrl: z.string().url().max(2048).optional(),
 });
+
+export const AdminCreateReportRequestSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    reportType: z.enum(ReportType).default(ReportType.Bug),
+    title: z.string().trim().min(1).max(256),
+    description: z.string().max(32768).default(''),
+    priority: z.enum(BugPriority).default(BugPriority.P3),
+    platform: z.enum(BugPlatform).optional(),
+    tags: z.array(z.string().min(1).max(64)).max(32).optional(),
+    artifacts: z.array(ArtifactManifestItemSchema).max(20).default([]),
+  })
+  .refine(
+    (req) => {
+      const totalBytes = req.artifacts.reduce((sum, item) => sum + item.sizeBytes, 0);
+      return totalBytes <= MAX_BUG_TOTAL_BYTES;
+    },
+    {
+      message: `Total artifact size exceeds maximum allowed (${MAX_BUG_TOTAL_BYTES} bytes)`,
+      path: ['artifacts'],
+    },
+  );
 
 export const FinalizeBugRequestSchema = z.object({
   bugId: z.string().min(1).max(128),

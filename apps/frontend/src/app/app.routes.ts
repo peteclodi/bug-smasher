@@ -100,6 +100,12 @@ export const APP_ROUTES: Routes = [
         loadComponent: () =>
           import('./ui/pages/users-page.component').then((m) => m.UsersPageComponent),
       },
+      {
+        path: AdminRoute.Settings,
+        title: 'Settings | Bug Smasher',
+        loadComponent: () =>
+          import('./ui/pages/settings-page.component').then((m) => m.SettingsPageComponent),
+      },
     ],
   },
   {

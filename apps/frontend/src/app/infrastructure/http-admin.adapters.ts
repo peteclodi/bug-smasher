@@ -1,11 +1,14 @@
 import { inject, Injectable, type Provider } from '@angular/core';
 import {
+  type AdminCreateReportRequest,
   type AppLogEntry,
   ArtifactKind,
   ArtifactMimeType,
+  type ArtifactManifestItem,
   type BugComment,
   type BugReport,
   getPermissionsForRole,
+  type IngestBugResponse,
   LogLevel,
   type McpKeySummary,
   type McpToolInvocationResult,
@@ -18,6 +21,7 @@ import {
   type UserStatus,
   type WidgetConfig,
 } from '@bug-smasher/shared';
+import { sha256Hex } from '@bug-smasher/web-sdk';
 import { LocalDiagnosticsService } from '../application/local-diagnostics.service';
 import { SecuritySessionState } from '../application/security-session.state';
 import {
@@ -32,6 +36,7 @@ import {
   type AuthSessionResponse,
   type BugFilterCriteria,
   type BugTelemetryBundle,
+  type CreateAdHocReportInput,
   type CreatedMcpKeySecret,
   type CreateMcpKeyInput,
   type CreateProjectInput,
@@ -380,6 +385,12 @@ export class HttpAdminBugsAdapter extends AdminBugsPort {
     if (filters.projectId) {
       query.set('projectId', filters.projectId);
     }
+    if (filters.reportType !== FilterAllOption.All) {
+      query.set('reportType', filters.reportType);
+    }
+    if (filters.reportSource !== FilterAllOption.All) {
+      query.set('reportSource', filters.reportSource);
+    }
     if (filters.platform !== FilterAllOption.All) {
       query.set('platform', filters.platform);
     }
@@ -405,6 +416,77 @@ export class HttpAdminBugsAdapter extends AdminBugsPort {
       HttpMethod.Get,
     );
     return Array.isArray(response) ? response : (response.bugs ?? []);
+  }
+
+  override async createAdHocReport(input: CreateAdHocReportInput): Promise<BugReport> {
+    const artifacts: ArtifactManifestItem[] = [];
+    const bytesById = new Map<string, { bytes: Uint8Array; mimeType: ArtifactMimeType }>();
+    for (const att of input.attachments ?? []) {
+      const sha256 = await sha256Hex(att.bytes);
+      const artifactId = `custom-${crypto.randomUUID()}`;
+      artifacts.push({
+        artifactId,
+        kind: ArtifactKind.Custom,
+        filename: att.filename,
+        mimeType: att.mimeType,
+        sizeBytes: att.bytes.byteLength,
+        sha256,
+      });
+      bytesById.set(artifactId, { bytes: att.bytes, mimeType: att.mimeType });
+    }
+
+    const payload: AdminCreateReportRequest = {
+      projectId: input.projectId,
+      reportType: input.reportType,
+      title: input.title,
+      description: input.description,
+      priority: input.priority,
+      ...(input.platform ? { platform: input.platform } : {}),
+      ...(input.tags && input.tags.length > 0 ? { tags: input.tags } : {}),
+      artifacts,
+    };
+
+    const created = await this.http.requestJson<IngestBugResponse>(
+      '/api/v1/bugs',
+      HttpMethod.Post,
+      payload,
+    );
+
+    const uploadedArtifactIds: string[] = [];
+    for (const grant of created.uploadGrants) {
+      const entry = bytesById.get(grant.artifactId);
+      if (!entry) {
+        continue;
+      }
+      const copy = new ArrayBuffer(entry.bytes.byteLength);
+      new Uint8Array(copy).set(entry.bytes);
+      const uploadRes = await fetch(grant.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': entry.mimeType },
+        body: copy,
+      });
+      if (!uploadRes.ok) {
+        throw new AdminApiError(uploadRes.status, `Failed to upload image attachment.`);
+      }
+      uploadedArtifactIds.push(grant.artifactId);
+    }
+
+    if (created.uploadGrants.length > 0) {
+      await this.http.requestJson(
+        `/api/v1/bugs/${encodeURIComponent(created.bugId)}/finalize`,
+        HttpMethod.Post,
+        {
+          bugId: created.bugId,
+          uploadedArtifactIds,
+        },
+      );
+    }
+
+    const fetched = await this.getBugById(created.bugId);
+    if (!fetched) {
+      throw new AdminApiError(500, 'Created report could not be loaded.');
+    }
+    return fetched;
   }
 
   override async getBugById(bugId: string): Promise<BugReport | null> {
