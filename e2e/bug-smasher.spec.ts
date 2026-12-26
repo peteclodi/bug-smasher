@@ -1454,8 +1454,10 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     // Reset button position from Settings
     await page.getByTestId('settings-reset-diag-pos-btn').click();
-    const resetBox = await pill.boundingBox();
-    expect(Math.abs(resetBox!.x - beforeBox!.x)).toBeLessThan(10);
+    await expect(pill).not.toHaveClass(/bs-diag-pill-custom-pos/);
+    await expect
+      .poll(async () => Math.abs(((await pill.boundingBox())?.x ?? -999) - beforeBox!.x))
+      .toBeLessThan(10);
 
     // Ad hoc Feature Report creation directly in Bug Smasher Admin
     await page.getByTestId('nav-bugs').click();
