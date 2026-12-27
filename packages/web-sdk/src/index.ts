@@ -102,6 +102,22 @@ export type {
 } from './client.js';
 
 export {
+  HOST_THEME_CSS_VAR_MAP,
+  HostThemeValueKind,
+  ResolvedWidgetTheme,
+  buildHostThemeCss,
+  detectHostFontFamily,
+  detectHostResolvedTheme,
+  sanitizeHostThemeValue,
+} from './host-theme.js';
+export type {
+  WidgetHostColors,
+  WidgetHostFonts,
+  WidgetHostSpacing,
+  WidgetHostTheme,
+} from './host-theme.js';
+
+export {
   BUG_SMASHER_WIDGET_TAG,
   BugSmasherWidgetElement,
   DEFAULT_TOAST_DURATION_MS,

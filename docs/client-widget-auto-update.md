@@ -237,3 +237,78 @@ When iterating on unreleased `packages/web-sdk` changes locally against a client
    - Screenshots render cleanly and download properly.
    - Console logs, redacted network spans, and (where applicable) WASM diagnostics are attached.
    - Zero CSP violations or CORS errors appear in DevTools Console.
+
+---
+
+## 8. Host Theming (Colors, Fonts & Spacing Only)
+
+The widget stays structurally encapsulated inside Shadow DOM (**no `::part()` selectors**), so host apps can customize **only colors, fonts, and spacing** — overall layout, spacing bounds, and accessibility contrast remain owned by Bug Smasher.
+
+### Automatic Host Light/Dark & Font Sync
+
+By default (`theme: 'auto'`, `syncHostTheme: true`), `<bug-smasher-widget>` detects and reactively tracks the host's active color scheme via a `MutationObserver` and `prefers-color-scheme` listener:
+
+1. `data-theme`, `data-color-scheme`, or `data-bs-theme` on `<html>` / `<body>`
+2. `.dark` / `.theme-dark` / `.dark-theme` or `.light` / `.theme-light` / `.light-theme` classes
+3. `<meta name="color-scheme" content="light" | "dark">`
+4. Computed `color-scheme` and `background-color` luminance
+5. System `prefers-color-scheme` media query fallback
+
+It also inherits the host's computed `font-family` when no explicit font token is supplied. Pass `syncHostTheme: false` or an explicit `theme: 'light' | 'dark'` to opt out.
+
+### Option A: Inherited CSS Custom Properties (Recommended)
+
+Set any subset of `--bug-smasher-*` tokens on `:root`, `body`, or `<bug-smasher-widget>`. Derived surfaces, borders, focus rings, and translucent overlays automatically harmonize via `color-mix()`.
+
+```css
+:root {
+  /* Colors */
+  --bug-smasher-color-bg: #121621;
+  --bug-smasher-color-bg-elevated: #181e2c;
+  --bug-smasher-color-surface: #1e2638;
+  --bug-smasher-color-surface-hover: #242e43;
+  --bug-smasher-color-border: #242d3f;
+  --bug-smasher-color-border-strong: #35425c;
+  --bug-smasher-color-text: #f1f5f9;
+  --bug-smasher-color-text-secondary: #b6c2d4;
+  --bug-smasher-color-text-muted: #94a3b8;
+  --bug-smasher-color-accent: #5eead4;
+  --bug-smasher-color-accent-hover: #99f6e4;
+  --bug-smasher-color-accent-text: #041316;
+  --bug-smasher-color-danger: #f87171;
+  --bug-smasher-color-success: #34d399;
+
+  /* Fonts */
+  --bug-smasher-font-family: 'Inter', system-ui, sans-serif;
+  --bug-smasher-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --bug-smasher-font-size: 1rem; /* clamped 0.875rem–1.125rem */
+
+  /* Spacing & corner radius (clamped to preserve layout integrity) */
+  --bug-smasher-space-panel-x: 1.25rem;
+  --bug-smasher-space-panel-y: 1rem;
+  --bug-smasher-space-section: 1.125rem;
+  --bug-smasher-space-group: 0.5rem;
+  --bug-smasher-space-field: 0.5rem;
+  --bug-smasher-radius: 0.5625rem;
+}
+```
+
+### Option B: JavaScript `hostTheme` Config & `setHostTheme()`
+
+```ts
+const mounted = sdk.mountBugSmasherWidget({
+  endpoint: 'https://bug-smasher-ce9fb.web.app',
+  projectId: '<PROJECT_ID>',
+  ingestKey: '<PUBLIC_WRITE_ONLY_INGEST_KEY>',
+  hostTheme: {
+    colors: { bg: '#0f172a', accent: '#38bdf8', text: '#f8fafc' },
+    fonts: { sans: "'Space Grotesk', system-ui, sans-serif" },
+    spacing: { panelX: '1.5rem', section: '1.25rem', radius: '0.75rem' },
+  },
+});
+
+// Update dynamically at runtime (pass null to clear)
+mounted.element.setHostTheme({ colors: { accent: '#a78bfa' } });
+```
+
+All `hostTheme` values are strictly sanitized and applied through a dedicated `CSSStyleSheet` (`adoptedStyleSheets`) with zero inline `style=""` attributes, preserving strict `'self'` CSP compatibility. Invalid CSS tokens, `;`, `{`, `}`, `url()`, `@import`, and `expression()` are rejected.

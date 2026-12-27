@@ -1,5 +1,13 @@
 import { WIDGET_STYLES } from './widget-styles.js';
 import {
+  HOST_THEME_CSS_VAR_MAP,
+  ResolvedWidgetTheme,
+  buildHostThemeCss,
+  detectHostFontFamily,
+  detectHostResolvedTheme,
+  type WidgetHostTheme,
+} from './host-theme.js';
+import {
   AppCapability,
   AppParadigm,
   BUG_PRIORITY_ORDER,
@@ -52,6 +60,8 @@ export enum WidgetCaptureMode {
 export interface BugSmasherWidgetConfig extends BugSmasherClientConfig {
   corner?: WidgetCorner;
   theme?: WidgetTheme;
+  hostTheme?: WidgetHostTheme;
+  syncHostTheme?: boolean;
   label?: string;
   hotkey?: string;
   toastDurationMs?: number;
@@ -572,6 +582,16 @@ const BaseHtmlElement: typeof HTMLElement =
 
 export class BugSmasherWidgetElement extends BaseHtmlElement {
   private readonly shadow: ShadowRoot;
+  private hostThemeSheet: CSSStyleSheet | null = null;
+  private hostThemeStyleEl: HTMLStyleElement | null = null;
+  private hostTheme: WidgetHostTheme | null = null;
+  private syncHostTheme = true;
+  private resolvedTheme: ResolvedWidgetTheme = ResolvedWidgetTheme.Light;
+  private hostThemeObserver: MutationObserver | null = null;
+  private prefersDarkMedia: MediaQueryList | null = null;
+  private readonly handlePrefersDarkChange = (): void => {
+    this.syncResolvedTheme();
+  };
   private client: BugSmasherClient | null = null;
   private ownsClient = false;
   private onSubmitted?: (result: SubmitBugResult) => void;
@@ -675,6 +695,8 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   public connectedCallback(): void {
     this.setAttribute('data-bug-smasher-ignore', 'true');
     this.setAttribute('data-theme', this.theme);
+    this.syncResolvedTheme();
+    this.startHostThemeObservers();
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', this.handleGlobalKeydown);
     }
@@ -684,6 +706,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.handleGlobalKeydown);
     }
+    this.stopHostThemeObservers();
     this.clearHighlightTimer();
     this.clearToast();
   }
@@ -704,6 +727,8 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.dashboardUrlOverride = config.dashboardUrl?.trim().replace(/\/+$/, '') || undefined;
     this.corner = config.corner ?? WidgetCorner.BottomRight;
     this.theme = config.theme ?? WidgetTheme.Auto;
+    this.syncHostTheme = config.syncHostTheme ?? true;
+    this.hostTheme = config.hostTheme ?? null;
     this.triggerLabel = config.label ?? 'Report Bug';
     this.parsedHotkey = parseHotkey(config.hotkey ?? 'Ctrl+Shift+B');
     this.toastDurationMs = config.toastDurationMs ?? DEFAULT_TOAST_DURATION_MS;
@@ -713,6 +738,10 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.triggerBtn.setAttribute('aria-label', formatTriggerAriaLabel(this.triggerLabel));
     this.triggerTextSpan.textContent = this.triggerLabel;
     this.setAttribute('data-theme', this.theme);
+    this.syncResolvedTheme();
+    if (this.isConnected) {
+      this.startHostThemeObservers();
+    }
     this.refreshHostProfile();
     this.refreshBadges();
   }
@@ -919,6 +948,110 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
   public setTheme(theme: WidgetTheme): void {
     this.theme = theme;
     this.setAttribute('data-theme', theme);
+    this.syncResolvedTheme();
+  }
+
+  public setHostTheme(theme: WidgetHostTheme | null): void {
+    this.hostTheme = theme;
+    this.applyHostThemeStyles();
+  }
+
+  public getHostTheme(): WidgetHostTheme | null {
+    return this.hostTheme;
+  }
+
+  public getResolvedTheme(): ResolvedWidgetTheme {
+    return this.resolvedTheme;
+  }
+
+  private hasHostFontCustomProperty(): boolean {
+    const view = this.ownerDocument.defaultView;
+    if (!view || typeof view.getComputedStyle !== 'function') {
+      return false;
+    }
+    const fontVar = HOST_THEME_CSS_VAR_MAP.fonts.sans.cssVar;
+    return view.getComputedStyle(this).getPropertyValue(fontVar).trim().length > 0;
+  }
+
+  private applyHostThemeStyles(): void {
+    const shouldInheritFont =
+      this.syncHostTheme && !this.hostTheme?.fonts?.sans && !this.hasHostFontCustomProperty();
+    const detectedFont = shouldInheritFont
+      ? detectHostFontFamily(this.ownerDocument, this.ownerDocument.defaultView)
+      : null;
+    const cssText = buildHostThemeCss(this.hostTheme, detectedFont);
+    if (this.hostThemeSheet && typeof this.hostThemeSheet.replaceSync === 'function') {
+      this.hostThemeSheet.replaceSync(cssText);
+    } else if (this.hostThemeStyleEl) {
+      this.hostThemeStyleEl.textContent = cssText;
+    }
+  }
+
+  private syncResolvedTheme(): void {
+    const view = this.ownerDocument.defaultView;
+    if (this.theme === WidgetTheme.Dark) {
+      this.resolvedTheme = ResolvedWidgetTheme.Dark;
+    } else if (this.theme === WidgetTheme.Light) {
+      this.resolvedTheme = ResolvedWidgetTheme.Light;
+    } else if (this.syncHostTheme) {
+      this.resolvedTheme = detectHostResolvedTheme(this.ownerDocument, view);
+    } else if (view && typeof view.matchMedia === 'function') {
+      this.resolvedTheme = view.matchMedia('(prefers-color-scheme: dark)').matches
+        ? ResolvedWidgetTheme.Dark
+        : ResolvedWidgetTheme.Light;
+    } else {
+      this.resolvedTheme = ResolvedWidgetTheme.Light;
+    }
+    this.setAttribute('data-resolved-theme', this.resolvedTheme);
+    this.applyHostThemeStyles();
+  }
+
+  private startHostThemeObservers(): void {
+    this.stopHostThemeObservers();
+    if (!this.syncHostTheme) {
+      return;
+    }
+    const doc = this.ownerDocument;
+    if (typeof MutationObserver !== 'undefined') {
+      const observer = new MutationObserver(() => {
+        this.syncResolvedTheme();
+      });
+      const attrFilter = ['class', 'data-theme', 'data-color-scheme', 'data-bs-theme', 'style'];
+      if (doc.documentElement) {
+        observer.observe(doc.documentElement, { attributes: true, attributeFilter: attrFilter });
+      }
+      if (doc.body) {
+        observer.observe(doc.body, { attributes: true, attributeFilter: attrFilter });
+      }
+      const metaColorScheme = doc.querySelector('meta[name="color-scheme"]');
+      if (metaColorScheme) {
+        observer.observe(metaColorScheme, { attributes: true, attributeFilter: ['content'] });
+      }
+      this.hostThemeObserver = observer;
+    }
+    const view = doc.defaultView;
+    if (view && typeof view.matchMedia === 'function') {
+      try {
+        const media = view.matchMedia('(prefers-color-scheme: dark)');
+        if (typeof media.addEventListener === 'function') {
+          media.addEventListener('change', this.handlePrefersDarkChange);
+          this.prefersDarkMedia = media;
+        }
+      } catch {
+        // Ignore matchMedia errors in restricted test environments.
+      }
+    }
+  }
+
+  private stopHostThemeObservers(): void {
+    if (this.hostThemeObserver) {
+      this.hostThemeObserver.disconnect();
+      this.hostThemeObserver = null;
+    }
+    if (this.prefersDarkMedia && typeof this.prefersDarkMedia.removeEventListener === 'function') {
+      this.prefersDarkMedia.removeEventListener('change', this.handlePrefersDarkChange);
+      this.prefersDarkMedia = null;
+    }
   }
 
   public getCaptureTarget(): CaptureTarget | undefined {
@@ -1793,10 +1926,13 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     ) {
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(WIDGET_STYLES);
-      this.shadow.adoptedStyleSheets = [sheet];
+      const hostThemeSheet = new CSSStyleSheet();
+      this.hostThemeSheet = hostThemeSheet;
+      this.shadow.adoptedStyleSheets = [sheet, hostThemeSheet];
     } else {
       fallbackStyleEl = doc.createElement('style');
       fallbackStyleEl.textContent = WIDGET_STYLES;
+      this.hostThemeStyleEl = doc.createElement('style');
     }
 
     // Right-docked edge tab trigger
@@ -2146,7 +2282,7 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
       this.imagesBadge,
     );
 
-    captureSection.append(modeBar, dropzoneSection, this.capturedItemsEl, this.modeHint);
+    captureSection.append(modeBar, this.modeHint, dropzoneSection, this.capturedItemsEl);
 
     // 3. Prominent Primary Authoring Area: P1–P5 (no visible heading!) + Title + Description
     const fields = doc.createElement('div');
@@ -2263,14 +2399,11 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.statusRegion.setAttribute('role', 'status');
     this.statusRegion.setAttribute('aria-live', 'polite');
 
-    body.append(
-      this.profileStripEl,
-      typeToggle,
-      captureSection,
-      fields,
-      badgesRow,
-      this.statusRegion,
-    );
+    const contextGroup = doc.createElement('div');
+    contextGroup.className = 'bs-context-group';
+    contextGroup.append(this.profileStripEl, typeToggle);
+
+    body.append(contextGroup, captureSection, fields, badgesRow, this.statusRegion);
 
     // Sticky Footer
     const footer = doc.createElement('footer');
@@ -2381,12 +2514,12 @@ export class BugSmasherWidgetElement extends BaseHtmlElement {
     this.toastRegionEl.append(this.toastLiveRegionEl, this.toastEl);
 
     if (fallbackStyleEl) {
-      this.shadow.replaceChildren(
-        fallbackStyleEl,
-        this.triggerBtn,
-        this.dialogEl,
-        this.toastRegionEl,
-      );
+      const children: Node[] = [fallbackStyleEl];
+      if (this.hostThemeStyleEl) {
+        children.push(this.hostThemeStyleEl);
+      }
+      children.push(this.triggerBtn, this.dialogEl, this.toastRegionEl);
+      this.shadow.replaceChildren(...children);
     } else {
       this.shadow.replaceChildren(this.triggerBtn, this.dialogEl, this.toastRegionEl);
     }

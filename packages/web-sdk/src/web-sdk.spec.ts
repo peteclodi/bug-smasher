@@ -24,21 +24,26 @@ import type { BoundingBox, CapturedObjectDescriptor, IngestBugRequest } from '@b
 import {
   BugSmasherClient,
   CanvasContextTracker,
+  HostThemeValueKind,
   LogCapture,
   NetworkCapture,
   ObjectPicker,
   PickerMode,
+  ResolvedWidgetTheme,
   RingBuffer,
   WasmCapture,
   WidgetCaptureMode,
+  buildHostThemeCss,
   captureScreenshot,
   createFallbackPngBytes,
   describeDomElement,
   detectHostAppProfile,
+  detectHostResolvedTheme,
   getCaptureModeSpecs,
   mountBugSmasherWidget,
   paintDomIntoCanvas,
   resolveSafeDashboardUrl,
+  sanitizeHostThemeValue,
   sha256Hex,
   validateAttachedImage,
 } from './index.js';
@@ -1939,6 +1944,101 @@ describe('parseIngestBugResponse', () => {
       });
     } catch (err: unknown) {
       expect(err instanceof Error ? err.message : String(err)).not.toContain(signedSecret);
+    }
+  });
+});
+
+describe('Widget host theming (colors, fonts & spacing only) and live theme sync', () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute('data-theme');
+    document.documentElement.removeAttribute('class');
+    document.body.removeAttribute('class');
+    document.body.removeAttribute('data-theme');
+  });
+
+  it('sanitizes valid colors/fonts/lengths and rejects CSS injection payloads', () => {
+    expect(sanitizeHostThemeValue(HostThemeValueKind.Color, '#0f766e')).toBe('#0f766e');
+    expect(sanitizeHostThemeValue(HostThemeValueKind.Color, 'oklch(0.7 0.15 200)')).toBe(
+      'oklch(0.7 0.15 200)',
+    );
+    expect(sanitizeHostThemeValue(HostThemeValueKind.Font, "'Space Grotesk', sans-serif")).toBe(
+      "'Space Grotesk', sans-serif",
+    );
+    expect(sanitizeHostThemeValue(HostThemeValueKind.Length, '1.25rem')).toBe('1.25rem');
+
+    expect(sanitizeHostThemeValue(HostThemeValueKind.Color, 'red; display:none')).toBeNull();
+    expect(sanitizeHostThemeValue(HostThemeValueKind.Color, 'url(https://evil.test/x)')).toBeNull();
+    expect(sanitizeHostThemeValue(HostThemeValueKind.Font, '@import url(bad)')).toBeNull();
+    expect(sanitizeHostThemeValue(HostThemeValueKind.Length, 'expression(alert(1))')).toBeNull();
+    expect(sanitizeHostThemeValue(HostThemeValueKind.Length, 'calc(100vh)')).toBeNull();
+    expect(
+      sanitizeHostThemeValue(HostThemeValueKind.Color, '#123456 } body { color: red'),
+    ).toBeNull();
+
+    const css = buildHostThemeCss({
+      colors: {
+        bg: '#10141e',
+        accent: 'red; display: none',
+        text: '#f8fafc',
+      },
+      fonts: {
+        sans: "'Inter', sans-serif",
+        baseSize: '15px',
+      },
+      spacing: {
+        panelX: '1.5rem',
+        section: 'url(javascript:alert(1))',
+        radius: '12px',
+      },
+    });
+    expect(css).toContain('--bug-smasher-color-bg: #10141e;');
+    expect(css).toContain('--bug-smasher-color-text: #f8fafc;');
+    expect(css).toContain("--bug-smasher-font-family: 'Inter', sans-serif;");
+    expect(css).toContain('--bug-smasher-font-size: 15px;');
+    expect(css).toContain('--bug-smasher-space-panel-x: 1.5rem;');
+    expect(css).toContain('--bug-smasher-radius: 12px;');
+    expect(css).not.toContain('display: none');
+    expect(css).not.toContain('url(');
+    expect(css).not.toContain('javascript:');
+  });
+
+  it('detects and reacts to host light/dark changes and keeps layout encapsulated (zero part attrs)', async () => {
+    document.documentElement.classList.add('dark');
+    expect(detectHostResolvedTheme(document, window)).toBe(ResolvedWidgetTheme.Dark);
+
+    const mounted = mountBugSmasherWidget({
+      endpoint: 'https://bug-smasher-ce9fb.web.app',
+      ingestKey: 'bs_ing_test_key_123456',
+      theme: WidgetTheme.Auto,
+      hostTheme: {
+        colors: { accent: '#38bdf8' },
+        spacing: { panelX: '1.5rem' },
+      },
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+    });
+
+    try {
+      expect(mounted.element.getResolvedTheme()).toBe(ResolvedWidgetTheme.Dark);
+      expect(mounted.element.getAttribute('data-resolved-theme')).toBe('dark');
+      expect(mounted.element.getAttribute('style')).toBeNull();
+      expect(mounted.element.shadowRoot?.querySelector('[part]')).toBeNull();
+      expect(mounted.element.shadowRoot?.querySelector('[style]')).toBeNull();
+
+      // Switch host from dark -> light and confirm MutationObserver updates data-resolved-theme
+      document.documentElement.classList.remove('dark');
+      document.documentElement.classList.add('light');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(mounted.element.getResolvedTheme()).toBe(ResolvedWidgetTheme.Light);
+      expect(mounted.element.getAttribute('data-resolved-theme')).toBe('light');
+
+      // Explicit setTheme overrides host sync
+      mounted.element.setTheme(WidgetTheme.Dark);
+      expect(mounted.element.getResolvedTheme()).toBe(ResolvedWidgetTheme.Dark);
+      expect(mounted.element.getAttribute('data-resolved-theme')).toBe('dark');
+    } finally {
+      mounted.destroy();
     }
   });
 });
