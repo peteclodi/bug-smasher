@@ -167,6 +167,10 @@ function formatByteSize(bytes: number): string {
               }
             </select>
           </div>
+        } @else {
+          <p class="bs-muted bs-m-0 bs-text-xs" data-testid="adhoc-target-empty-hint">
+            No targets configured for this project yet &mdash; add targets in Projects.
+          </p>
         }
 
         <!-- Prominent Type-Aware P1–P5 Priority Buttons (no visible heading!) -->

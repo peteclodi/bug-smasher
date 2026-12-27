@@ -1040,6 +1040,23 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
 
     const dialog = page.locator('bug-smasher-widget dialog.bs-dialog');
     await expect(dialog).toBeVisible();
+
+    // Verify widget inherits host --bug-smasher-* tokens and syncs light/dark theme dynamically
+    const widgetTokenState = await page.evaluate(() => {
+      const widget = document.querySelector('bug-smasher-widget');
+      const rootStyle = getComputedStyle(document.documentElement);
+      const widgetStyle = widget ? getComputedStyle(widget) : null;
+      return {
+        resolvedTheme: widget?.getAttribute('data-resolved-theme'),
+        rootAccent: rootStyle.getPropertyValue('--bug-smasher-color-accent').trim(),
+        widgetAccent: widgetStyle?.getPropertyValue('--bug-smasher-color-accent').trim(),
+        hasPartAttr: Boolean(widget?.shadowRoot?.querySelector('[part]')),
+      };
+    });
+    expect(widgetTokenState.rootAccent.length).toBeGreaterThan(0);
+    expect(widgetTokenState.widgetAccent).toBe(widgetTokenState.rootAccent);
+    expect(widgetTokenState.hasPartAttr).toBe(false);
+    expect(widgetTokenState.resolvedTheme).toMatch(/^(light|dark)$/);
     await expect(page.locator('bug-smasher-widget [data-testid="bs-profile-strip"]')).toContainText(
       'DOM + CSS',
     );
