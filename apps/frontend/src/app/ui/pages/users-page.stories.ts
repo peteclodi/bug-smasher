@@ -1,6 +1,6 @@
 import { type Meta, type StoryObj } from '@storybook/angular';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
-import { UserRole } from '@bug-smasher/shared';
+import { UserRole } from '@bug-smasher/shared/core';
 import { UsersPageComponent } from './users-page.component';
 
 const meta: Meta<UsersPageComponent> = {

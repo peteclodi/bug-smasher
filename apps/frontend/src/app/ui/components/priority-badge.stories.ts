@@ -1,4 +1,4 @@
-import { BUG_PRIORITY_ORDER, BugPriority } from '@bug-smasher/shared';
+import { BUG_PRIORITY_ORDER, BugPriority } from '@bug-smasher/shared/core';
 import type { Meta, StoryObj } from '@storybook/angular';
 import { expect, within } from 'storybook/test';
 import { PriorityBadgeComponent } from './priority-badge.component';

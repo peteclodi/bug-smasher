@@ -60,10 +60,20 @@ export default defineConfig({
     STORYBOOK_ANGULAR_OPTIONS: JSON.stringify({ experimentalZoneless: true }),
   },
   resolve: {
-    alias: {
-      '@bug-smasher/shared': path.resolve(dirname, '../../packages/shared/src/index.ts'),
-      '@bug-smasher/web-sdk': path.resolve(dirname, '../../packages/web-sdk/src/index.ts'),
-    },
+    alias: [
+      {
+        find: '@bug-smasher/shared/core',
+        replacement: path.resolve(dirname, '../../packages/shared/src/core.ts'),
+      },
+      {
+        find: '@bug-smasher/shared',
+        replacement: path.resolve(dirname, '../../packages/shared/src/index.ts'),
+      },
+      {
+        find: '@bug-smasher/web-sdk',
+        replacement: path.resolve(dirname, '../../packages/web-sdk/src/index.ts'),
+      },
+    ],
   },
   plugins: [
     storybookTest({

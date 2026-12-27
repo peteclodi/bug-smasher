@@ -31,7 +31,7 @@ import {
   resolveReportSource,
   resolveReportType,
   sanitizeAttributes,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import { AdminStore } from '../../application/admin.store';
 import {
   AdminRoute,

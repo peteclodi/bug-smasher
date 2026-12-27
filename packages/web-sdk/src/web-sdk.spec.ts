@@ -41,6 +41,7 @@ import {
   sha256Hex,
   validateAttachedImage,
 } from './index.js';
+import { parseIngestBugResponse } from './client.js';
 import { FULL_PAGE_OBJECT_ID, describeFullPageElement } from './object-picker.js';
 
 function mockElementRect(element: Element, rect: BoundingBox): void {
@@ -463,8 +464,8 @@ describe('<bug-smasher-widget> and 2-step ingest submission', () => {
     }
 
     // Verify right-docked sidepanel styling, top-layer animation rules, and NO inline preview / diagnostic toggles
-    const styleText = shadow?.querySelector('style')?.textContent ?? '';
-    expect(styleText).toContain('inset-inline-end: 0;');
+    const styleText = readShadowStyleText(shadow);
+    expect(styleText).toMatch(/inset-inline-end:\s*0(?:px)?;|inset-inline:\s*auto\s+0(?:px)?;/);
     expect(styleText).toContain('100dvh');
     expect(styleText).toContain('@starting-style');
     expect(styleText).toContain('transition-behavior: allow-discrete');
@@ -1086,7 +1087,7 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
 
     await mounted.element.open();
     const shadow = mounted.element.shadowRoot!;
-    const styleText = shadow.querySelector('style')?.textContent ?? '';
+    const styleText = readShadowStyleText(shadow);
 
     expect(styleText).toContain('container: bs-panel / inline-size');
     expect(styleText).toContain('@container bs-panel (inline-size < 24rem)');
@@ -1710,5 +1711,109 @@ describe('Capability detection, computed CSS, and adaptive P1–P5 widget UI', (
       document.documentElement.style.display = '';
       document.documentElement.style.fontSize = '';
     }
+  });
+});
+
+function readShadowStyleText(shadow: ShadowRoot | null): string {
+  if (!shadow) {
+    return '';
+  }
+  const styleElText = shadow.querySelector('style')?.textContent ?? '';
+  if (styleElText.length > 0) {
+    return styleElText;
+  }
+  const sheets = shadow.adoptedStyleSheets ?? [];
+  return sheets.flatMap((sheet) => Array.from(sheet.cssRules, (rule) => rule.cssText)).join('\n');
+}
+
+describe('parseIngestBugResponse', () => {
+  it('accepts valid ingest responses with uploadGrants and optional dashboardUrl', () => {
+    const parsed = parseIngestBugResponse({
+      bugId: 'bug_123',
+      status: BugStatus.Open,
+      uploadGrants: [
+        {
+          artifactId: 'art_1',
+          uploadUrl: 'https://storage.googleapis.com/bucket/object?sig=abc',
+          gcsPath: 'projects/p1/bugs/bug_123/art_1.png',
+          expiresAt: '2026-12-27T08:00:00.000Z',
+        },
+      ],
+      createdAt: '2026-12-27T07:00:00.000Z',
+      dashboardUrl: 'https://bug-smasher-ce9fb.web.app/bugs/bug_123',
+    });
+
+    expect(parsed.bugId).toBe('bug_123');
+    expect(parsed.status).toBe(BugStatus.Open);
+    expect(parsed.uploadGrants).toHaveLength(1);
+    expect(parsed.dashboardUrl).toBe('https://bug-smasher-ce9fb.web.app/bugs/bug_123');
+  });
+
+  it('accepts valid minimal ingest response without dashboardUrl', () => {
+    const parsed = parseIngestBugResponse({
+      bugId: 'bug_min',
+      status: BugStatus.InProgress,
+      uploadGrants: [],
+      createdAt: '2026-12-27T07:00:00.000Z',
+    });
+
+    expect(parsed).toEqual({
+      bugId: 'bug_min',
+      status: BugStatus.InProgress,
+      uploadGrants: [],
+      createdAt: '2026-12-27T07:00:00.000Z',
+    });
+  });
+
+  it('rejects malformed responses, unknown statuses, and non-http URLs', () => {
+    expect(() => parseIngestBugResponse(null)).toThrow(/expected object/);
+    expect(() =>
+      parseIngestBugResponse({
+        bugId: '',
+        status: BugStatus.Open,
+        uploadGrants: [],
+        createdAt: '2026-12-27T07:00:00.000Z',
+      }),
+    ).toThrow(/bugId/);
+    expect(() =>
+      parseIngestBugResponse({
+        bugId: 'bug_1',
+        status: 'not_a_status',
+        uploadGrants: [],
+        createdAt: '2026-12-27T07:00:00.000Z',
+      }),
+    ).toThrow(/BugStatus/);
+    expect(() =>
+      parseIngestBugResponse({
+        bugId: 'bug_1',
+        status: BugStatus.Open,
+        uploadGrants: 'bad',
+        createdAt: '2026-12-27T07:00:00.000Z',
+      }),
+    ).toThrow(/uploadGrants/);
+    expect(() =>
+      parseIngestBugResponse({
+        bugId: 'bug_1',
+        status: BugStatus.Open,
+        uploadGrants: [
+          {
+            artifactId: 'art_1',
+            uploadUrl: 'javascript:alert(1)',
+            gcsPath: 'projects/p1/bugs/bug_1/a.png',
+            expiresAt: '2026-12-27T08:00:00.000Z',
+          },
+        ],
+        createdAt: '2026-12-27T07:00:00.000Z',
+      }),
+    ).toThrow(/http or https/);
+    expect(() =>
+      parseIngestBugResponse({
+        bugId: 'bug_1',
+        status: BugStatus.Open,
+        uploadGrants: [],
+        createdAt: '2026-12-27T07:00:00.000Z',
+        dashboardUrl: 'not-a-url',
+      }),
+    ).toThrow(/dashboardUrl/);
   });
 });

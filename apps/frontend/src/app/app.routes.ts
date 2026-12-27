@@ -1,6 +1,6 @@
 import { inject } from '@angular/core';
 import { type CanActivateFn, Router, type Routes } from '@angular/router';
-import { Permission } from '@bug-smasher/shared';
+import { Permission } from '@bug-smasher/shared/core';
 import { AdminStore } from './application/admin.store';
 import { AdminRoute } from './domain/view-models';
 import { AppShellComponent } from './ui/components/app-shell.component';

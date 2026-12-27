@@ -354,17 +354,22 @@ _None._ No critical CVEs, leaked credentials, auth bypasses, or open-access data
 
 ## 4. How to Act on This Report
 
-Open an Antigravity agent directly in the `bug-smasher` repository and paste the prompt below to execute the `P1` items first through the PR-first, CI-gated dev workflow:
+Open an Antigravity agent directly in the `bug-smasher` repository and paste the prompt below to execute **all** `P1`–`P3` backlog items (`AUD-001` through `AUD-020`) in sequenced PR waves through the CI-gated dev workflow:
 
 ```text
-Read docs/reports/PERSONA_AUDIT.md and execute all P1 backlog items (AUD-001 through AUD-006) in order on a topic branch off main (first confirm or coordinate the existing uncommitted port-governance/signal-input diff in the worktree so nothing unrelated is overwritten).
+Read docs/reports/PERSONA_AUDIT.md and execute ALL P* backlog items (AUD-001 through AUD-020) across three sequenced PR waves targeting main:
+
+- Wave 1 (P1): AUD-001 through AUD-006 (dependency CVE remediation, CI frontend typecheck + verify-ports gate, workflow least-privilege/SHA pinning/timeouts/smoke parity, Firestore listAuditLogs ordering + bounded searchBugs, SIGTERM/SIGINT graceful shutdown + /healthz & /readyz, Zod removal from @bug-smasher/web-sdk + lazy self-widget under 1 MB budget).
+- Wave 2 (P2): AUD-007 through AUD-014 (@storybook/addon-a11y + *.stories.spec.ts, HSTS + explicit users deny in firestore.rules + remove hardcoded deploy email, legacy CORS/seed port cleanup, resolve [local:bug_c42f5c244fc44ee5] & triage 8 debug log errors strictly on bug-smasher-local, verify hosted/local MCP search_bugs parity, async dev log append + .strict() Zod schemas, phased MFA/AV scanning controls + ADR, @bug-smasher/shared subpath exports & monolith splits).
+- Wave 3 (P3): AUD-015 through AUD-020 (CSP-safe pre-paint theme script + WCAG SC 2.5.7 drag alternative, Spartan hlmBtn/hlmBadge & OnPush story stub standardization, 390px E2E + JSON reporter + coverage thresholds, Docker base digest + HEALTHCHECK + Makefile ports.json lookup, doc-to-code drift + firestore.rules header comments, README.md expansion + ADRs).
 
 Rules:
+- First confirm or coordinate any uncommitted changes in the worktree so nothing unrelated is overwritten.
 - Load each item's owning specialist persona skill before editing its files.
 - Follow Red -> Green -> Refactor with targeted unit/integration/E2E tests.
-- Run scan_dependencies before upgrading or adding any npm package (AUD-001).
+- Run scan_dependencies before upgrading or adding any npm package (AUD-001, AUD-007).
+- Delegate all firestore.rules edits (AUD-008, AUD-019) to the mandatory firestore-rules-author subagent.
 - Never echo, print, or commit secrets, tokens, or Authorization headers.
-- Run the full verification sequence (npm run lint, npm run typecheck, npm run typecheck --workspace=@bug-smasher/admin-web, npm run test, npm run format:check, npm run build, node scripts/verify-ports.mjs) before committing.
-- Ship via PR targeting main, watch CI checks and analyzer/review comments until green, merge, and verify the post-deploy smoke test (including X-Frame-Options: DENY, CSP, and /api/health or /healthz).
-- After P1s land, open follow-up PRs for P2 items starting with AUD-007, AUD-008, AUD-009, AUD-010 (closing [local:bug_c42f5c244fc44ee5] on bug-smasher-local), and AUD-011.
+- Run the full verification sequence (npm run lint, npm run typecheck, npm run typecheck --workspace=@bug-smasher/admin-web, npm run test, npm run format:check, npm run build, node scripts/verify-ports.mjs) before committing each wave.
+- Ship each wave via PR targeting main, watch CI checks and analyzer/review comments until green, merge, and verify the post-deploy smoke test (including X-Frame-Options: DENY, CSP, HSTS, and /api/health or /healthz).
 ```

@@ -23,7 +23,7 @@ import {
   resolveReportSource,
   resolveReportType,
   type BugReport,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import { AdminStore } from '../../application/admin.store';
 import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-models';
 import { CreateReportDialogComponent } from '../components/create-report-dialog.component';

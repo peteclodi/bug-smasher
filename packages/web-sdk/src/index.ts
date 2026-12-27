@@ -38,9 +38,9 @@ export {
   priorityToSeverity,
   resolveBugPriority,
   severityToPriority,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 
-export type { BugPriorityMeta, CanvasSurfaceInfo, HostAppProfile } from '@bug-smasher/shared';
+export type { BugPriorityMeta, CanvasSurfaceInfo, HostAppProfile } from '@bug-smasher/shared/core';
 
 export {
   CanvasContextTracker,

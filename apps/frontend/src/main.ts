@@ -1,5 +1,5 @@
 import { bootstrapApplication } from '@angular/platform-browser';
-import { LogLevel, redactPii, redactUrl } from '@bug-smasher/shared';
+import { LogLevel, redactPii, redactUrl } from '@bug-smasher/shared/core';
 import { AppComponent } from './app/app.component';
 import { appConfig } from './app/app.config';
 import { DIAG_SESSION_LOGS_KEY } from './app/application/local-diagnostics.service';

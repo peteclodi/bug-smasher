@@ -1,5 +1,5 @@
-import { redactHeaders, redactPii, redactUrl } from '@bug-smasher/shared';
-import type { NetworkLogEntry } from '@bug-smasher/shared';
+import { redactHeaders, redactPii, redactUrl } from '@bug-smasher/shared/core';
+import type { NetworkLogEntry } from '@bug-smasher/shared/core';
 import { RingBuffer } from './ring-buffer.js';
 
 export interface NetworkCaptureOptions {

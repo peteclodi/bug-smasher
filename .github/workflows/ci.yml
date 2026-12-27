@@ -19,6 +19,7 @@ jobs:
   detect:
     name: Detect Workspace Components
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       has_ts: ${{ steps.check.outputs.has_ts }}
       has_storybook: ${{ steps.check.outputs.has_storybook }}
@@ -27,7 +28,7 @@ jobs:
       has_rust_native: ${{ steps.check.outputs.has_rust_native }}
       has_wasm: ${{ steps.check.outputs.has_wasm }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: check
         shell: bash
         run: |
@@ -43,23 +44,26 @@ jobs:
     needs: [detect]
     if: needs.detect.outputs.has_ts == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-10)
         if: needs.detect.outputs.has_rust_native == 'true'
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: needs.detect.outputs.has_rust_native == 'true'
       - name: Install dependencies
         run: npm ci
+      - name: Verify ports
+        run: node scripts/verify-ports.mjs
       - name: Format check
         run: npm run format:check
       - name: Lint
         run: npm run lint
-      - name: Typecheck
+      - name: Typecheck (workspaces + admin-web)
         run: npm run typecheck
       - name: Unit & Integration tests
         run: npm run test
@@ -71,9 +75,10 @@ jobs:
     needs: [detect, verify-ts]
     if: needs.detect.outputs.has_storybook == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -89,19 +94,20 @@ jobs:
     needs: [detect, verify-ts]
     if: needs.detect.outputs.has_e2e == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-10)
         if: needs.detect.outputs.has_wasm == 'true'
         with:
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: needs.detect.outputs.has_wasm == 'true'
-      - uses: taiki-e/install-action@wasm-pack
+      - uses: taiki-e/install-action@83cfd791da2f2800b05715b423fd526ec5bc9656 # wasm-pack (2026-12-26)
         if: needs.detect.outputs.has_wasm == 'true'
       - name: Install dependencies
         run: npm ci
@@ -116,7 +122,7 @@ jobs:
         run: npm run test:e2e
       - name: Upload Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: playwright-report/
@@ -127,14 +133,15 @@ jobs:
     needs: [detect]
     if: needs.detect.outputs.has_rust == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-10)
         with:
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@wasm-pack
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@83cfd791da2f2800b05715b423fd526ec5bc9656 # wasm-pack (2026-12-26)
         if: needs.detect.outputs.has_wasm == 'true'
       - name: Rust format check
         run: cargo fmt --all -- --check
@@ -151,12 +158,13 @@ jobs:
     needs: [detect]
     if: needs.detect.outputs.has_rust_native == 'true'
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-10)
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Clippy on Windows
         run: cargo clippy -p bug-smasher-rust --all-targets -- -D warnings
       - name: Test on Windows
@@ -167,12 +175,13 @@ jobs:
     needs: [detect]
     if: needs.detect.outputs.has_rust_native == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-10)
         with:
           targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check Android arm64-v8a
         run: cargo check -p bug-smasher-rust --target aarch64-linux-android
       - name: Check Android armeabi-v7a
@@ -192,6 +201,7 @@ jobs:
       - verify-rust-android
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Evaluate CI job outcomes
         shell: bash

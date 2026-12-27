@@ -1,6 +1,6 @@
 import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
-import { AppParadigm, LogLevel, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
-import { type MountedBugSmasherWidget, mountBugSmasherWidget } from '@bug-smasher/web-sdk';
+import { AppParadigm, LogLevel, WidgetCorner, WidgetTheme } from '@bug-smasher/shared/core';
+import type { MountedBugSmasherWidget } from '@bug-smasher/web-sdk';
 import { ThemeColorMode } from '../domain/view-models';
 import { AdminStore } from './admin.store';
 import { LocalDiagnosticsService } from './local-diagnostics.service';
@@ -77,6 +77,12 @@ export class SelfBugWidgetService {
         return;
       }
       // Guard against component destruction while awaiting network response.
+      if (!this.started) {
+        return;
+      }
+
+      const { mountBugSmasherWidget } = await import('@bug-smasher/web-sdk');
+      // Guard again in case destroy() fired while loading the lazy SDK chunk.
       if (!this.started) {
         return;
       }

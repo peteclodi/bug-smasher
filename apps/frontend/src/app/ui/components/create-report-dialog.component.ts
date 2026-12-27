@@ -18,7 +18,7 @@ import {
   PriorityShape,
   type Project,
   ReportType,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import {
   type AttachedImageInput,
   MAX_ATTACHED_IMAGES,

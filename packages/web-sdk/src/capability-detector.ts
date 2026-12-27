@@ -5,7 +5,7 @@ import {
   CanvasContextKind,
   type CanvasSurfaceInfo,
   type HostAppProfile,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import type { CanvasObjectProvider } from './object-picker.js';
 import { buildSafeCssSelector } from './object-picker.js';
 

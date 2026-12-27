@@ -25,7 +25,7 @@ import {
   type WidgetConfig,
   WidgetCorner,
   WidgetTheme,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import {
   AdminAuthPort,
   AdminBugsPort,

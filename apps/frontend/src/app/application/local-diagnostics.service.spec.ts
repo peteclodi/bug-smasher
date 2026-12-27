@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@angular/compiler';
 import { Injector } from '@angular/core';
-import { LogLevel } from '@bug-smasher/shared';
+import { LogLevel } from '@bug-smasher/shared/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalDiagnosticsTab } from '../domain/view-models';
 import { DIAG_SESSION_LOGS_KEY, LocalDiagnosticsService } from './local-diagnostics.service';

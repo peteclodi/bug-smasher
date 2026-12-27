@@ -7,7 +7,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { LogLevel } from '@bug-smasher/shared';
+import { LogLevel } from '@bug-smasher/shared/core';
 import { LocalDiagnosticsService } from '../../application/local-diagnostics.service';
 import { FilterAllOption, LocalDiagnosticsTab } from '../../domain/view-models';
 import {

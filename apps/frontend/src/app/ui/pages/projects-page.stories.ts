@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/angular';
-import { WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
+import { WidgetCorner, WidgetTheme } from '@bug-smasher/shared/core';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { ProjectsPageComponent } from './projects-page.component';
 

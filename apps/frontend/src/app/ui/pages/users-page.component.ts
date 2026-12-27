@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { type UserRecord, UserRole, UserStatus } from '@bug-smasher/shared';
+import { type UserRecord, UserRole, UserStatus } from '@bug-smasher/shared/core';
 import { AdminStore } from '../../application/admin.store';
 import { maskEmailAddress } from '../../domain/view-models';
 import {

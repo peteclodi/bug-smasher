@@ -7,7 +7,7 @@ import {
   signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { BugPlatform, type Project, WidgetCorner, WidgetTheme } from '@bug-smasher/shared';
+import { BugPlatform, type Project, WidgetCorner, WidgetTheme } from '@bug-smasher/shared/core';
 import { AdminStore } from '../../application/admin.store';
 import { SnippetPlatform } from '../../domain/view-models';
 import { isModEnter, isPlainEnter, isPlainEscape } from '../keyboard-shortcuts';

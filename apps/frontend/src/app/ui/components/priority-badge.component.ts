@@ -5,7 +5,7 @@ import {
   getPriorityMeta,
   PriorityShape,
   ReportType,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 
 @Component({
   selector: 'bs-priority-badge',
