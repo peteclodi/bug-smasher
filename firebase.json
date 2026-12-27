@@ -31,13 +31,6 @@
         }
       },
       {
-        "source": "/healthz",
-        "run": {
-          "serviceId": "bug-smasher-api",
-          "region": "us-central1"
-        }
-      },
-      {
         "source": "/readyz",
         "run": {
           "serviceId": "bug-smasher-api",

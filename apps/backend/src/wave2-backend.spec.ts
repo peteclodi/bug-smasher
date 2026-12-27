@@ -418,24 +418,28 @@ describe('AUD-005: Health probes (/healthz, /readyz) and graceful shutdown', () 
       }),
     });
     try {
-      const healthz = await app.inject({ method: 'GET', url: '/healthz' });
-      expect(healthz.statusCode).toBe(200);
-      expect(healthz.headers['cache-control']).toBe('no-store');
-      expect(JSON.parse(healthz.body)).toEqual({
-        status: HealthStatus.Ok,
-        version: API_VERSION,
-      });
+      for (const livenessPath of ['/healthz', '/api/healthz']) {
+        const healthz = await app.inject({ method: 'GET', url: livenessPath });
+        expect(healthz.statusCode).toBe(200);
+        expect(healthz.headers['cache-control']).toBe('no-store');
+        expect(JSON.parse(healthz.body)).toEqual({
+          status: HealthStatus.Ok,
+          version: API_VERSION,
+        });
+      }
 
-      const readyz = await app.inject({ method: 'GET', url: '/readyz' });
-      expect(readyz.statusCode).toBe(200);
-      expect(readyz.headers['cache-control']).toBe('no-store');
-      expect(JSON.parse(readyz.body)).toEqual({
-        status: HealthStatus.Ok,
-        checks: {
-          repository: ReadinessCheckStatus.Ok,
-          storage: ReadinessCheckStatus.Ok,
-        },
-      });
+      for (const readinessPath of ['/readyz', '/api/readyz']) {
+        const readyz = await app.inject({ method: 'GET', url: readinessPath });
+        expect(readyz.statusCode).toBe(200);
+        expect(readyz.headers['cache-control']).toBe('no-store');
+        expect(JSON.parse(readyz.body)).toEqual({
+          status: HealthStatus.Ok,
+          checks: {
+            repository: ReadinessCheckStatus.Ok,
+            storage: ReadinessCheckStatus.Ok,
+          },
+        });
+      }
     } finally {
       await app.close();
       await fs.rm(tmpDir, { recursive: true, force: true });
