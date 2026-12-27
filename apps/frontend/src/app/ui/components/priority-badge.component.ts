@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, Input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import {
   BugPriority,
   type BugPriorityMeta,
@@ -55,11 +55,11 @@ import {
         }
       </svg>
       <strong class="bs-priority-code">{{ meta().code }}</strong>
-      @if (showLabel()) {
+      @if (displayLabel()) {
         <span>{{ meta().label }}</span>
       }
     </span>
-    @if (showDescription()) {
+    @if (displayDescription()) {
       <span class="bs-priority-caption">{{ meta().description }}</span>
     }
   `,
@@ -67,32 +67,12 @@ import {
 export class PriorityBadgeComponent {
   readonly shapes = PriorityShape;
 
-  private readonly _priority = signal<BugPriority>(BugPriority.P3);
-  private readonly _reportType = signal<ReportType>(ReportType.Bug);
-  protected readonly showLabel = signal<boolean>(true);
-  protected readonly showDescription = signal<boolean>(false);
+  readonly priority = input.required<BugPriority>();
+  readonly reportType = input<ReportType>(ReportType.Bug);
+  readonly displayLabel = input<boolean>(true);
+  readonly displayDescription = input<boolean>(false);
 
   readonly meta = computed<BugPriorityMeta>(() =>
-    getPriorityMeta(this._priority(), this._reportType()),
+    getPriorityMeta(this.priority(), this.reportType()),
   );
-
-  @Input({ required: true })
-  set priority(value: BugPriority) {
-    this._priority.set(value);
-  }
-
-  @Input()
-  set reportType(value: ReportType) {
-    this._reportType.set(value);
-  }
-
-  @Input()
-  set displayLabel(value: boolean) {
-    this.showLabel.set(value);
-  }
-
-  @Input()
-  set displayDescription(value: boolean) {
-    this.showDescription.set(value);
-  }
 }

@@ -1,4 +1,4 @@
-import { computed, Directive, Input, signal } from '@angular/core';
+import { computed, Directive, input } from '@angular/core';
 import { cva } from 'class-variance-authority';
 import type { ClassValue } from 'clsx';
 import { hlm } from './hlm';
@@ -30,20 +30,10 @@ const inputVariants = cva(
   },
 })
 export class HlmInputDirective {
-  private readonly _size = signal<HlmInputSize>(HlmInputSize.Default);
-  private readonly _userClass = signal<ClassValue>('');
-
-  @Input()
-  set size(value: HlmInputSize) {
-    this._size.set(value);
-  }
-
-  @Input('class')
-  set userClass(value: ClassValue) {
-    this._userClass.set(value);
-  }
+  readonly size = input<HlmInputSize>(HlmInputSize.Default);
+  readonly userClass = input<ClassValue>('', { alias: 'class' });
 
   protected readonly _computedClass = computed<string>(() =>
-    hlm(inputVariants({ size: this._size() }), this._userClass()),
+    hlm(inputVariants({ size: this.size() }), this.userClass()),
   );
 }

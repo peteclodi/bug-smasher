@@ -1,0 +1,30 @@
+{
+  "project": "bug-smasher",
+  "apps": {
+    "frontend": {
+      "role": "frontend",
+      "port": 4300,
+      "aiPort": 4600,
+      "protocol": "https",
+      "host": "127.0.0.1",
+      "envVar": "PORT",
+      "backend": "backend",
+      "backendEnvVar": "BE_PORT"
+    },
+    "storybook": {
+      "role": "storybook",
+      "port": 4400,
+      "aiPort": 4700,
+      "protocol": "http",
+      "host": "127.0.0.1",
+      "envVar": "PORT"
+    },
+    "backend": {
+      "role": "backend",
+      "port": 5000,
+      "protocol": "http",
+      "host": "127.0.0.1",
+      "envVar": "PORT"
+    }
+  }
+}
