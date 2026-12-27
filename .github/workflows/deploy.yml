@@ -3,9 +3,22 @@ name: Deploy Production
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
+    paths:
+      - 'apps/backend/**'
+      - 'apps/frontend/**'
+      - 'packages/shared/**'
+      - 'packages/web-sdk/**'
+      - 'infra/**'
+      - 'firebase.json'
+      - 'firestore.rules'
+      - 'firestore.indexes.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
+      - '!**/*.spec.ts'
+      - '!**/*.stories.ts'
+      - '!apps/frontend/.storybook/**'
+      - '!apps/frontend/vitest.storybook.config.ts'
   workflow_dispatch:
 
 permissions:
