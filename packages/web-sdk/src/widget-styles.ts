@@ -20,7 +20,7 @@ export const WIDGET_STYLES = `
   --bs-accent-border: rgba(15, 118, 110, 0.35);
   --bs-accent-text: #ffffff;
   --bs-ring: rgba(15, 118, 110, 0.28);
-  --bs-danger: #dc2626;
+  --bs-danger: #b91c1c;
   --bs-danger-bg: rgba(220, 38, 38, 0.08);
   --bs-danger-border: rgba(220, 38, 38, 0.32);
   --bs-success: #047857;
