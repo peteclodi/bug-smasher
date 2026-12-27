@@ -728,21 +728,18 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     }
   }
 
-  // Healthcheck (legacy API health + Kubernetes/Cloud Run liveness & readiness probes)
-  app.get('/api/health', async () => ({
-    status: HealthStatus.Ok,
-    version: API_VERSION,
-  }));
-
-  app.get('/healthz', async (_request, reply) => {
+  async function handleLiveness(
+    _request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<{ status: HealthStatus; version: string }> {
     reply.header('Cache-Control', 'no-store');
     return {
       status: HealthStatus.Ok,
       version: API_VERSION,
     };
-  });
+  }
 
-  app.get('/readyz', async (request, reply) => {
+  async function handleReadiness(request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
     reply.header('Cache-Control', 'no-store');
     if (isShuttingDown) {
       return reply.code(503).send({
@@ -777,7 +774,21 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         [ReadinessCheckName.Storage]: storageStatus,
       },
     });
-  });
+  }
+
+  // Healthcheck (legacy API health + liveness & readiness probes).
+  // Note: Google Frontend (Cloud Run) reserves /healthz at the edge, so /api/healthz and
+  // /api/readyz are exposed alongside /healthz and /readyz for external HTTPS probes.
+  app.get('/api/health', async () => ({
+    status: HealthStatus.Ok,
+    version: API_VERSION,
+  }));
+
+  app.get('/healthz', handleLiveness);
+  app.get('/api/healthz', handleLiveness);
+
+  app.get('/readyz', handleReadiness);
+  app.get('/api/readyz', handleReadiness);
 
   // Public auto-updating standalone browser ESM widget bundle
   app.get('/sdk/bug-smasher-widget.mjs', async (request, reply) => {

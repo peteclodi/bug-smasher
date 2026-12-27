@@ -115,7 +115,9 @@ jobs:
           echo "GET ${HEALTH_URL} -> HTTP ${STATUS}"
           cat /tmp/health.json
           test "$STATUS" -eq 200
-          for PROBE in /healthz /readyz; do
+          # Google Frontend reserves root /healthz on Cloud Run, so external HTTPS probes hit
+          # /api/healthz while /api/readyz and /readyz verify Firestore/GCS readiness.
+          for PROBE in /api/healthz /api/readyz /readyz; do
             PROBE_URL="https://${GCP_PROJECT_ID}.web.app${PROBE}"
             PROBE_STATUS=$(curl -sS -o /tmp/probe.json -w "%{http_code}" "$PROBE_URL")
             echo "GET ${PROBE_URL} -> HTTP ${PROBE_STATUS}"
