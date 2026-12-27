@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_call:
@@ -21,28 +19,113 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      has_ts: ${{ steps.check.outputs.has_ts }}
-      has_storybook: ${{ steps.check.outputs.has_storybook }}
-      has_e2e: ${{ steps.check.outputs.has_e2e }}
-      has_rust: ${{ steps.check.outputs.has_rust }}
       has_rust_native: ${{ steps.check.outputs.has_rust_native }}
       has_wasm: ${{ steps.check.outputs.has_wasm }}
+      run_ts: ${{ steps.check.outputs.run_ts }}
+      run_storybook: ${{ steps.check.outputs.run_storybook }}
+      run_e2e: ${{ steps.check.outputs.run_e2e }}
+      run_rust_linux: ${{ steps.check.outputs.run_rust_linux }}
+      run_rust_windows: ${{ steps.check.outputs.run_rust_windows }}
+      run_rust_android: ${{ steps.check.outputs.run_rust_android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - id: check
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
         run: |
-          test -f package.json && echo "has_ts=true" >> "$GITHUB_OUTPUT" || echo "has_ts=false" >> "$GITHUB_OUTPUT"
-          test -f apps/frontend/.storybook/main.ts && echo "has_storybook=true" >> "$GITHUB_OUTPUT" || echo "has_storybook=false" >> "$GITHUB_OUTPUT"
-          test -f playwright.config.ts && echo "has_e2e=true" >> "$GITHUB_OUTPUT" || echo "has_e2e=false" >> "$GITHUB_OUTPUT"
-          test -f Cargo.toml && echo "has_rust=true" >> "$GITHUB_OUTPUT" || echo "has_rust=false" >> "$GITHUB_OUTPUT"
-          test -f crates/bug-smasher-rust/Cargo.toml && echo "has_rust_native=true" >> "$GITHUB_OUTPUT" || echo "has_rust_native=false" >> "$GITHUB_OUTPUT"
-          test -f crates/bug-smasher-wasm/Cargo.toml && echo "has_wasm=true" >> "$GITHUB_OUTPUT" || echo "has_wasm=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+
+          has_ts=false
+          has_storybook=false
+          has_e2e=false
+          has_rust=false
+          has_rust_native=false
+          has_wasm=false
+
+          test -f package.json && has_ts=true
+          test -f apps/frontend/.storybook/main.ts && has_storybook=true
+          test -f playwright.config.ts && has_e2e=true
+          test -f Cargo.toml && has_rust=true
+          test -f crates/bug-smasher-rust/Cargo.toml && has_rust_native=true
+          test -f crates/bug-smasher-wasm/Cargo.toml && has_wasm=true
+
+          RUN_ALL=false
+          CHANGED_FILES=""
+
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" && -n "$PR_HEAD_SHA" ]]; then
+            MERGE_BASE=$(git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA" 2>/dev/null || echo "$PR_BASE_SHA")
+            CHANGED_FILES=$(git diff --name-only "$MERGE_BASE" "$PR_HEAD_SHA")
+          elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            CHANGED_FILES=$(git diff --name-only "$BEFORE_SHA" "$CURRENT_SHA")
+          else
+            RUN_ALL=true
+          fi
+
+          if [[ -z "$CHANGED_FILES" ]]; then
+            RUN_ALL=true
+          elif echo "$CHANGED_FILES" | grep -qE '^\.github/workflows/ci\.yml$'; then
+            RUN_ALL=true
+          fi
+
+          matches_any() {
+            local pattern="$1"
+            if [[ "$RUN_ALL" == "true" ]]; then
+              return 0
+            fi
+            echo "$CHANGED_FILES" | grep -qE "$pattern"
+          }
+
+          run_ts=false
+          run_storybook=false
+          run_e2e=false
+          run_rust_linux=false
+          run_rust_windows=false
+          run_rust_android=false
+
+          if [[ "$has_ts" == "true" ]] && matches_any '^(apps/|packages/|crates/bug-smasher-wasm/|e2e/|scripts/|docs/|package\.json|package-lock\.json|tsconfig|eslint\.|vitest\.|playwright\.|\.prettierrc|ports\.json|firebase\.json)'; then
+            run_ts=true
+          fi
+          if [[ "$has_storybook" == "true" ]] && matches_any '^(apps/frontend/|packages/shared/|packages/web-sdk/|package\.json|package-lock\.json|tsconfig|vitest)'; then
+            run_storybook=true
+          fi
+          if [[ "$has_e2e" == "true" ]] && matches_any '^(apps/|packages/|crates/bug-smasher-wasm/|e2e/|playwright\.config\.ts|firebase\.json|package\.json|package-lock\.json|tsconfig)'; then
+            run_e2e=true
+          fi
+          if [[ "$has_rust" == "true" ]] && matches_any '^(crates/|Cargo\.toml|Cargo\.lock)'; then
+            run_rust_linux=true
+          fi
+          if [[ "$has_rust_native" == "true" ]] && matches_any '^(crates/bug-smasher-rust/|Cargo\.toml|Cargo\.lock)'; then
+            run_rust_windows=true
+            run_rust_android=true
+          fi
+
+          echo "RUN_ALL=${RUN_ALL}"
+          echo "Changed files:"
+          echo "${CHANGED_FILES:-<none>}"
+          echo "Outputs: run_ts=${run_ts} run_storybook=${run_storybook} run_e2e=${run_e2e} run_rust_linux=${run_rust_linux} run_rust_windows=${run_rust_windows} run_rust_android=${run_rust_android}"
+
+          {
+            echo "has_rust_native=${has_rust_native}"
+            echo "has_wasm=${has_wasm}"
+            echo "run_ts=${run_ts}"
+            echo "run_storybook=${run_storybook}"
+            echo "run_e2e=${run_e2e}"
+            echo "run_rust_linux=${run_rust_linux}"
+            echo "run_rust_windows=${run_rust_windows}"
+            echo "run_rust_android=${run_rust_android}"
+          } >> "$GITHUB_OUTPUT"
 
   verify-ts:
     name: TypeScript Lint, Typecheck, Test & Build
     needs: [detect]
-    if: needs.detect.outputs.has_ts == 'true'
+    if: needs.detect.outputs.run_ts == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -69,11 +152,24 @@ jobs:
         run: npm run test
       - name: Build workspaces
         run: npm run build
+      - name: Upload built workspace artifacts for E2E
+        if: needs.detect.outputs.run_e2e == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-dist
+          retention-days: 1
+          path: |
+            packages/shared/dist
+            packages/web-sdk/dist
+            packages/mcp-stdio/dist
+            apps/backend/dist
+            apps/frontend/dist
+            apps/frontend/public/sdk
 
   verify-storybook:
     name: Storybook Interaction Tests (Headless)
     needs: [detect, verify-ts]
-    if: needs.detect.outputs.has_storybook == 'true'
+    if: always() && needs.detect.result == 'success' && (needs.verify-ts.result == 'success' || needs.verify-ts.result == 'skipped') && needs.detect.outputs.run_storybook == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -84,15 +180,25 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Install Playwright Chromium
+      - name: Cache Playwright Chromium binary
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+      - name: Install Playwright Chromium and system deps
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
+      - name: Install Playwright system deps
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
       - name: Run headless Storybook interaction tests
         run: npm run test:storybook
 
   verify-e2e:
     name: End-to-End Tests (Headless Chrome)
     needs: [detect, verify-ts]
-    if: needs.detect.outputs.has_e2e == 'true'
+    if: always() && needs.detect.result == 'success' && (needs.verify-ts.result == 'success' || needs.verify-ts.result == 'skipped') && needs.detect.outputs.run_e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -114,10 +220,27 @@ jobs:
       - name: Build WASM collector
         if: needs.detect.outputs.has_wasm == 'true'
         run: wasm-pack build crates/bug-smasher-wasm --target web --release
-      - name: Build workspaces
+      - name: Download built workspace artifacts
+        if: needs.verify-ts.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-dist
+          path: .
+      - name: Build workspaces (fallback)
+        if: needs.verify-ts.result != 'success'
         run: npm run build
-      - name: Install Playwright Chromium
+      - name: Cache Playwright Chromium binary
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+      - name: Install Playwright Chromium and system deps
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
+      - name: Install Playwright system deps
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
       - name: Run E2E tests
         run: npm run test:e2e
       - name: Upload Playwright report on failure
@@ -131,7 +254,7 @@ jobs:
   verify-rust-linux:
     name: Rust & WASM Verification (Linux)
     needs: [detect]
-    if: needs.detect.outputs.has_rust == 'true'
+    if: needs.detect.outputs.run_rust_linux == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -156,7 +279,7 @@ jobs:
   verify-rust-windows:
     name: Rust Native SDK (Windows)
     needs: [detect]
-    if: needs.detect.outputs.has_rust_native == 'true'
+    if: needs.detect.outputs.run_rust_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -173,7 +296,7 @@ jobs:
   verify-rust-android:
     name: Rust Native SDK (Android ABIs)
     needs: [detect]
-    if: needs.detect.outputs.has_rust_native == 'true'
+    if: needs.detect.outputs.run_rust_android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
