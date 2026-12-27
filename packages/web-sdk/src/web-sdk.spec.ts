@@ -1816,4 +1816,46 @@ describe('parseIngestBugResponse', () => {
       }),
     ).toThrow(/dashboardUrl/);
   });
+
+  it('keeps .bs-trigger accessible name aligned with visible label (axe label-content-name-mismatch)', () => {
+    const widgetDefault = mountBugSmasherWidget({
+      endpoint: 'https://bug-smasher.example.test',
+      ingestKey: 'bs_ing_test_key_123456',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+    });
+    const triggerDefault = widgetDefault.element.shadowRoot?.querySelector(
+      '.bs-trigger',
+    ) as HTMLButtonElement | null;
+    expect(triggerDefault).not.toBeNull();
+    const defaultVisibleText = triggerDefault?.textContent?.trim() ?? '';
+    const defaultAriaLabel = triggerDefault?.getAttribute('aria-label') ?? '';
+    expect(defaultVisibleText).toBe('Report Bug');
+    expect(defaultAriaLabel.toLowerCase()).toContain(defaultVisibleText.toLowerCase());
+    expect(defaultAriaLabel.toLowerCase().startsWith(defaultVisibleText.toLowerCase())).toBe(true);
+    expect(
+      widgetDefault.element.shadowRoot
+        ?.querySelector('.bs-trigger-icon')
+        ?.getAttribute('aria-hidden'),
+    ).toBe('true');
+    widgetDefault.destroy();
+
+    const widgetCustom = mountBugSmasherWidget({
+      endpoint: 'https://bug-smasher.example.test',
+      ingestKey: 'bs_ing_test_key_123456',
+      label: 'Send Feedback',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+    });
+    const triggerCustom = widgetCustom.element.shadowRoot?.querySelector(
+      '.bs-trigger',
+    ) as HTMLButtonElement | null;
+    const customVisibleText = triggerCustom?.textContent?.trim() ?? '';
+    const customAriaLabel = triggerCustom?.getAttribute('aria-label') ?? '';
+    expect(customVisibleText).toBe('Send Feedback');
+    expect(customAriaLabel.toLowerCase().startsWith(customVisibleText.toLowerCase())).toBe(true);
+    widgetCustom.destroy();
+  });
 });

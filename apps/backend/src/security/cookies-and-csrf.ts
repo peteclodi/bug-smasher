@@ -16,8 +16,9 @@ const PRE_AUTH_CSRF_PREFIX = 'csrf:';
 export const CSRF_HEADER_NAME = 'x-csrf-token';
 export const INGEST_KEY_HEADER_NAME = 'x-bug-smasher-key';
 
-// TODO(security): Integrate antivirus/malware scanning (e.g., Cloud Run ClamAV sandbox or VirusTotal/Google Cloud Web Risk) on uploaded artifacts prior to marking them verified.
-// TODO(security): Enforce Multi-Factor Authentication (MFA / WebAuthn / TOTP via Firebase Auth) for all admin sessions before production rollout.
+// Security controls tracked in docs/adr/0001-mfa-and-av-scanning.md (AUD-013):
+// - Artifact scanning seam wired via ArtifactScannerPort in BugService.finalizeBug() before verified=true.
+// - Opt-in admin MFA enforcement wired via REQUIRE_ADMIN_MFA in FirebaseAuthVerifier.
 // TODO(security): Add Content Disarm & Reconstruction (CDR) stripping if complex document formats (PDF/Office/SVG) are ever added to the artifact allow-list.
 // TODO(security): Delegate OAuth/OIDC provider sign-in and leaked password detection policies to Firebase Identity Platform tenant configuration.
 

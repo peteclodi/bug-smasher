@@ -24,6 +24,10 @@ const preview: Preview = {
   ],
   parameters: {
     layout: 'fullscreen',
+    a11y: {
+      // Fail Storybook Vitest runs on any WCAG 2.2 AA violation (including color-contrast).
+      test: 'error',
+    },
     backgrounds: {
       default: 'dark',
       values: [

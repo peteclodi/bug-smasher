@@ -12,38 +12,43 @@ import { z } from 'zod';
 import {
   AdminCreateReportRequestSchema,
   ArtifactMimeType,
-  BugPlatform,
-  BugPriority,
-  BugSeverity,
-  BugStatus,
   canAccessProject,
   CommentAuthorType,
   hasPermission,
   LogLevel,
   MAX_ARTIFACT_BYTES,
-  McpScope,
   Permission,
-  ProjectTargetsSchema,
   redactPii,
   redactUrl,
-  ReportSource,
-  ReportTargetSchema,
-  ReportType,
   resolveMcpKeyProjectIds,
   sanitizeAttributes,
-  UserRole,
-  UserStatus,
-  WidgetConfigSchema,
 } from '@bug-smasher/shared';
 import {
   AppError,
   AppErrorCode,
-  SnippetTarget,
+  type ArtifactScannerPort,
   type ArtifactStoragePort,
   type AuthVerifierPort,
   type BugRepositoryPort,
   type SessionRecord,
 } from './domain/ports.js';
+import {
+  ApproveUserBodySchema,
+  BugSearchQuerySchema,
+  CreateCommentBodySchema,
+  CreateMcpKeyBodySchema,
+  CreateProjectBodySchema,
+  CreateSessionBodySchema,
+  DevClientLogsBodySchema,
+  ListUsersQuerySchema,
+  McpKeyQuerySchema,
+  McpPlaygroundInvokeSchema,
+  PreAddUserBodySchema,
+  SnippetQuerySchema,
+  UpdateBugBodySchema,
+  UpdateProjectBodySchema,
+  UpdateUserBodySchema,
+} from './routes/request-schemas.js';
 import {
   AuthMode,
   loadConfig,
@@ -112,123 +117,11 @@ const STRICT_CSP_VALUE =
 const PERMISSIONS_POLICY_VALUE = 'camera=(), microphone=(), geolocation=()';
 const STATE_CHANGING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
-const CreateSessionBodySchema = z.object({
-  idToken: z.string().min(1).max(8192),
-});
-
-const CreateProjectBodySchema = z.object({
-  name: z.string().min(1).max(128),
-  slug: z.string().min(1).max(64).optional(),
-  platform: z.enum(BugPlatform),
-  widgetConfig: WidgetConfigSchema.partial().optional(),
-  targets: ProjectTargetsSchema.optional(),
-});
-
-const UpdateProjectBodySchema = z.object({
-  name: z.string().min(1).max(128).optional(),
-  platform: z.enum(BugPlatform).optional(),
-  widgetConfig: WidgetConfigSchema.partial().optional(),
-  targets: ProjectTargetsSchema.optional(),
-});
-
-const SnippetQuerySchema = z.object({
-  target: z.enum(SnippetTarget).default(SnippetTarget.Web),
-});
-
-const BugSearchQuerySchema = z.object({
-  projectId: z.string().min(1).max(128).optional(),
-  reportType: z.enum(ReportType).optional(),
-  reportSource: z.enum(ReportSource).optional(),
-  reportTarget: ReportTargetSchema.optional(),
-  platform: z.enum(BugPlatform).optional(),
-  status: z.enum(BugStatus).optional(),
-  severity: z.enum(BugSeverity).optional(),
-  priority: z.enum(BugPriority).optional(),
-  hasWasmError: z
-    .enum(['true', 'false'])
-    .transform((v) => v === 'true')
-    .optional(),
-  query: z.string().max(256).optional(),
-  limit: z.coerce.number().int().min(1).max(200).optional(),
-  offset: z.coerce.number().int().min(0).optional(),
-});
-
-const UpdateBugBodySchema = z.object({
-  title: z.string().min(1).max(256).optional(),
-  description: z.string().max(32768).optional(),
-  status: z.enum(BugStatus).optional(),
-  severity: z.enum(BugSeverity).optional(),
-  priority: z.enum(BugPriority).optional(),
-  tags: z.array(z.string().min(1).max(64)).max(32).optional(),
-  assignee: z.string().max(128).nullable().optional(),
-});
-
-const CreateCommentBodySchema = z.object({
-  body: z.string().min(1).max(16384),
-});
-
-const CreateMcpKeyBodySchema = z
-  .object({
-    projectId: z.string().min(1).max(128).optional(),
-    projectIds: z.array(z.string().min(1).max(128)).min(1).max(100).nullable().optional(),
-    name: z.string().min(1).max(128),
-    scopes: z.array(z.enum(McpScope)).min(1),
-  })
-  .refine((body) => body.projectIds !== undefined || body.projectId !== undefined, {
-    message: 'Either projectIds or projectId is required',
-    path: ['projectIds'],
-  });
-
-const McpKeyQuerySchema = z.object({
-  projectId: z.string().min(1).max(128).optional(),
-});
-
-const McpPlaygroundInvokeSchema = z.object({
-  toolName: z.string().min(1).max(128),
-  arguments: z.unknown().optional(),
-});
-
-const ListUsersQuerySchema = z.object({
-  status: z.enum(UserStatus).optional(),
-});
-
-const PreAddUserBodySchema = z.object({
-  email: z.string().email().max(256),
-  displayName: z.string().min(1).max(128).optional(),
-  role: z.enum(UserRole),
-  projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
-});
-
-const ApproveUserBodySchema = z.object({
-  role: z.enum(UserRole),
-  projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
-});
-
-const UpdateUserBodySchema = z.object({
-  role: z.enum(UserRole).optional(),
-  projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
-});
-
-const DevClientLogEntrySchema = z.object({
-  timestamp: z.string().max(64),
-  level: z.enum(LogLevel),
-  source: z.string().min(1).max(128),
-  message: z.string().max(8000),
-  stack: z.string().max(16000).optional(),
-  url: z.string().max(2048).optional(),
-  attributes: z
-    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
-    .optional(),
-});
-
-const DevClientLogsBodySchema = z.object({
-  entries: z.array(DevClientLogEntrySchema).min(1).max(50),
-});
-
 export interface CreateAppOptions {
   config?: Partial<ApiConfig>;
   repository?: BugRepositoryPort;
   storage?: ArtifactStoragePort;
+  artifactScanner?: ArtifactScannerPort;
   authVerifier?: AuthVerifierPort;
   logger?: boolean;
   devClientLogFilePath?: string | null;
@@ -318,6 +211,7 @@ function buildDefaultAuthVerifier(config: ApiConfig): AuthVerifierPort {
       adminEmails: config.adminEmails,
       projectId: config.firebaseProjectId,
       checkRevoked: config.firebaseCheckRevoked,
+      requireAdminMfa: config.requireAdminMfa,
     });
   }
   const localDev = new LocalDevAuthVerifier();
@@ -328,6 +222,7 @@ function buildDefaultAuthVerifier(config: ApiConfig): AuthVerifierPort {
         adminEmails: config.adminEmails,
         projectId: config.firebaseProjectId,
         checkRevoked: config.firebaseCheckRevoked,
+        requireAdminMfa: config.requireAdminMfa,
         allowUnlistedLocalDevAdmin: config.adminEmails.length === 0,
       }),
     });
@@ -424,7 +319,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const storage = options.storage ?? buildDefaultStorage(config);
   const authVerifier = options.authVerifier ?? buildDefaultAuthVerifier(config);
   const readinessTimeoutMs = options.readinessTimeoutMs ?? DEFAULT_READINESS_TIMEOUT_MS;
-  const bugService = new BugService(repository, storage);
+  const bugService = new BugService(repository, storage, options.artifactScanner);
   const userService = new UserService(repository);
   let isShuttingDown = false;
 
@@ -888,11 +783,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
 
         if (devLogFilePath) {
           if (!devLogDirReady) {
-            fs.mkdirSync(path.dirname(devLogFilePath), { recursive: true });
+            await fs.promises.mkdir(path.dirname(devLogFilePath), { recursive: true });
             devLogDirReady = true;
           }
           const ndjson = sanitizedEntries.map((entry) => JSON.stringify(entry)).join('\n') + '\n';
-          fs.appendFileSync(devLogFilePath, ndjson, 'utf8');
+          await fs.promises.appendFile(devLogFilePath, ndjson, 'utf8');
         }
 
         return reply.code(202).send({ accepted: sanitizedEntries.length });

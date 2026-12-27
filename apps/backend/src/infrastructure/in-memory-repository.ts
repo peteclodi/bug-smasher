@@ -213,9 +213,12 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       maxLogEntries: 500,
       maxNetworkEntries: 200,
       allowedOrigins: seed.allowedOrigins ?? [
-        'http://127.0.0.1:4200',
-        'http://localhost:4200',
         'http://127.0.0.1:4300',
+        'http://localhost:4300',
+        'https://127.0.0.1:4300',
+        'https://localhost:4300',
+        'http://127.0.0.1:4600',
+        'https://127.0.0.1:4600',
       ],
     };
     const project: StoredProject = {

@@ -40,7 +40,6 @@ import { hasOpenModalDialog, isPlainEscape } from '../keyboard-shortcuts';
         [class.bs-diag-pill-custom-pos]="diagnostics.pillPosition() !== null"
         [style.left.px]="diagnostics.pillPosition()?.x ?? null"
         [style.top.px]="diagnostics.pillPosition()?.y ?? null"
-        aria-label="Debug Logs — Drag to move or click to open redacted client-side console and network logs for Bug Smasher"
         title="Drag to move · Click to inspect redacted client-side console &amp; network logs for Bug Smasher (Ctrl+Shift+L)"
         data-testid="local-diagnostics-toggle"
         [attr.aria-expanded]="diagnostics.drawerOpen()"

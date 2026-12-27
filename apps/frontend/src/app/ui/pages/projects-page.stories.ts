@@ -22,7 +22,21 @@ export const TabbedCredentialsTargetsConfiguratorAndSnippets: Story = {
         'true',
       );
       await expect(canvas.getByTestId('project-targets-card')).toBeInTheDocument();
+      await expect(canvas.getByTestId('allowed-origins-list')).toBeInTheDocument();
     });
+
+    // Verify grouped origins list supports filtering and clearing
+    const filterInput = canvas.queryByTestId('filter-origins-input');
+    if (filterInput) {
+      await userEvent.type(filterInput, 'no-such-origin-xyz');
+      await waitFor(async () => {
+        await expect(canvas.getByTestId('allowed-origins-empty')).toBeInTheDocument();
+      });
+      await userEvent.click(canvas.getByTestId('clear-origin-filter-btn'));
+      await waitFor(async () => {
+        await expect(canvas.getByTestId('allowed-origins-list')).toBeInTheDocument();
+      });
+    }
 
     // Add a new report target chip and persist via store.updateProjectTargets
     const targetInput = canvas.getByTestId('new-target-input');

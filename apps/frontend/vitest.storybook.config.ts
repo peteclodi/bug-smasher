@@ -24,7 +24,9 @@ function angularStorybookProjectAnnotationsPlugin(): Plugin {
           include: [
             '@angular/compiler',
             '@storybook/angular/client/config',
+            '@storybook/addon-a11y/preview',
             '@spartan-ng/brain/toggle-group',
+            'axe-core',
             'class-variance-authority',
             'clsx',
             'tailwind-merge',
@@ -45,8 +47,9 @@ function angularStorybookProjectAnnotationsPlugin(): Plugin {
           `import '@angular/compiler';`,
           `import { composeConfigs } from 'storybook/preview-api';`,
           `import * as angularAnnotations from '@storybook/angular/client/config';`,
+          `import * as a11yAnnotations from '@storybook/addon-a11y/preview';`,
           `import * as previewAnnotations from '${previewPath}';`,
-          `export const getProjectAnnotations = async () => composeConfigs([angularAnnotations, previewAnnotations]);`,
+          `export const getProjectAnnotations = async () => composeConfigs([angularAnnotations, a11yAnnotations, previewAnnotations]);`,
         ].join('\n');
       }
       return undefined;
@@ -64,6 +67,10 @@ export default defineConfig({
       {
         find: '@bug-smasher/shared/core',
         replacement: path.resolve(dirname, '../../packages/shared/src/core.ts'),
+      },
+      {
+        find: '@bug-smasher/shared/schemas',
+        replacement: path.resolve(dirname, '../../packages/shared/src/schemas.ts'),
       },
       {
         find: '@bug-smasher/shared',

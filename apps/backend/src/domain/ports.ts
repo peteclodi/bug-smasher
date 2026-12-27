@@ -265,6 +265,24 @@ export interface ArtifactStoragePort {
   checkReadiness?(): Promise<void>;
 }
 
+export interface ArtifactScanContext {
+  projectId: string;
+  bugId: string;
+  artifactId: string;
+  mimeType: ArtifactMimeType;
+  data: Uint8Array;
+}
+
+export interface ArtifactScanResult {
+  safe: boolean;
+  reason?: string;
+  engine?: string;
+}
+
+export interface ArtifactScannerPort {
+  scan(context: ArtifactScanContext): Promise<ArtifactScanResult>;
+}
+
 export interface AuthVerifierPort {
   verifyIdToken(token: string): Promise<VerifiedIdentity>;
 }

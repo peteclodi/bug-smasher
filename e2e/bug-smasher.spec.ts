@@ -1561,7 +1561,9 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await auditA11y('/projects (credentials)', 'light');
     await page.getByTestId('new-origin-input').fill('https://kbd-origin.example.com');
     await page.getByTestId('new-origin-input').press('Enter');
-    await expect(page.locator('.bs-origin-chip')).toContainText(['https://kbd-origin.example.com']);
+    await expect(page.getByTestId('allowed-origins-list')).toContainText(
+      'https://kbd-origin.example.com',
+    );
     await page.getByTestId('projects-tab-configurator').click();
     await auditA11y('/projects (configurator)', 'dark');
     await auditA11y('/projects (configurator)', 'light');

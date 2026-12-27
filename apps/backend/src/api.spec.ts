@@ -32,6 +32,7 @@ import {
 } from '@bug-smasher/shared';
 import {
   AppError,
+  AppErrorCode,
   AuthMode,
   createApp,
   FirebaseAuthVerifier,
@@ -1717,6 +1718,282 @@ describe('Dev Client Log Sink (/api/v1/dev/client-logs)', () => {
       await devApp?.close();
       await prodApp?.close();
       await fs.rm(logDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects unexpected extra properties on strict request schemas with 400 (AUD-012)', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bs-strict-'));
+    let app: Awaited<ReturnType<typeof createApp>> | undefined;
+    try {
+      app = await createApp({
+        config: {
+          sessionSecret: 'test-strict-session-secret-0123456789abcdef',
+          uploadTokenSecret: 'test-strict-upload-secret-0123456789abcdef',
+          adminAllowedOrigins: ['http://127.0.0.1:4300'],
+          cookieSecure: false,
+          localStorageDir: tmpDir,
+        },
+        authVerifier: new LocalDevAuthVerifier(),
+      });
+
+      const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+      const csrfBody = JSON.parse(csrfRes.body) as { csrfToken: string };
+      const csrfCookie = csrfRes.cookies.find((c) => c.name.includes('csrf'));
+      const sessionRes = await app.inject({
+        method: 'POST',
+        url: '/api/auth/session',
+        headers: {
+          'x-csrf-token': csrfBody.csrfToken,
+          cookie: `${csrfCookie?.name}=${csrfCookie?.value}`,
+        },
+        payload: {
+          idToken: 'dev-admin:ops@example.com',
+          unexpectedExtraField: 'should-be-rejected',
+        },
+      });
+      expect(sessionRes.statusCode).toBe(400);
+
+      const devLogsRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/dev/client-logs',
+        payload: {
+          entries: [
+            {
+              timestamp: '2026-12-27T10:00:00.000Z',
+              level: LogLevel.Info,
+              source: 'ui',
+              message: 'hello',
+            },
+          ],
+          sneakyKey: true,
+        },
+      });
+      expect(devLogsRes.statusCode).toBe(400);
+    } finally {
+      await app?.close();
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces REQUIRE_ADMIN_MFA only when enabled and accepts sign_in_second_factor or amr claims (AUD-013)', async () => {
+    const baseToken = {
+      uid: 'uid_admin_1',
+      email: 'admin@example.com',
+      name: 'Admin One',
+      admin: true,
+      firebase: {
+        identities: {},
+        sign_in_provider: 'google.com',
+      },
+    } as unknown as Parameters<
+      NonNullable<ConstructorParameters<typeof FirebaseAuthVerifier>[0]>['verifyTokenFn'] extends
+        ((token: string, checkRevoked: boolean) => Promise<infer T>) | undefined
+        ? (v: T) => void
+        : never
+    >[0];
+
+    const verifierDefault = new FirebaseAuthVerifier({
+      adminEmails: ['admin@example.com'],
+      verifyTokenFn: async () => baseToken,
+    });
+    await expect(verifierDefault.verifyIdToken('tok')).resolves.toMatchObject({
+      email: 'admin@example.com',
+      isBootstrapAdmin: true,
+    });
+
+    const verifierMfaNoClaim = new FirebaseAuthVerifier({
+      adminEmails: ['admin@example.com'],
+      requireAdminMfa: true,
+      verifyTokenFn: async () => baseToken,
+    });
+    await expect(verifierMfaNoClaim.verifyIdToken('tok')).rejects.toMatchObject({
+      statusCode: 403,
+      code: AppErrorCode.Forbidden,
+    });
+
+    const verifierMfaSecondFactor = new FirebaseAuthVerifier({
+      adminEmails: ['admin@example.com'],
+      requireAdminMfa: true,
+      verifyTokenFn: async () =>
+        ({
+          ...baseToken,
+          firebase: {
+            identities: {},
+            sign_in_provider: 'google.com',
+            sign_in_second_factor: 'totp',
+          },
+        }) as typeof baseToken,
+    });
+    await expect(verifierMfaSecondFactor.verifyIdToken('tok')).resolves.toMatchObject({
+      email: 'admin@example.com',
+      isBootstrapAdmin: true,
+    });
+
+    const verifierMfaAmr = new FirebaseAuthVerifier({
+      adminEmails: ['admin@example.com'],
+      requireAdminMfa: true,
+      verifyTokenFn: async () =>
+        ({
+          ...baseToken,
+          amr: ['pwd', 'totp'],
+        }) as typeof baseToken,
+    });
+    await expect(verifierMfaAmr.verifyIdToken('tok')).resolves.toMatchObject({
+      email: 'admin@example.com',
+      isBootstrapAdmin: true,
+    });
+  });
+
+  it('invokes ArtifactScannerPort before flipping artifact.verified=true and deletes rejected uploads (AUD-013)', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bs-av-'));
+    const repo = new InMemoryBugRepository();
+    const storage = new LocalFsArtifactStorage({
+      sandboxDir: tmpDir,
+      uploadTokenSecret: 'test-av-upload-secret-0123456789abcdef',
+    });
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+      0x52,
+    ]);
+    const sha256 = crypto.createHash('sha256').update(pngBytes).digest('hex');
+
+    let scanCalls = 0;
+    let verdictSafe = true;
+    const scanner = {
+      async scan() {
+        scanCalls += 1;
+        return verdictSafe
+          ? { safe: true, engine: 'test-clamav' }
+          : { safe: false, engine: 'test-clamav', reason: 'Eicar-Test-Signature' };
+      },
+    };
+
+    let app: Awaited<ReturnType<typeof createApp>> | undefined;
+    try {
+      app = await createApp({
+        repository: repo,
+        storage,
+        artifactScanner: scanner,
+        authVerifier: new LocalDevAuthVerifier(),
+        config: {
+          sessionSecret: 'test-av-session-secret-0123456789abcdef',
+          uploadTokenSecret: 'test-av-upload-secret-0123456789abcdef',
+          publicBaseUrl: 'http://127.0.0.1:0',
+          adminAllowedOrigins: ['http://127.0.0.1:4300'],
+          cookieSecure: false,
+          localStorageDir: tmpDir,
+        },
+      });
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const addr = app.server.address() as AddressInfo;
+      const url = `http://127.0.0.1:${addr.port}`;
+
+      const admin = await loginWithToken(url, 'dev-admin:secops@example.com');
+      expect(admin.status).toBe(201);
+      const adminSession = admin.session!;
+      const projectRes = await fetch(`${url}/api/v1/projects`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: adminSession.cookieHeader,
+          'X-CSRF-Token': adminSession.csrfToken,
+        },
+        body: JSON.stringify({
+          name: 'AV Test Project',
+          platform: BugPlatform.Web,
+          widgetConfig: { allowedOrigins: ['http://127.0.0.1:4300'] },
+        }),
+      });
+      expect(projectRes.status).toBe(201);
+      const project = (await projectRes.json()) as { id: string; ingestKey: string };
+
+      const createAndUpload = async () => {
+        const ingestRes = await fetch(`${url}/api/v1/ingest/bugs`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Bug-Smasher-Key': project.ingestKey,
+          },
+          body: JSON.stringify({
+            title: 'AV scan test',
+            description: 'Checking scanner seam',
+            priority: BugPriority.P3,
+            platform: BugPlatform.Web,
+            environment: { platform: BugPlatform.Web },
+            artifacts: [
+              {
+                artifactId: 'shot-1',
+                kind: ArtifactKind.Screenshot,
+                filename: 'shot.png',
+                mimeType: ArtifactMimeType.Png,
+                sizeBytes: pngBytes.byteLength,
+                sha256,
+              },
+            ],
+          }),
+        });
+        expect(ingestRes.status).toBe(201);
+        const ingest = (await ingestRes.json()) as {
+          bugId: string;
+          uploadGrants: Array<{ uploadUrl: string; gcsPath: string }>;
+        };
+        const uploadRes = await fetch(ingest.uploadGrants[0]!.uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': ArtifactMimeType.Png },
+          body: pngBytes,
+        });
+        expect(uploadRes.status).toBe(200);
+        return ingest;
+      };
+
+      // Clean verdict succeeds and verifies artifact
+      verdictSafe = true;
+      const cleanIngest = await createAndUpload();
+      const cleanFinalize = await fetch(`${url}/api/v1/ingest/bugs/${cleanIngest.bugId}/finalize`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Bug-Smasher-Key': project.ingestKey,
+        },
+        body: JSON.stringify({
+          bugId: cleanIngest.bugId,
+          uploadedArtifactIds: ['shot-1'],
+        }),
+      });
+      expect(cleanFinalize.status).toBe(200);
+      const cleanBug = (await cleanFinalize.json()) as {
+        artifacts: Array<{ artifactId: string; verified: boolean }>;
+      };
+      expect(cleanBug.artifacts[0]?.verified).toBe(true);
+      expect(scanCalls).toBe(1);
+
+      // Unsafe verdict deletes object, audits rejection, and returns 400
+      verdictSafe = false;
+      const infectedIngest = await createAndUpload();
+      const infectedFinalize = await fetch(
+        `${url}/api/v1/ingest/bugs/${infectedIngest.bugId}/finalize`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Bug-Smasher-Key': project.ingestKey,
+          },
+          body: JSON.stringify({
+            bugId: infectedIngest.bugId,
+            uploadedArtifactIds: ['shot-1'],
+          }),
+        },
+      );
+      expect(infectedFinalize.status).toBe(400);
+      expect(scanCalls).toBe(2);
+      expect(await storage.readObject(infectedIngest.uploadGrants[0]!.gcsPath)).toBeNull();
+      const auditLogs = await repo.listAuditLogs(project.id, 50);
+      expect(auditLogs.some((entry) => entry.action === 'artifact.malware_scan_rejected')).toBe(
+        true,
+      );
+    } finally {
+      await app?.close();
+      await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
 });

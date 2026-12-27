@@ -38,6 +38,7 @@ export interface ApiConfig {
   firestoreProjectId?: string;
   firebaseProjectId?: string;
   firebaseCheckRevoked: boolean;
+  requireAdminMfa: boolean;
   authMode: AuthMode;
   rateLimitMax: number;
   rateLimitWindowMs: number;
@@ -84,6 +85,15 @@ function resolveRequiredSecret(
 }
 
 function readPortsJsonPort(appKey: string, fallback: string): string {
+  return String(readPortsJsonEntry(appKey)?.port ?? fallback);
+}
+
+interface PortsJsonEntry {
+  port?: number;
+  aiPort?: number;
+}
+
+function readPortsJsonEntry(appKey: string): PortsJsonEntry | null {
   try {
     const raw = fs.readFileSync(path.join(process.cwd(), 'ports.json'), 'utf8');
     const parsed: unknown = JSON.parse(raw);
@@ -96,19 +106,40 @@ function readPortsJsonPort(appKey: string, fallback: string): string {
     ) {
       const apps = (parsed as { apps: Record<string, unknown> }).apps;
       const entry = apps[appKey];
-      if (
-        typeof entry === 'object' &&
-        entry !== null &&
-        'port' in entry &&
-        typeof (entry as Record<string, unknown>)['port'] === 'number'
-      ) {
-        return String((entry as Record<string, unknown>)['port']);
+      if (typeof entry === 'object' && entry !== null) {
+        const record = entry as Record<string, unknown>;
+        return {
+          ...(typeof record['port'] === 'number' ? { port: record['port'] } : {}),
+          ...(typeof record['aiPort'] === 'number' ? { aiPort: record['aiPort'] } : {}),
+        };
       }
     }
   } catch {
-    // Missing or unreadable ports.json falls back to the hardcoded default port.
+    // Missing or unreadable ports.json falls back to standardized defaults.
   }
-  return fallback;
+  return null;
+}
+
+export function resolveLocalDevFrontendPorts(env: NodeJS.ProcessEnv = process.env): number[] {
+  const entry = readPortsJsonEntry('frontend');
+  const standardPort = entry?.port ?? 4300;
+  const aiPort = entry?.aiPort ?? 4600;
+  const ports = new Set<number>([standardPort, aiPort]);
+  const envFePort = env.FE_PORT?.trim();
+  if (envFePort) {
+    const parsed = Number.parseInt(envFePort, 10);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= 65535) {
+      ports.add(parsed);
+    }
+  }
+  return Array.from(ports);
+}
+
+export function buildLocalDevAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  const ports = resolveLocalDevFrontendPorts(env);
+  return ['http', 'https'].flatMap((proto) =>
+    ['127.0.0.1', 'localhost'].flatMap((host) => ports.map((port) => `${proto}://${host}:${port}`)),
+  );
 }
 
 function parsePort(raw: string | undefined): number {
@@ -175,6 +206,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 
   // Never allow disabling revocation checks in production.
   const firebaseCheckRevoked = isProduction ? true : env.FIREBASE_CHECK_REVOKED === 'true';
+  // Opt-in MFA enforcement for admin sessions (see docs/adr/0001-mfa-and-av-scanning.md).
+  const requireAdminMfa = env.REQUIRE_ADMIN_MFA?.trim().toLowerCase() === 'true';
 
   const gcsBucket = env.GCS_BUCKET?.trim() || env.GCS_ARTIFACTS_BUCKET?.trim() || undefined;
 
@@ -199,26 +232,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     isProduction && firestoreProjectId
       ? [`https://${firestoreProjectId}.web.app`, `https://${firestoreProjectId}.firebaseapp.com`]
       : [];
-  const useAiPort = Boolean(env.AI_PORT_MODE?.trim() || env.AGENT?.trim());
-  const fePort = env.FE_PORT?.trim() || (useAiPort ? '4600' : '4300');
-  const defaultOrigins = isProduction
-    ? defaultProdOrigins
-    : [
-        `http://127.0.0.1:${fePort}`,
-        `http://localhost:${fePort}`,
-        `https://127.0.0.1:${fePort}`,
-        `https://localhost:${fePort}`,
-        'http://127.0.0.1:4200',
-        'http://localhost:4200',
-        'http://127.0.0.1:4300',
-        'https://127.0.0.1:4300',
-        'https://localhost:4300',
-        'http://127.0.0.1:4600',
-        'https://127.0.0.1:4600',
-        'https://localhost:4600',
-        'https://127.0.0.1:4200',
-        'https://localhost:4200',
-      ];
+  const defaultOrigins = isProduction ? defaultProdOrigins : buildLocalDevAllowedOrigins(env);
   const configuredOrigins = parseCsv(env.ADMIN_ALLOWED_ORIGINS);
   const adminAllowedOrigins = configuredOrigins.length > 0 ? configuredOrigins : defaultOrigins;
 
@@ -268,6 +282,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     firestoreProjectId,
     firebaseProjectId,
     firebaseCheckRevoked,
+    requireAdminMfa,
     authMode,
     rateLimitMax: parsePositiveInt(env.RATE_LIMIT_MAX, 300),
     rateLimitWindowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 60_000),
