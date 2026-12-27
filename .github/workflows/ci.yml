@@ -70,8 +70,44 @@ jobs:
 
           if [[ -z "$CHANGED_FILES" ]]; then
             RUN_ALL=true
-          elif echo "$CHANGED_FILES" | grep -qE '^\.github/workflows/ci\.yml$'; then
-            RUN_ALL=true
+          fi
+
+          if [[ "$RUN_ALL" == "true" ]] || echo "$CHANGED_FILES" | grep -qE '^\.github/workflows/'; then
+            echo "Validating workflow YAML and 40-char SHA pinning..."
+            python3 - <<'PY'
+          import glob, re, sys
+          try:
+              import yaml
+          except ImportError:
+              yaml = None
+
+          def collect_uses(node):
+              if isinstance(node, dict):
+                  for k, v in node.items():
+                      if k == 'uses' and isinstance(v, str):
+                          yield v
+                      else:
+                          yield from collect_uses(v)
+              elif isinstance(node, list):
+                  for item in node:
+                      yield from collect_uses(item)
+
+          files = sorted(glob.glob('.github/workflows/*.yml') + glob.glob('.github/workflows/*.yaml'))
+          for path in files:
+              text = open(path, encoding='utf-8').read()
+              if yaml is not None:
+                  data = yaml.safe_load(text)
+                  refs = list(collect_uses(data))
+              else:
+                  refs = [m.group(1).strip('"\'') for m in re.finditer(r'^\s*-?\s*uses:\s*([^\s#]+)', text, re.MULTILINE)]
+              for ref in refs:
+                  if ref.startswith('./'):
+                      continue
+                  if not re.match(r'^[^@]+@[0-9a-f]{40}$', ref):
+                      print(f'ERROR: unpinned action in {path}: {ref}', file=sys.stderr)
+                      sys.exit(1)
+              print(f'Workflow OK ({ "YAML+SHA" if yaml is not None else "SHA" }): {path} ({len(refs)} uses)')
+          PY
           fi
 
           matches_any() {
@@ -82,6 +118,15 @@ jobs:
             echo "$CHANGED_FILES" | grep -qE "$pattern"
           }
 
+          matches_filtered() {
+            local exclude_pattern="$1"
+            local include_pattern="$2"
+            if [[ "$RUN_ALL" == "true" ]]; then
+              return 0
+            fi
+            echo "$CHANGED_FILES" | grep -vE "$exclude_pattern" | grep -qE "$include_pattern"
+          }
+
           run_ts=false
           run_storybook=false
           run_e2e=false
@@ -89,13 +134,13 @@ jobs:
           run_rust_windows=false
           run_rust_android=false
 
-          if [[ "$has_ts" == "true" ]] && matches_any '^(apps/|packages/|crates/bug-smasher-wasm/|e2e/|scripts/|docs/|package\.json|package-lock\.json|tsconfig|eslint\.|vitest\.|playwright\.|\.prettierrc|ports\.json|firebase\.json)'; then
+          if [[ "$has_ts" == "true" ]] && matches_any '^(apps/|packages/|e2e/|scripts/|package\.json|package-lock\.json|tsconfig|eslint\.|vitest\.|playwright\.|\.prettierrc|ports\.json|firebase\.json)'; then
             run_ts=true
           fi
-          if [[ "$has_storybook" == "true" ]] && matches_any '^(apps/frontend/|packages/shared/|packages/web-sdk/|package\.json|package-lock\.json|tsconfig|vitest)'; then
+          if [[ "$has_storybook" == "true" ]] && { matches_any '^(apps/frontend/\.storybook/|apps/frontend/vitest\.storybook\.config\.ts$)' || matches_filtered '\.spec\.ts$' '^(apps/frontend/|packages/shared/|packages/web-sdk/|package\.json|package-lock\.json|tsconfig\.base\.json)'; }; then
             run_storybook=true
           fi
-          if [[ "$has_e2e" == "true" ]] && matches_any '^(apps/|packages/|crates/bug-smasher-wasm/|e2e/|playwright\.config\.ts|firebase\.json|package\.json|package-lock\.json|tsconfig)'; then
+          if [[ "$has_e2e" == "true" ]] && { matches_any '^(e2e/|playwright\.config\.ts$)' || matches_filtered '(\.spec\.ts$|\.stories\.ts$|^apps/frontend/\.storybook/)' '^(apps/|packages/|crates/bug-smasher-wasm/|firebase\.json|package\.json|package-lock\.json|tsconfig\.base\.json)'; }; then
             run_e2e=true
           fi
           if [[ "$has_rust" == "true" ]] && matches_any '^(crates/|Cargo\.toml|Cargo\.lock)'; then
