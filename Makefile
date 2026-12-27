@@ -139,7 +139,7 @@ lint: ## Run ESLint and cargo clippy
 	npm run lint && cargo clippy --workspace --all-targets -- -D warnings
 
 typecheck: ## Run TypeScript and Rust type checking
-	npm run typecheck && npm run typecheck --workspace=@bug-smasher/admin-web && cargo check --workspace --all-targets
+	npm run typecheck && cargo check --workspace --all-targets
 
 format: ## Format TypeScript and Rust files
 	npm run format && cargo fmt --all

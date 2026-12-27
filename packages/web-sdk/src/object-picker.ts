@@ -1,10 +1,10 @@
-import { CaptureTargetKind, redactPii, sanitizeAttributes } from '@bug-smasher/shared';
+import { CaptureTargetKind, redactPii, sanitizeAttributes } from '@bug-smasher/shared/core';
 import type {
   BoundingBox,
   CanvasSurfaceInfo,
   CapturedObjectDescriptor,
   CaptureTarget,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 
 export enum PickerMode {
   Single = 'single',

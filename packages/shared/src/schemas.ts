@@ -19,13 +19,24 @@ import {
   WidgetTheme,
 } from './enums.js';
 
+import {
+  ALLOWED_ARTIFACT_MIME_TYPES,
+  MAX_ARTIFACT_BYTES,
+  MAX_BUG_TOTAL_BYTES,
+  MAX_PROJECT_TARGETS,
+  MAX_TARGET_NAME_LENGTH,
+} from './constants.js';
+
 // Disable Zod v4 eval-based JIT compilation so strict CSP (`script-src 'self'` without `unsafe-eval`) never fires a SecurityPolicyViolationEvent.
 z.config({ jitless: true });
 
-export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
-export const MAX_BUG_TOTAL_BYTES = 25 * 1024 * 1024;
-export const MAX_PROJECT_TARGETS = 20;
-export const MAX_TARGET_NAME_LENGTH = 64;
+export {
+  ALLOWED_ARTIFACT_MIME_TYPES,
+  MAX_ARTIFACT_BYTES,
+  MAX_BUG_TOTAL_BYTES,
+  MAX_PROJECT_TARGETS,
+  MAX_TARGET_NAME_LENGTH,
+};
 
 export const ReportTargetSchema = z.string().trim().min(1).max(MAX_TARGET_NAME_LENGTH);
 
@@ -35,16 +46,6 @@ export const ProjectTargetsSchema = z
   .refine((items) => new Set(items).size === items.length, {
     message: 'Project targets must be unique',
   });
-
-export const ALLOWED_ARTIFACT_MIME_TYPES: readonly ArtifactMimeType[] = [
-  ArtifactMimeType.Png,
-  ArtifactMimeType.Jpeg,
-  ArtifactMimeType.Webp,
-  ArtifactMimeType.Json,
-  ArtifactMimeType.TextPlain,
-  ArtifactMimeType.Gzip,
-  ArtifactMimeType.MiniDump,
-];
 
 const PrimitiveAttrValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 

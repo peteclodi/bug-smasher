@@ -1,5 +1,5 @@
-import { LogLevel, redactPii, sanitizeAttributes } from '@bug-smasher/shared';
-import type { AppLogEntry } from '@bug-smasher/shared';
+import { LogLevel, redactPii, sanitizeAttributes } from '@bug-smasher/shared/core';
+import type { AppLogEntry } from '@bug-smasher/shared/core';
 import { RingBuffer } from './ring-buffer.js';
 
 export type LogAttributeValue = string | number | boolean | null;

@@ -11,13 +11,13 @@ import {
   WidgetCorner,
   WidgetTheme,
   priorityToSeverity,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import type {
   BoundingBox,
   CapturedObjectDescriptor,
   CaptureTarget,
   HostAppProfile,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import {
   BugSmasherClient,
   MAX_ATTACHED_IMAGES,

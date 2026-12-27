@@ -7,7 +7,7 @@ import type {
   UserRecord,
   UserStatus,
   WidgetConfig,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import type {
   ApproveUserInput,
   AuthSessionResponse,

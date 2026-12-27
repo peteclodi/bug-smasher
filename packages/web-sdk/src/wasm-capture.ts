@@ -1,5 +1,5 @@
-import { LogLevel, redactPii, redactUrl, sanitizeAttributes } from '@bug-smasher/shared';
-import type { AppLogEntry, WasmDiagnosticsSummary, WasmModuleInfo } from '@bug-smasher/shared';
+import { LogLevel, redactPii, redactUrl, sanitizeAttributes } from '@bug-smasher/shared/core';
+import type { AppLogEntry, WasmDiagnosticsSummary, WasmModuleInfo } from '@bug-smasher/shared/core';
 
 export type WasmStateValue = string | number | boolean | null;
 export type WasmStateRecord = Record<string, WasmStateValue>;

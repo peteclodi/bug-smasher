@@ -5,7 +5,7 @@ import {
   McpProjectScopeMode,
   McpScope,
   resolveMcpKeyProjectIds,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import { AdminStore } from '../../application/admin.store';
 import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-models';
 import { hasOpenModalDialog, isModEnter, isPlainEscape } from '../keyboard-shortcuts';

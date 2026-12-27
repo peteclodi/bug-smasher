@@ -7,7 +7,7 @@
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,html,css,scss,json,md}\" --ignore-path .prettierignore",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,html,css,scss,json,md}\" --ignore-path .prettierignore",
     "lint": "eslint \"packages/*/src/**/*.ts\" \"apps/*/src/**/*.ts\" \"e2e/**/*.ts\" \"playwright.config.ts\"",
-    "typecheck": "tsc -b packages/shared packages/web-sdk packages/mcp-stdio apps/backend",
+    "typecheck": "tsc -b packages/shared packages/web-sdk packages/mcp-stdio apps/backend && npm run typecheck --workspace=@bug-smasher/admin-web",
     "test": "vitest run",
     "test:storybook": "node -e \"import('node:fs').then(async fs => { const cfg = 'apps/frontend/vitest.storybook.config.ts'; if (!fs.existsSync(cfg)) { console.log('Storybook Vitest config not yet created (Phase 5).'); process.exit(0); } const { execFileSync } = await import('node:child_process'); execFileSync('npx', ['vitest', 'run', '--config', cfg], { stdio: 'inherit' }); })\"",
     "test:e2e": "playwright test",
@@ -31,5 +31,8 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.77.0",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "http-proxy-middleware": "^4.2.2"
   }
 }

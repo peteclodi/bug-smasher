@@ -1,4 +1,4 @@
-import { LogLevel } from '@bug-smasher/shared';
+import { LogLevel } from '@bug-smasher/shared/core';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { expect, userEvent, within } from 'storybook/test';
 import { LocalDiagnosticsService } from '../../application/local-diagnostics.service';

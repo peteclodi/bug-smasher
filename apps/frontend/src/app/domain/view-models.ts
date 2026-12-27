@@ -14,7 +14,7 @@ import {
   ReportType,
   type UserRole,
   type WidgetConfig,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import type { AttachedImageInput } from '@bug-smasher/web-sdk';
 
 export enum AdminRoute {

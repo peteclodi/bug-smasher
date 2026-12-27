@@ -20,7 +20,7 @@ import {
   UserRole,
   type UserStatus,
   type WidgetConfig,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import { sha256Hex } from '@bug-smasher/web-sdk';
 import { LocalDiagnosticsService } from '../application/local-diagnostics.service';
 import { SecuritySessionState } from '../application/security-session.state';

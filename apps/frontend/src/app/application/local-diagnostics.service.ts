@@ -6,7 +6,7 @@ import {
   type NetworkLogEntry,
   redactPii,
   redactUrl,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import { LogCapture, type LogAttributes, NetworkCapture } from '@bug-smasher/web-sdk';
 import { filter } from 'rxjs';
 import { FilterAllOption, LocalDiagnosticsTab } from '../domain/view-models';

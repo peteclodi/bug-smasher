@@ -21,7 +21,7 @@ import {
   UserStatus,
   WidgetCorner,
   WidgetTheme,
-} from '@bug-smasher/shared';
+} from '@bug-smasher/shared/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminAuthPort } from '../domain/admin-ports';
 import {

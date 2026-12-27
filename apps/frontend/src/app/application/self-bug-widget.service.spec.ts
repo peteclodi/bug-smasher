@@ -11,7 +11,7 @@ import {
   ɵNoopNgZone,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { WidgetTheme } from '@bug-smasher/shared';
+import { WidgetTheme } from '@bug-smasher/shared/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ThemeColorMode } from '../domain/view-models';
 import { AdminBffHttpClient } from '../infrastructure/http-admin.adapters';

@@ -1,7 +1,7 @@
 import { Component } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
-import { BugPlatform, BugPriority, BugStatus } from '@bug-smasher/shared';
+import { BugPlatform, BugPriority, BugStatus } from '@bug-smasher/shared/core';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { BugQueuePageComponent } from './bug-queue-page.component';
 
