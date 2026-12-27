@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AppCapability,
   AppParadigm,
+  ArtifactKind,
   ArtifactMimeType,
   BugPlatform,
   BugPriority,
@@ -1857,5 +1858,87 @@ describe('parseIngestBugResponse', () => {
     expect(customVisibleText).toBe('Send Feedback');
     expect(customAriaLabel.toLowerCase().startsWith(customVisibleText.toLowerCase())).toBe(true);
     widgetCustom.destroy();
+  });
+
+  it('normalizes trailing /api/v1/ingest/bugs on endpoint and surfaces actionable diagnostics on blocked Step-2 PUT', async () => {
+    const requestedUrls: string[] = [];
+    const signedSecret = 'X_GOOG_SIGNATURE_NEVER_LEAK_ME';
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(`${init?.method ?? 'GET'} ${url}`);
+      if (url.endsWith('/api/v1/ingest/bugs')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          artifacts?: Array<{ artifactId: string }>;
+        };
+        const sentArtifactId = body.artifacts?.[0]?.artifactId ?? 'att-1';
+        return new Response(
+          JSON.stringify({
+            bugId: 'bug_upload_blocked_1',
+            status: 'open',
+            createdAt: '2026-12-27T16:00:00.000Z',
+            uploadGrants: [
+              {
+                artifactId: sentArtifactId,
+                kind: ArtifactKind.Screenshot,
+                gcsPath: 'projects/test/bugs/bug_upload_blocked_1/proof.png',
+                uploadUrl: `https://storage.googleapis.com/bucket/path?X-Goog-Signature=${signedSecret}`,
+                method: 'PUT',
+                requiredHeaders: { 'Content-Type': 'image/png' },
+                expiresAt: '2026-12-27T16:15:00.000Z',
+              },
+            ],
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://storage.googleapis.com/')) {
+        throw new TypeError('Failed to fetch');
+      }
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+
+    const client = new BugSmasherClient({
+      endpoint: 'https://bug-smasher-ce9fb.web.app/api/v1/ingest/bugs/',
+      ingestKey: 'bs_ing_test_key_123456',
+      captureConsole: false,
+      captureNetwork: false,
+      captureWasm: false,
+      fetchImpl: mockFetch,
+    });
+
+    await expect(
+      client.captureAndSubmit({
+        title: 'Blocked storage upload test',
+        description: 'Simulates host CSP missing storage.googleapis.com.',
+        includeScreenshot: false,
+        attachments: [
+          {
+            filename: 'proof.png',
+            mimeType: ArtifactMimeType.Png,
+            bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          },
+        ],
+      }),
+    ).rejects.toThrow(
+      /Report bug_upload_blocked_1 was created, but uploading proof\.png to https:\/\/storage\.googleapis\.com was blocked by the browser \(check host CSP connect-src and storage CORS\): Failed to fetch/,
+    );
+
+    expect(requestedUrls[0]).toBe('POST https://bug-smasher-ce9fb.web.app/api/v1/ingest/bugs');
+    try {
+      await client.captureAndSubmit({
+        title: 'Blocked storage upload leak check',
+        description: 'Ensures signed query parameters never appear in thrown error.',
+        includeScreenshot: false,
+        attachments: [
+          {
+            filename: 'proof.png',
+            mimeType: ArtifactMimeType.Png,
+            bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          },
+        ],
+      });
+    } catch (err: unknown) {
+      expect(err instanceof Error ? err.message : String(err)).not.toContain(signedSecret);
+    }
   });
 });

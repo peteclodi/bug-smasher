@@ -251,7 +251,7 @@ export function formatWidgetSnippet(
         `    try {`,
         `      const sdk = await import(WIDGET_BUNDLE_URL);`,
         `      sdk.mountBugSmasherWidget({`,
-        `        endpoint: '${cleanApiBaseUrl}/api/v1/ingest/bugs',`,
+        `        endpoint: '${cleanApiBaseUrl}',`,
         `        projectId: '${project.id}',`,
         `        ingestKey: '${ingestHint}',`,
         `        corner: '${config.corner}',`,
