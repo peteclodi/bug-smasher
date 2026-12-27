@@ -294,7 +294,18 @@ interface PendingArtifact {
 }
 
 function normalizeEndpoint(endpoint: string): string {
-  return endpoint.trim().replace(/\/+$/, '');
+  return endpoint
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v1\/ingest\/bugs$/i, '');
+}
+
+function extractSafeOrigin(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return 'upload target';
+  }
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -821,16 +832,26 @@ export class BugSmasherClient {
         if (!artifact) {
           continue;
         }
-        const uploadResponse = await this.transportFetch(grant.uploadUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': artifact.manifest.mimeType,
-          },
-          body: toArrayBuffer(artifact.bytes),
-        });
+        const uploadOrigin = extractSafeOrigin(grant.uploadUrl);
+        let uploadResponse: Response;
+        try {
+          uploadResponse = await this.transportFetch(grant.uploadUrl, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': artifact.manifest.mimeType,
+            },
+            body: toArrayBuffer(artifact.bytes),
+          });
+        } catch (err: unknown) {
+          const detail = err instanceof Error ? err.message : String(err);
+          throw new Error(
+            `Report ${parsedCreate.bugId} was created, but uploading ${artifact.manifest.filename} to ${uploadOrigin} was blocked by the browser (check host CSP connect-src and storage CORS): ${detail}`,
+            { cause: err },
+          );
+        }
         if (!uploadResponse.ok) {
           throw new Error(
-            `Artifact upload failed for ${artifact.manifest.filename} (HTTP ${uploadResponse.status})`,
+            `Report ${parsedCreate.bugId} was created, but artifact upload failed for ${artifact.manifest.filename} to ${uploadOrigin} (HTTP ${uploadResponse.status})`,
           );
         }
         uploadedArtifactIds.push(grant.artifactId);

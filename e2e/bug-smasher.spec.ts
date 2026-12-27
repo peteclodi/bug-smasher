@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
@@ -10,6 +12,7 @@ import {
   BugPriority,
   BugSeverity,
   BugStatus,
+  CommentAuthorType,
   UserRole,
   type IngestBugResponse,
 } from '@bug-smasher/shared';
@@ -1727,5 +1730,221 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await expect(page.locator('bug-smasher-widget .bs-toast')).toBeVisible();
 
     await assertZeroBrowserErrors(page, diag);
+  });
+
+  test('10. Cross-origin strict CSP + COEP: require-corp host: full 3-step upload succeeds when storage is allowed and surfaces actionable connect-src error when blocked', async ({
+    page,
+  }) => {
+    const signedSecret = 'E2E_SIGNED_QUERY_TOKEN_DO_NOT_LEAK';
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const uploadedPaths: string[] = [];
+    const realUploadUrlByArtifactId = new Map<string, string>();
+    const createdBugIds: string[] = [];
+    let hostUrl = '';
+
+    // Cross-origin mock object-storage server (mirrors GCS signed PUT + CORS + CORP)
+    const storageServer = http.createServer((req, res) => {
+      const origin = req.headers.origin;
+      if (origin === hostUrl) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'PUT, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.method === 'PUT') {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          void (async () => {
+            const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+            const artifactId = decodeURIComponent(reqUrl.pathname.replace(/^\/upload\//, ''));
+            const realUploadUrl = realUploadUrlByArtifactId.get(artifactId);
+            if (!realUploadUrl) {
+              res.writeHead(404, { 'Content-Type': 'text/plain' });
+              res.end(`unknown artifactId: ${artifactId}`);
+              return;
+            }
+            const body = Buffer.concat(chunks);
+            const contentType = req.headers['content-type'] ?? 'application/octet-stream';
+            const forwardResp = await fetch(realUploadUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': contentType },
+              body,
+            });
+            const forwardText = await forwardResp.text();
+            uploadedPaths.push(req.url ?? '');
+            res.writeHead(forwardResp.status, { 'Content-Type': 'text/plain' });
+            res.end(forwardText);
+          })().catch((err: unknown) => {
+            res.writeHead(500, { 'Content-Type': 'text/plain' });
+            res.end(err instanceof Error ? err.message : String(err));
+          });
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end('not found');
+    });
+    await new Promise<void>((resolve) => storageServer.listen(0, '127.0.0.1', resolve));
+    const storageUrl = `http://127.0.0.1:${(storageServer.address() as AddressInfo).port}`;
+
+    // Cross-origin Gravitation-style host server with COEP: require-corp + COOP: same-origin + strict CSP
+    let testProject!: { id: string; ingestKey: string };
+    const hostServer = http.createServer((req, res) => {
+      const reqPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+      const allowStorage = reqPath === '/allowed';
+      const connectSrc = allowStorage
+        ? `'self' ${cluster.apiUrl} ${storageUrl}`
+        : `'self' ${cluster.apiUrl}`;
+      const csp = `default-src 'self'; script-src 'self' ${cluster.apiUrl}/sdk/; style-src 'self'; img-src 'self' data: blob:; connect-src ${connectSrc}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`;
+      res.setHeader('Content-Security-Policy', csp);
+      res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (reqPath === '/loader.js') {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.writeHead(200);
+        res.end(
+          `import { mountBugSmasherWidget } from ${JSON.stringify(`${cluster.apiUrl}/sdk/bug-smasher-widget.mjs`)};
+mountBugSmasherWidget({
+  endpoint: ${JSON.stringify(cluster.apiUrl)},
+  dashboardUrl: ${JSON.stringify(cluster.adminUrl)},
+  projectId: ${JSON.stringify(testProject.id)},
+  ingestKey: ${JSON.stringify(testProject.ingestKey)},
+  captureConsole: true,
+  captureNetwork: false,
+  captureWasm: false,
+});`,
+        );
+        return;
+      }
+
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.writeHead(200);
+      res.end(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Strict CSP Host</title></head><body><h1>Strict CSP + COEP Host</h1><script type="module" src="/loader.js"></script></body></html>',
+      );
+    });
+    await new Promise<void>((resolve) => hostServer.listen(0, '127.0.0.1', resolve));
+    hostUrl = `http://127.0.0.1:${(hostServer.address() as AddressInfo).port}`;
+
+    try {
+      testProject = await cluster.bugService.createProject(
+        {
+          name: 'Strict CSP COEP Host',
+          slug: 'strict-csp-coep-host',
+          platform: BugPlatform.Web,
+          widgetConfig: { allowedOrigins: [hostUrl] },
+        },
+        {
+          id: 'e2e-csp-test',
+          name: 'E2E CSP Test',
+          type: CommentAuthorType.System,
+        },
+      );
+
+      // Rewrite uploadGrant URLs in Step-1 response to point at our cross-origin storageServer
+      // while letting Chromium execute the REAL cross-origin PUT under its REAL CSP policy.
+      await page.route(`${cluster.apiUrl}/api/v1/ingest/bugs`, async (route) => {
+        if (route.request().method() !== 'POST') {
+          await route.continue();
+          return;
+        }
+        const upstream = await route.fetch();
+        const json = (await upstream.json()) as IngestBugResponse;
+        createdBugIds.push(json.bugId);
+        const rewrittenGrants = json.uploadGrants.map((grant) => {
+          realUploadUrlByArtifactId.set(grant.artifactId, grant.uploadUrl);
+          return {
+            ...grant,
+            uploadUrl: `${storageUrl}/upload/${encodeURIComponent(grant.artifactId)}?X-Goog-Signature=${signedSecret}`,
+          };
+        });
+        await route.fulfill({
+          response: upstream,
+          json: { ...json, uploadGrants: rewrittenGrants },
+        });
+      });
+
+      const violations: Array<{ directive: string; blockedURI: string }> = [];
+      await page.addInitScript(() => {
+        const list: Array<{ directive: string; blockedURI: string }> = [];
+        (window as unknown as { __cspViolations: typeof list }).__cspViolations = list;
+        document.addEventListener('securitypolicyviolation', (event) => {
+          if (!event.sourceFile && !event.effectiveDirective.startsWith('connect-src')) {
+            return;
+          }
+          list.push({ directive: event.effectiveDirective, blockedURI: event.blockedURI });
+        });
+      });
+
+      // Case A: storageUrl allowed in connect-src -> full 3-step submit succeeds with 0 CSP violations
+      await page.goto(`${hostUrl}/allowed`, { waitUntil: 'load' });
+      await page.locator('bug-smasher-widget .bs-trigger').click();
+      await page.locator('bug-smasher-widget input[type="file"]').setInputFiles({
+        name: 'allowed.png',
+        mimeType: 'image/png',
+        buffer: pngBytes,
+      });
+      await page.locator('bug-smasher-widget #bs-title-input').fill('COEP CSP allowed upload');
+      await page
+        .locator('bug-smasher-widget #bs-description-input')
+        .fill('Full 3-step submit succeeds cross-origin.');
+      await page.locator('bug-smasher-widget button[type="submit"]').click();
+      await expect(page.locator('bug-smasher-widget .bs-toast')).toBeVisible();
+      violations.push(
+        ...(await page.evaluate(
+          () => (window as unknown as { __cspViolations: typeof violations }).__cspViolations ?? [],
+        )),
+      );
+      expect(violations).toEqual([]);
+      expect(uploadedPaths.length).toBeGreaterThan(0);
+      const finalizedBug = await cluster.repository.getBugById(createdBugIds[0]!);
+      expect(finalizedBug?.finalizedAt).toBeTruthy();
+      expect(finalizedBug!.artifacts.length).toBeGreaterThan(0);
+      expect(finalizedBug!.artifacts.every((a) => a.verified)).toBe(true);
+
+      // Case B: storageUrl omitted from connect-src (Gravitation regression) -> actionable error & 0 leaked secrets
+      await page.goto(`${hostUrl}/blocked-upload`, { waitUntil: 'load' });
+      await page.locator('bug-smasher-widget .bs-trigger').click();
+      await page.locator('bug-smasher-widget input[type="file"]').setInputFiles({
+        name: 'blocked.png',
+        mimeType: 'image/png',
+        buffer: pngBytes,
+      });
+      await page.locator('bug-smasher-widget #bs-title-input').fill('COEP CSP blocked upload');
+      await page
+        .locator('bug-smasher-widget #bs-description-input')
+        .fill('Storage origin missing from connect-src.');
+      await page.locator('bug-smasher-widget button[type="submit"]').click();
+
+      const statusEl = page.locator('bug-smasher-widget .bs-status');
+      await expect(statusEl).toContainText(/was created, but uploading/i);
+      await expect(statusEl).toContainText(storageUrl);
+      await expect(statusEl).toContainText(/connect-src/i);
+      await expect(statusEl).not.toContainText(signedSecret);
+
+      const blockedViolations = await page.evaluate(
+        () => (window as unknown as { __cspViolations: typeof violations }).__cspViolations ?? [],
+      );
+      expect(blockedViolations.some((v) => v.directive.startsWith('connect-src'))).toBe(true);
+      const unfinalizedBug = await cluster.repository.getBugById(createdBugIds[1]!);
+      expect(unfinalizedBug?.finalizedAt).toBeUndefined();
+      expect(unfinalizedBug!.artifacts.every((a) => !a.verified)).toBe(true);
+    } finally {
+      await Promise.all([
+        new Promise<void>((resolve) => hostServer.close(() => resolve())),
+        new Promise<void>((resolve) => storageServer.close(() => resolve())),
+      ]);
+    }
   });
 });

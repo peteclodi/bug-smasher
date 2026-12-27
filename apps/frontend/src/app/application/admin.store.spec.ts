@@ -414,7 +414,8 @@ describe('Domain Formatters, PII Masking & Firebase Runtime Config', () => {
       'https://bug-smasher-ce9fb.web.app',
     );
     expect(snippet).toContain('mountBugSmasherWidget');
-    expect(snippet).toContain('https://bug-smasher-ce9fb.web.app/api/v1/ingest/bugs');
+    expect(snippet).toContain("endpoint: 'https://bug-smasher-ce9fb.web.app'");
+    expect(snippet).not.toContain('/api/v1/ingest/bugs');
 
     const antigravityCfg = formatMcpClientConfig(
       McpClientKind.Antigravity,

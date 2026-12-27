@@ -75,7 +75,7 @@ export async function loadBugSmasherWidget(
     };
 
     const mounted = sdk.mountBugSmasherWidget({
-      endpoint: `${origin}/api/v1/ingest/bugs`,
+      endpoint: origin,
       projectId: options.projectId,
       ingestKey: options.ingestKey,
       corner: options.corner ?? 'bottom_right',
@@ -117,7 +117,7 @@ For minimal HTML pages (and emitted directly by `GET /api/v1/projects/:id/snippe
   try {
     const sdk = await import(WIDGET_BUNDLE_URL);
     sdk.mountBugSmasherWidget({
-      endpoint: `${BUG_SMASHER_ORIGIN}/api/v1/ingest/bugs`,
+      endpoint: BUG_SMASHER_ORIGIN,
       projectId: '<PROJECT_ID>',
       ingestKey: '<PUBLIC_WRITE_ONLY_INGEST_KEY>',
       corner: 'bottom_right',
