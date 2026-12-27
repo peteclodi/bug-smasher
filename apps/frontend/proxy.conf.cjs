@@ -30,4 +30,14 @@ module.exports = {
     secure: false,
     changeOrigin: false,
   },
+  '/healthz': {
+    target,
+    secure: false,
+    changeOrigin: false,
+  },
+  '/readyz': {
+    target,
+    secure: false,
+    changeOrigin: false,
+  },
 };

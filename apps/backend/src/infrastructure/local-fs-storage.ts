@@ -211,6 +211,25 @@ export class LocalFsArtifactStorage implements ArtifactStoragePort {
     }
   }
 
+  public async checkReadiness(): Promise<void> {
+    let candidate = this.sandboxDir;
+    while (true) {
+      try {
+        await fs.access(candidate, fs.constants.R_OK | fs.constants.W_OK);
+        return;
+      } catch (err) {
+        if (!isNodeErrorWithCode(err, 'ENOENT')) {
+          throw err;
+        }
+        const parent = path.dirname(candidate);
+        if (parent === candidate) {
+          throw err;
+        }
+        candidate = parent;
+      }
+    }
+  }
+
   private signToken(payload: UploadTokenPayload): string {
     const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
     const signature = crypto

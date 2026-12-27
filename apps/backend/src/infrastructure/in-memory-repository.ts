@@ -589,4 +589,8 @@ export class InMemoryBugRepository implements BugRepositoryPort {
       this.persistSnapshot();
     }
   }
+
+  public async checkReadiness(): Promise<void> {
+    // In-memory store is always ready while the process is running.
+  }
 }
