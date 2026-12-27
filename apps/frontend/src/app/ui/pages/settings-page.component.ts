@@ -1,8 +1,17 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { AdminStore } from '../../application/admin.store';
-import { LocalDiagnosticsService } from '../../application/local-diagnostics.service';
+import {
+  FloatingPillCorner,
+  LocalDiagnosticsService,
+} from '../../application/local-diagnostics.service';
 import { ThemeSwitcherComponent } from '../components/theme-switcher.component';
-import { HlmBadgeDirective, HlmBadgeVariant, HlmButtonDirective, HlmButtonVariant } from '../helm';
+import {
+  HlmBadgeDirective,
+  HlmBadgeVariant,
+  HlmButtonDirective,
+  HlmButtonSize,
+  HlmButtonVariant,
+} from '../helm';
 
 @Component({
   selector: 'bs-settings-page',
@@ -82,9 +91,97 @@ import { HlmBadgeDirective, HlmBadgeVariant, HlmButtonDirective, HlmButtonVarian
           </button>
         </div>
 
+        <div class="bs-stack bs-gap-xs" role="group" aria-label="Debug Logs button position">
+          <span class="bs-label">Button Position (Non-Drag Controls)</span>
+          <div class="bs-row">
+            <button
+              hlmBtn
+              type="button"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
+              data-testid="settings-diag-snap-top-left"
+              (click)="snapPill(pillCorners.TopLeft)"
+            >
+              Top Left
+            </button>
+            <button
+              hlmBtn
+              type="button"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
+              data-testid="settings-diag-snap-top-right"
+              (click)="snapPill(pillCorners.TopRight)"
+            >
+              Top Right
+            </button>
+            <button
+              hlmBtn
+              type="button"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
+              data-testid="settings-diag-snap-bottom-left"
+              (click)="snapPill(pillCorners.BottomLeft)"
+            >
+              Bottom Left (Default)
+            </button>
+            <button
+              hlmBtn
+              type="button"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
+              data-testid="settings-diag-snap-bottom-right"
+              (click)="snapPill(pillCorners.BottomRight)"
+            >
+              Bottom Right
+            </button>
+          </div>
+          <div class="bs-row">
+            <button
+              hlmBtn
+              type="button"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
+              data-testid="settings-diag-nudge-left"
+              (click)="nudgePill(-32, 0)"
+            >
+              Move Left
+            </button>
+            <button
+              hlmBtn
+              type="button"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
+              data-testid="settings-diag-nudge-up"
+              (click)="nudgePill(0, -32)"
+            >
+              Move Up
+            </button>
+            <button
+              hlmBtn
+              type="button"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
+              data-testid="settings-diag-nudge-down"
+              (click)="nudgePill(0, 32)"
+            >
+              Move Down
+            </button>
+            <button
+              hlmBtn
+              type="button"
+              [size]="buttonSizes.Sm"
+              [variant]="buttonVariants.Outline"
+              data-testid="settings-diag-nudge-right"
+              (click)="nudgePill(32, 0)"
+            >
+              Move Right
+            </button>
+          </div>
+        </div>
+
         <p class="bs-muted bs-m-0 bs-text-xs">
-          Tip: Press <kbd class="bs-kbd">Ctrl+Shift+L</kbd> anytime to toggle the Debug Logs drawer
-          even when the floating button is hidden.
+          Tip: Press <kbd class="bs-kbd">Ctrl+Shift+L</kbd> anytime to toggle the Debug Logs drawer,
+          or use Arrow keys while focused on the floating button to reposition it without dragging.
         </p>
       </section>
     </div>
@@ -140,11 +237,21 @@ import { HlmBadgeDirective, HlmBadgeVariant, HlmButtonDirective, HlmButtonVarian
 export class SettingsPageComponent {
   readonly store = inject(AdminStore);
   readonly diagnostics = inject(LocalDiagnosticsService);
+  readonly pillCorners = FloatingPillCorner;
   readonly buttonVariants = HlmButtonVariant;
+  readonly buttonSizes = HlmButtonSize;
   readonly badgeVariants = HlmBadgeVariant;
 
   onPillVisibleChange(event: Event): void {
     const checked = (event.target as HTMLInputElement | null)?.checked ?? true;
     this.diagnostics.setPillVisible(checked);
+  }
+
+  snapPill(corner: FloatingPillCorner): void {
+    this.diagnostics.snapPillToCorner(corner);
+  }
+
+  nudgePill(dx: number, dy: number): void {
+    this.diagnostics.nudgePillPosition(dx, dy);
   }
 }

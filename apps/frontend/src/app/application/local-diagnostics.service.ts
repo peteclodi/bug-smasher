@@ -25,6 +25,18 @@ export interface FloatingPillPosition {
   y: number;
 }
 
+export enum FloatingPillCorner {
+  BottomLeft = 'bottom_left',
+  BottomRight = 'bottom_right',
+  TopLeft = 'top_left',
+  TopRight = 'top_right',
+}
+
+export interface PillViewportBounds {
+  width: number;
+  height: number;
+}
+
 function readBoolStorage(key: string, fallback: boolean): boolean {
   try {
     if (typeof localStorage === 'undefined') {
@@ -386,6 +398,56 @@ export class LocalDiagnosticsService {
 
   resetPillPosition(): void {
     this.setPillPosition(null);
+  }
+
+  snapPillToCorner(corner: FloatingPillCorner, pillSize?: PillViewportBounds): void {
+    if (corner === FloatingPillCorner.BottomLeft) {
+      this.resetPillPosition();
+      return;
+    }
+    const margin = 16;
+    const minMargin = 8;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const width = pillSize?.width && pillSize.width > 0 ? pillSize.width : 180;
+    const height = pillSize?.height && pillSize.height > 0 ? pillSize.height : 40;
+    const maxX = Math.max(minMargin, vw - width - minMargin);
+    const maxY = Math.max(minMargin, vh - height - minMargin);
+    const rawX =
+      corner === FloatingPillCorner.TopLeft ? margin : Math.max(minMargin, vw - width - margin);
+    const rawY =
+      corner === FloatingPillCorner.TopLeft || corner === FloatingPillCorner.TopRight
+        ? margin
+        : Math.max(minMargin, vh - height - margin);
+    this.setPillPosition({
+      x: Math.min(Math.max(minMargin, rawX), maxX),
+      y: Math.min(Math.max(minMargin, rawY), maxY),
+    });
+  }
+
+  nudgePillPosition(
+    dx: number,
+    dy: number,
+    pillSize?: PillViewportBounds,
+    currentOrigin?: FloatingPillPosition,
+  ): void {
+    const minMargin = 8;
+    const defaultMargin = 16;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const width = pillSize?.width && pillSize.width > 0 ? pillSize.width : 180;
+    const height = pillSize?.height && pillSize.height > 0 ? pillSize.height : 40;
+    const maxX = Math.max(minMargin, vw - width - minMargin);
+    const maxY = Math.max(minMargin, vh - height - minMargin);
+    const base = this.pillPosition() ??
+      currentOrigin ?? {
+        x: defaultMargin,
+        y: Math.max(minMargin, vh - height - defaultMargin),
+      };
+    this.setPillPosition({
+      x: Math.min(Math.max(minMargin, base.x + dx), maxX),
+      y: Math.min(Math.max(minMargin, base.y + dy), maxY),
+    });
   }
 
   setTab(tab: LocalDiagnosticsTab): void {

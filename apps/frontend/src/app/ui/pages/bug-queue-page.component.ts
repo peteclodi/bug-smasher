@@ -28,6 +28,13 @@ import { AdminStore } from '../../application/admin.store';
 import { AdminRoute, FilterAllOption, WasmFilterMode } from '../../domain/view-models';
 import { CreateReportDialogComponent } from '../components/create-report-dialog.component';
 import { PriorityBadgeComponent } from '../components/priority-badge.component';
+import {
+  HlmBadgeDirective,
+  HlmBadgeVariant,
+  HlmButtonDirective,
+  HlmButtonSize,
+  HlmButtonVariant,
+} from '../helm';
 import { hasOpenModalDialog, isEditableTarget, isPlainEscape } from '../keyboard-shortcuts';
 
 interface ActiveFilterPill {
@@ -39,7 +46,14 @@ interface ActiveFilterPill {
 
 @Component({
   selector: 'bs-bug-queue-page',
-  imports: [FormsModule, RouterLink, PriorityBadgeComponent, CreateReportDialogComponent],
+  imports: [
+    FormsModule,
+    RouterLink,
+    PriorityBadgeComponent,
+    CreateReportDialogComponent,
+    HlmButtonDirective,
+    HlmBadgeDirective,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '(document:keydown)': 'onDocumentKeydown($event)',
@@ -53,12 +67,14 @@ interface ActiveFilterPill {
         </p>
       </div>
       <div class="bs-row">
-        <span class="bs-badge bs-badge-accent" data-testid="bug-count">
+        <span hlmBadge [variant]="badgeVariants.Info" data-testid="bug-count">
           {{ displayedBugs().length }} reports shown
         </span>
         <button
+          hlmBtn
           type="button"
-          class="bs-btn bs-btn-sm"
+          [variant]="buttonVariants.Outline"
+          [size]="buttonSizes.Sm"
           data-testid="reset-filters-btn"
           [disabled]="!hasAnyActiveFilter()"
           (click)="resetAllFilters()"
@@ -67,8 +83,9 @@ interface ActiveFilterPill {
         </button>
         @if (store.canCreateBugs() && store.projects().length > 0) {
           <button
+            hlmBtn
             type="button"
-            class="bs-btn bs-btn-primary bs-btn-sm"
+            [size]="buttonSizes.Sm"
             data-testid="open-create-report-btn"
             (click)="openCreateReport()"
           >
@@ -90,15 +107,19 @@ interface ActiveFilterPill {
         </span>
         <div class="bs-row">
           <a
+            hlmBtn
+            [variant]="buttonVariants.Outline"
+            [size]="buttonSizes.Sm"
             [routerLink]="['/', routes.Bugs, createdNotice.bugId]"
-            class="bs-btn bs-btn-sm"
             data-testid="created-report-link"
           >
             Open Report
           </a>
           <button
+            hlmBtn
             type="button"
-            class="bs-btn bs-btn-sm"
+            [variant]="buttonVariants.Outline"
+            [size]="buttonSizes.Sm"
             (click)="store.dismissReportCreateNotice()"
           >
             Dismiss
@@ -472,15 +493,23 @@ interface ActiveFilterPill {
                   </a>
                   <div class="bs-bq-meta-row">
                     <span
-                      class="bs-badge"
-                      [class.bs-badge-feature]="bugReportType(bug) === reportTypes.Feature"
-                      [class.bs-badge-bug]="bugReportType(bug) === reportTypes.Bug"
+                      hlmBadge
+                      [variant]="
+                        bugReportType(bug) === reportTypes.Feature
+                          ? badgeVariants.Info
+                          : badgeVariants.Destructive
+                      "
                       data-testid="report-type-badge"
                     >
                       {{ bugReportType(bug) === reportTypes.Feature ? 'Feature' : 'Bug' }}
                     </span>
                     @if (bugReportSource(bug) !== reportSources.Widget) {
-                      <span class="bs-badge bs-bq-source-subtle" data-testid="report-source-badge">
+                      <span
+                        hlmBadge
+                        [variant]="badgeVariants.Outline"
+                        class="bs-bq-source-subtle"
+                        data-testid="report-source-badge"
+                      >
                         {{ formatSourceLabel(bugReportSource(bug)) }}
                       </span>
                     }
@@ -532,19 +561,19 @@ interface ActiveFilterPill {
                       </button>
                     </span>
                     @if ((bug.wasmDiagnostics?.panicCount ?? 0) > 0) {
-                      <span class="bs-badge bs-badge-wasm">
+                      <span hlmBadge [variant]="badgeVariants.Warn">
                         WASM Panic ({{ bug.wasmDiagnostics?.panicCount }})
                       </span>
                     }
                     @for (tag of bug.tags.slice(0, 3); track tag) {
-                      <span class="bs-badge">{{ tag }}</span>
+                      <span hlmBadge [variant]="badgeVariants.Secondary">{{ tag }}</span>
                     }
                   </div>
                 </div>
               </th>
 
               <td>
-                <span class="bs-badge">{{ bug.platform }}</span>
+                <span hlmBadge [variant]="badgeVariants.Secondary">{{ bug.platform }}</span>
               </td>
 
               <td>
@@ -642,8 +671,12 @@ interface ActiveFilterPill {
 
               <td>
                 <div class="bs-row">
-                  <span class="bs-badge">{{ bug.artifacts.length }} artifacts</span>
-                  <span class="bs-badge">{{ bug.commentCount }} notes</span>
+                  <span hlmBadge [variant]="badgeVariants.Outline"
+                    >{{ bug.artifacts.length }} artifacts</span
+                  >
+                  <span hlmBadge [variant]="badgeVariants.Outline"
+                    >{{ bug.commentCount }} notes</span
+                  >
                 </div>
               </td>
             </tr>
@@ -672,6 +705,9 @@ export class BugQueuePageComponent {
   readonly reportTypes = ReportType;
   readonly reportSources = ReportSource;
   readonly shapes = PriorityShape;
+  readonly buttonVariants = HlmButtonVariant;
+  readonly buttonSizes = HlmButtonSize;
+  readonly badgeVariants = HlmBadgeVariant;
 
   readonly filtersExpanded = signal<boolean>(this.readDefaultFiltersExpanded());
   readonly highPriorityOnly = signal<boolean>(false);

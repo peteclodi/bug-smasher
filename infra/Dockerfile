@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Stage 1: Build @bug-smasher/shared and @bug-smasher/api with full TypeScript toolchain
-FROM node:24-slim AS builder
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json tsconfig.base.json ./
@@ -20,7 +20,7 @@ RUN npm run build --workspace=@bug-smasher/shared \
   && npm run build --workspace=@bug-smasher/api
 
 # Stage 2: Minimal production runtime with devDependencies pruned and non-root user
-FROM node:24-slim AS runner
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production \
@@ -42,5 +42,8 @@ COPY --from=builder --chown=node:node /app/apps/backend/dist ./apps/backend/dist
 
 USER node
 EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || '8080') + '/api/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 CMD ["node", "apps/backend/dist/index.js"]

@@ -10,6 +10,13 @@ import { FormsModule } from '@angular/forms';
 import { BugPlatform, type Project, WidgetCorner, WidgetTheme } from '@bug-smasher/shared/core';
 import { AdminStore } from '../../application/admin.store';
 import { SnippetPlatform } from '../../domain/view-models';
+import {
+  HlmBadgeDirective,
+  HlmBadgeVariant,
+  HlmButtonDirective,
+  HlmButtonSize,
+  HlmButtonVariant,
+} from '../helm';
 import { isModEnter, isPlainEnter, isPlainEscape } from '../keyboard-shortcuts';
 
 export enum ProjectsPageTab {
@@ -70,7 +77,7 @@ const MAX_TARGET_LENGTH = 64;
 
 @Component({
   selector: 'bs-projects-page',
-  imports: [FormsModule],
+  imports: [FormsModule, HlmButtonDirective, HlmBadgeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'bs-page-stack',
@@ -86,8 +93,8 @@ const MAX_TARGET_LENGTH = 64;
       </div>
       @if (store.canWriteProjects()) {
         <button
+          hlmBtn
           type="button"
-          class="bs-btn bs-btn-primary"
           data-testid="open-create-project-btn"
           (click)="openCreateDialog(createDialog)"
         >
@@ -177,12 +184,17 @@ const MAX_TARGET_LENGTH = 64;
         </div>
 
         <div class="bs-row bs-justify-end bs-mt-sm">
-          <button type="button" class="bs-btn" (click)="closeCreateDialog(createDialog)">
+          <button
+            hlmBtn
+            type="button"
+            [variant]="buttonVariants.Outline"
+            (click)="closeCreateDialog(createDialog)"
+          >
             Cancel
           </button>
           <button
+            hlmBtn
             type="submit"
-            class="bs-btn bs-btn-primary"
             data-testid="confirm-create-project-btn"
             [disabled]="!newProjectName().trim() || !newProjectSlug().trim()"
           >
@@ -196,15 +208,27 @@ const MAX_TARGET_LENGTH = 64;
     <section class="bs-project-selector" aria-label="Registered projects">
       @for (proj of store.projects(); track proj.id) {
         <button
+          hlmBtn
           type="button"
-          class="bs-btn bs-project-selector-btn"
-          [class.bs-btn-primary]="store.activeProject()?.id === proj.id"
+          class="bs-project-selector-btn"
+          [variant]="
+            store.activeProject()?.id === proj.id ? buttonVariants.Default : buttonVariants.Outline
+          "
           [attr.aria-pressed]="store.activeProject()?.id === proj.id"
           [attr.data-testid]="'select-project-' + proj.id"
           (click)="store.selectActiveProject(proj.id)"
         >
           <span>{{ proj.name }}</span>
-          <span class="bs-badge">{{ proj.platform }}</span>
+          <span
+            hlmBadge
+            [variant]="
+              store.activeProject()?.id === proj.id
+                ? badgeVariants.Secondary
+                : badgeVariants.Outline
+            "
+          >
+            {{ proj.platform }}
+          </span>
         </button>
       }
     </section>
@@ -217,15 +241,19 @@ const MAX_TARGET_LENGTH = 64;
         </div>
         <div class="bs-row">
           <button
+            hlmBtn
             type="button"
-            class="bs-btn bs-btn-sm"
+            [variant]="buttonVariants.Outline"
+            [size]="buttonSizes.Sm"
             (click)="copyToClipboard(secretKey, 'Ingest key copied to clipboard.')"
           >
             Copy Key
           </button>
           <button
+            hlmBtn
             type="button"
-            class="bs-btn bs-btn-sm"
+            [variant]="buttonVariants.Outline"
+            [size]="buttonSizes.Sm"
             (click)="store.dismissOneTimeIngestSecret()"
           >
             Dismiss
@@ -285,7 +313,9 @@ const MAX_TARGET_LENGTH = 64;
                         Write-only ingest key prefix and CORS origins allowed to submit captures.
                       </p>
                     </div>
-                    <span class="bs-badge bs-mono">{{ activeProj.id }}</span>
+                    <span hlmBadge [variant]="badgeVariants.Secondary" class="bs-mono">{{
+                      activeProj.id
+                    }}</span>
                   </div>
 
                   <div class="bs-log-item bs-row-between">
@@ -297,8 +327,10 @@ const MAX_TARGET_LENGTH = 64;
                     </div>
                     @if (store.canWriteProjects()) {
                       <button
+                        hlmBtn
                         type="button"
-                        class="bs-btn bs-btn-danger bs-btn-sm"
+                        [variant]="buttonVariants.Destructive"
+                        [size]="buttonSizes.Sm"
                         data-testid="rotate-ingest-key-btn"
                         (click)="store.rotateActiveProjectIngestKey()"
                       >
@@ -310,7 +342,11 @@ const MAX_TARGET_LENGTH = 64;
                   <div class="bs-stack bs-gap-sm">
                     <div class="bs-row-between">
                       <span class="bs-label">CORS Allowed Origins (Ingest Allowlist)</span>
-                      <span class="bs-badge" data-testid="origins-count-badge">
+                      <span
+                        hlmBadge
+                        [variant]="badgeVariants.Secondary"
+                        data-testid="origins-count-badge"
+                      >
                         @if (originFilter().trim().length > 0) {
                           {{ filteredOriginCount() }} /
                           {{ store.draftWidgetConfig().allowedOrigins.length }}
@@ -340,8 +376,10 @@ const MAX_TARGET_LENGTH = 64;
                         />
                         @if (originFilter().trim().length > 0) {
                           <button
+                            hlmBtn
                             type="button"
-                            class="bs-btn bs-btn-sm"
+                            [variant]="buttonVariants.Outline"
+                            [size]="buttonSizes.Sm"
                             data-testid="clear-origin-filter-btn"
                             (click)="originFilter.set('')"
                           >
@@ -364,15 +402,19 @@ const MAX_TARGET_LENGTH = 64;
                         >
                           <div class="bs-origin-group-header">
                             <span class="bs-origin-group-host bs-mono">{{ group.host }}</span>
-                            <span class="bs-badge">{{ group.items.length }}</span>
+                            <span hlmBadge [variant]="badgeVariants.Secondary">{{
+                              group.items.length
+                            }}</span>
                           </div>
                           <ul class="bs-origin-rows">
                             @for (item of group.items; track item.raw) {
                               <li class="bs-origin-row" data-testid="allowed-origin-row">
                                 <span
-                                  class="bs-badge bs-origin-proto"
-                                  [class.bs-badge-ok]="item.isSecure"
-                                  [class.bs-badge-info]="!item.isSecure"
+                                  hlmBadge
+                                  [variant]="
+                                    item.isSecure ? badgeVariants.Success : badgeVariants.Info
+                                  "
+                                  class="bs-origin-proto"
                                 >
                                   {{ item.protocol }}
                                 </span>
@@ -441,8 +483,9 @@ const MAX_TARGET_LENGTH = 64;
                           (keydown)="onOriginInputKeydown($event)"
                         />
                         <button
+                          hlmBtn
                           type="button"
-                          class="bs-btn"
+                          [variant]="buttonVariants.Outline"
                           data-testid="add-origin-btn"
                           (click)="onAddOrigin()"
                         >
@@ -452,8 +495,9 @@ const MAX_TARGET_LENGTH = 64;
 
                       <div class="bs-row bs-justify-end">
                         <button
+                          hlmBtn
                           type="button"
-                          class="bs-btn bs-btn-primary bs-btn-sm"
+                          [size]="buttonSizes.Sm"
                           data-testid="save-origins-btn"
                           (click)="store.saveDraftWidgetConfig()"
                         >
@@ -479,7 +523,11 @@ const MAX_TARGET_LENGTH = 64;
                         Populates the Target dropdown in + New Report when this project is selected.
                       </p>
                     </div>
-                    <span class="bs-badge" data-testid="project-targets-count">
+                    <span
+                      hlmBadge
+                      [variant]="badgeVariants.Secondary"
+                      data-testid="project-targets-count"
+                    >
                       {{ draftTargets().length }} / {{ maxProjectTargets }}
                     </span>
                   </div>
@@ -533,8 +581,9 @@ const MAX_TARGET_LENGTH = 64;
                         (keydown)="onTargetInputKeydown($event)"
                       />
                       <button
+                        hlmBtn
                         type="button"
-                        class="bs-btn"
+                        [variant]="buttonVariants.Outline"
                         data-testid="add-target-btn"
                         [disabled]="draftTargets().length >= maxProjectTargets"
                         (click)="onAddTarget()"
@@ -548,8 +597,9 @@ const MAX_TARGET_LENGTH = 64;
                         Press <kbd class="bs-kbd">Enter</kbd> to add, then save to persist.
                       </span>
                       <button
+                        hlmBtn
                         type="button"
-                        class="bs-btn bs-btn-primary bs-btn-sm"
+                        [size]="buttonSizes.Sm"
                         data-testid="save-targets-btn"
                         [disabled]="targetsBusy() || !targetsDirty()"
                         (click)="saveProjectTargets(activeProj.id)"
@@ -582,8 +632,9 @@ const MAX_TARGET_LENGTH = 64;
                     <div class="bs-row">
                       <span class="bs-kbd-hint"><kbd class="bs-kbd">Ctrl+Enter</kbd></span>
                       <button
+                        hlmBtn
                         type="button"
-                        class="bs-btn bs-btn-primary bs-btn-sm"
+                        [size]="buttonSizes.Sm"
                         data-testid="save-widget-config-btn"
                         (click)="store.saveDraftWidgetConfig()"
                       >
@@ -730,16 +781,18 @@ const MAX_TARGET_LENGTH = 64;
                       <h2 id="hosted-bundle-heading" class="bs-card-title">
                         Auto-Updating Hosted ESM Bundle
                       </h2>
-                      <span class="bs-badge bs-badge-ok">CORP: cross-origin</span>
-                      <span class="bs-badge bs-badge-info">must-revalidate</span>
+                      <span hlmBadge [variant]="badgeVariants.Success">CORP: cross-origin</span>
+                      <span hlmBadge [variant]="badgeVariants.Info">must-revalidate</span>
                     </div>
                     <code class="bs-text-xs" data-testid="hosted-sdk-bundle-url">{{
                       hostedBundleUrl()
                     }}</code>
                   </div>
                   <button
+                    hlmBtn
                     type="button"
-                    class="bs-btn bs-btn-sm"
+                    [variant]="buttonVariants.Outline"
+                    [size]="buttonSizes.Sm"
                     data-testid="copy-bundle-url-btn"
                     (click)="
                       copyToClipboard(
@@ -764,8 +817,10 @@ const MAX_TARGET_LENGTH = 64;
                       </p>
                     </div>
                     <button
+                      hlmBtn
                       type="button"
-                      class="bs-btn bs-btn-sm"
+                      [variant]="buttonVariants.Outline"
+                      [size]="buttonSizes.Sm"
                       data-testid="copy-snippet-btn"
                       (click)="
                         copyToClipboard(
@@ -825,6 +880,9 @@ export class ProjectsPageComponent {
 
   readonly projectTabs = ProjectsPageTab;
   readonly widgetThemes = WidgetTheme;
+  readonly buttonVariants = HlmButtonVariant;
+  readonly buttonSizes = HlmButtonSize;
+  readonly badgeVariants = HlmBadgeVariant;
   readonly maxProjectTargets = MAX_PROJECT_TARGETS;
   readonly maxTargetLength = MAX_TARGET_LENGTH;
 

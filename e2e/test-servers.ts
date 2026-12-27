@@ -125,10 +125,35 @@ function proxyRequestToApi(req: IncomingMessage, res: ServerResponse, targetPort
   req.pipe(upstreamReq);
 }
 
-function listenLoopback(server: http.Server): Promise<number> {
+const AI_E2E_PORT_MIN = 4800;
+const AI_E2E_PORT_MAX = 4899;
+
+function resolveRequestedE2ePort(): number {
+  const rawPort = process.env['E2E_PORT']?.trim();
+  if (!rawPort) {
+    return 0;
+  }
+  if (process.env['AGENT'] !== '1') {
+    throw new Error('E2E_PORT is only permitted when AGENT=1.');
+  }
+  const parsed = Number.parseInt(rawPort, 10);
+  if (
+    !Number.isInteger(parsed) ||
+    String(parsed) !== rawPort ||
+    parsed < AI_E2E_PORT_MIN ||
+    parsed > AI_E2E_PORT_MAX
+  ) {
+    throw new Error(
+      `E2E_PORT must be an integer within ${AI_E2E_PORT_MIN}-${AI_E2E_PORT_MAX} when AGENT=1 (got "${rawPort}").`,
+    );
+  }
+  return parsed;
+}
+
+function listenLoopback(server: http.Server, port = 0): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, LOOPBACK_HOST, () => {
+    server.listen(port, LOOPBACK_HOST, () => {
       const addr = server.address();
       if (!addr || typeof addr === 'string') {
         reject(new Error('Expected TCP AddressInfo on 127.0.0.1'));
@@ -261,7 +286,8 @@ export async function startLiveE2eCluster(): Promise<LiveE2eCluster> {
     })();
   });
 
-  const adminPort = await listenLoopback(adminServer);
+  const requestedAdminPort = resolveRequestedE2ePort();
+  const adminPort = await listenLoopback(adminServer, requestedAdminPort);
   const demoPort = await listenLoopback(demoServer);
 
   const adminUrl = `http://${LOOPBACK_HOST}:${adminPort}`;
