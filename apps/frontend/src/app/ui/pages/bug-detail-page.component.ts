@@ -204,7 +204,14 @@ interface KeyValuePair {
                         [style.width.%]="rect.width"
                         [style.height.%]="rect.height"
                         [attr.aria-pressed]="store.selectedOverlayObject()?.id === obj.id"
-                        [attr.aria-label]="'Inspect captured object ' + (obj.label ?? obj.id)"
+                        [attr.aria-label]="
+                          '#' +
+                          (idx + 1) +
+                          ' ' +
+                          (obj.tagName ?? obj.kind) +
+                          ' — inspect captured object ' +
+                          (obj.label ?? obj.id)
+                        "
                         [attr.data-testid]="'overlay-box-' + obj.id"
                         (click)="store.selectOverlayObject(obj.id)"
                       >

@@ -232,8 +232,13 @@ describe('Local dev 4-project seed parity & idempotency', () => {
       'http://127.0.0.1:4300',
     );
     expect(bySlug.get('3d-planner')?.widgetConfig.allowedOrigins).toContain(
-      'http://localhost:5173',
+      'http://localhost:4600',
     );
+    for (const project of seededProjects) {
+      for (const origin of project.widgetConfig.allowedOrigins) {
+        expect(origin).not.toMatch(/:(4200|4201|5173|4173)\b/);
+      }
+    }
 
     // Reload from snapshot and re-run seeder -> strictly idempotent (same IDs, no duplicates)
     const repo2 = new InMemoryBugRepository({ snapshotFilePath: snapshotPath });

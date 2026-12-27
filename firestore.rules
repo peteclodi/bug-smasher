@@ -7,14 +7,14 @@ rules_version = '2';
 // Security Architecture: Strict Backend-for-Frontend (BFF) Default-Deny
 // -----------------------------------------------------------------------
 // ALL browser, widget, native (Windows/Android), and MCP client traffic
-// communicates exclusively with the authenticated Fastify API (`apps/api`)
+// communicates exclusively with the authenticated Fastify API (`apps/backend`)
 // deployed on Cloud Run. The API accesses Cloud Firestore via the
 // server-side `@google-cloud/firestore` SDK using IAM service account
 // credentials, which bypasses client-side Firestore Security Rules.
 //
-// Authentication & Authorization Boundary (enforced in `apps/api`):
+// Authentication & Authorization Boundary (enforced in `apps/backend`):
 //   - Admin Portal: Firebase Auth ID token verified server-side with
-//     `checkRevoked = true` and admin claim/allowlist check, exchanged for
+//     `checkRevoked = true` and RBAC / user-status verification, exchanged for
 //     an HMAC-signed HttpOnly session cookie + CSRF double-submit token.
 //   - Bug Ingest: Per-project API key passed in `X-Bug-Smasher-Key`,
 //     verified via SHA-256 hash lookup against `projects.ingestKeyHash`.
@@ -28,7 +28,7 @@ rules_version = '2';
 // with `allow read, write: if false;`.
 //
 // ===============================================================
-// Assumed Data Model (Managed Exclusively by `apps/api`)
+// Assumed Data Model (Managed Exclusively by `apps/backend`)
 // ===============================================================
 //
 // Collection: projects
@@ -41,6 +41,7 @@ rules_version = '2';
 //   - createdAt: string ISO-8601 (required, immutable, 1..64)
 //   - updatedAt: string ISO-8601 (required, 1..64)
 //   - widgetConfig: map (corner, theme, hotkey, capture flags, log limits, allowedOrigins <= 50)
+//   - targets: list<string> (optional, <= 20 unique items, each 1..64)
 //   - ingestKeyPrefix: string (required)
 //   - ingestKeyHash: string (required, SENSITIVE server-only SHA-256 hash — NEVER expose to clients)
 //
@@ -49,9 +50,13 @@ rules_version = '2';
 // Fields:
 //   - id: string (required, immutable, 1..128, matches {bugId})
 //   - projectId: string (required, immutable, 1..128)
+//   - reportType: string enum ('bug' | 'feature') (optional)
+//   - reportSource: string enum ('widget' | 'admin_app' | 'native_sdk' | 'api') (optional)
+//   - reportTarget: string (optional, 1..64)
 //   - title: string (required, 1..256)
 //   - description: string (required, 0..32768)
 //   - severity: string enum ('critical' | 'high' | 'medium' | 'low')
+//   - priority: string enum ('p1' | 'p2' | 'p3' | 'p4' | 'p5') (optional)
 //   - status: string enum ('open' | 'in_progress' | 'resolved' | 'closed' | 'wont_fix')
 //   - platform: string enum ('web' | 'wasm' | 'windows' | 'android' | 'desktop' | 'unknown')
 //   - environment: map (platform, optional OS/viewport/GPU/version metadata)
@@ -92,6 +97,7 @@ rules_version = '2';
 // Fields:
 //   - id: string (required, immutable, 1..128)
 //   - projectId: string (required, immutable, 1..128)
+//   - projectIds: list<string> | null (optional, 1..100 items, each 1..128; null = all projects)
 //   - name: string (required, 1..128)
 //   - keyPrefix: string (required, 1..32)
 //   - keyHash: string (required, SENSITIVE server-only SHA-256 hash — NEVER expose to clients)
@@ -118,20 +124,41 @@ rules_version = '2';
 // Document ID: {sessionId} (high-entropy opaque server token)
 // Fields (HIGHLY SENSITIVE — strictly server-only):
 //   - id: string (required, immutable)
-//   - user: map (uid, email [PII], displayName, isAdmin)
+//   - user: map (uid, userId, email [PII], displayName, role, status, projectIds, permissions, isAdmin)
 //   - csrfToken: string (required, SENSITIVE secret)
 //   - createdAt: string ISO-8601 (required, immutable)
 //   - expiresAt: string ISO-8601 (required)
 //   - revokedAt: string ISO-8601 (optional)
+//
+// Collection: users
+// Document ID: {userId} (string, matches `UserRecord.id`)
+// Fields (HIGHLY SENSITIVE PII & RBAC — strictly server-only):
+//   - id: string (required, immutable, matches {userId})
+//   - uid: string | null (required, Firebase Auth UID once linked)
+//   - email: string (required, PII, normalized lowercase — NEVER expose publicly)
+//   - displayName: string (required)
+//   - role: string enum ('admin' | 'triager' | 'viewer') (required)
+//   - status: string enum ('active' | 'pending' | 'suspended' | 'rejected') (required)
+//   - projectIds: list<string> | null (required; null = all projects)
+//   - createdAt: string ISO-8601 (required, immutable)
+//   - updatedAt: string ISO-8601 (required)
+//   - requestedAt: string ISO-8601 (optional)
+//   - lastAttemptAt: string ISO-8601 (optional)
+//   - attemptCount: int (optional)
+//   - lastLoginAt: string ISO-8601 (optional)
+//   - reviewedBy: string (optional)
+//   - reviewedAt: string ISO-8601 (optional)
+//   - invitedBy: string (optional)
 //
 // ===============================================================
 // TODO(security): Future Direct Client SDK Access Guardrails
 // ===============================================================
 // If any collection is ever opened to direct Firebase Client SDK access
 // (e.g., real-time listeners in the Admin Portal):
-//   1. Keep `sessions`, `mcpKeys` (contains `keyHash`), `projects` (contains
-//      `ingestKeyHash`), and `auditLogs` strictly server-only (`if false`),
-//      or split sensitive hashes/PII into separate server-only documents.
+//   1. Keep `sessions`, `users` (contains PII `email` & RBAC fields),
+//      `mcpKeys` (contains `keyHash`), `projects` (contains `ingestKeyHash`),
+//      and `auditLogs` strictly server-only (`if false`), or split sensitive
+//      hashes/PII into separate server-only documents.
 //   2. Authorize reads/writes exclusively via trusted Firebase Auth custom
 //      claims (`request.auth != null && request.auth.token.admin == true`)
 //      and never trust client-supplied fields in `request.resource.data`.
@@ -177,6 +204,11 @@ service cloud.firestore {
 
     // BFF authentication sessions (contains `csrfToken` & user PII) — BFF Admin SDK only.
     match /sessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    // User accounts, access requests & RBAC assignments (contains PII `email`) — BFF Admin SDK only.
+    match /users/{userId} {
       allow read, write: if false;
     }
 

@@ -3,7 +3,12 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { BugPlatform, CommentAuthorType, McpScope } from '@bug-smasher/shared';
 import { createApp, API_VERSION } from './server.js';
-import { type ApiConfig, loadConfig, RepositoryMode } from './infrastructure/config.js';
+import {
+  buildLocalDevAllowedOrigins,
+  type ApiConfig,
+  loadConfig,
+  RepositoryMode,
+} from './infrastructure/config.js';
 import { InMemoryBugRepository } from './infrastructure/in-memory-repository.js';
 import { LocalFsArtifactStorage } from './infrastructure/local-fs-storage.js';
 import { BugService } from './application/bug-service.js';
@@ -21,6 +26,9 @@ export {
   AppError,
   AppErrorCode,
   SnippetTarget,
+  type ArtifactScanContext,
+  type ArtifactScannerPort,
+  type ArtifactScanResult,
   type ArtifactStoragePort,
   type AuthenticatedUser,
   type AuthVerifierPort,
@@ -41,8 +49,10 @@ export {
 } from './domain/ports.js';
 export {
   AuthMode,
+  buildLocalDevAllowedOrigins,
   loadConfig,
   RepositoryMode,
+  resolveLocalDevFrontendPorts,
   StorageMode,
   type ApiConfig,
 } from './infrastructure/config.js';
@@ -111,13 +121,7 @@ export {
   verifySignedSessionId,
 } from './security/cookies-and-csrf.js';
 
-const LOCAL_DEV_SEED_PORTS: readonly number[] = [4200, 4300, 4600, 5173, 4173];
-
-export const LOCAL_DEV_ALLOWED_ORIGINS: readonly string[] = ['http', 'https'].flatMap((proto) =>
-  ['127.0.0.1', 'localhost'].flatMap((host) =>
-    LOCAL_DEV_SEED_PORTS.map((port) => `${proto}://${host}:${port}`),
-  ),
-);
+export const LOCAL_DEV_ALLOWED_ORIGINS: readonly string[] = buildLocalDevAllowedOrigins();
 
 export interface LocalDevProjectSeed {
   readonly name: string;

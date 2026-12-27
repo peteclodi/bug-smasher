@@ -10,7 +10,7 @@ GCP_REGION="${GCP_REGION:-us-central1}"
 CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-bug-smasher-api}"
 GCS_ARTIFACTS_BUCKET="${GCS_ARTIFACTS_BUCKET:-bug-smasher-ce9fb-artifacts}"
 GCP_RUNTIME_SA="${GCP_RUNTIME_SA:-bug-smasher-api@${GCP_PROJECT_ID}.iam.gserviceaccount.com}"
-ADMIN_EMAILS="${ADMIN_EMAILS:-pete.clodi@gmail.com}"
+: "${ADMIN_EMAILS:?ADMIN_EMAILS must be set}"
 IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse --short HEAD)}"
 IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/bug-smasher/${CLOUD_RUN_SERVICE}"
 

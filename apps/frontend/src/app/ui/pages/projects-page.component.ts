@@ -18,6 +18,53 @@ export enum ProjectsPageTab {
   Snippets = 'snippets',
 }
 
+interface ParsedOriginEntry {
+  readonly raw: string;
+  readonly protocol: string;
+  readonly host: string;
+  readonly port: string;
+  readonly isSecure: boolean;
+}
+
+interface OriginGroup {
+  readonly host: string;
+  readonly items: readonly ParsedOriginEntry[];
+}
+
+function parseOriginEntry(raw: string): ParsedOriginEntry {
+  try {
+    const parsed = new URL(raw);
+    const protocol = parsed.protocol.replace(/:$/, '').toLowerCase();
+    return {
+      raw,
+      protocol,
+      host: parsed.hostname.toLowerCase(),
+      port: parsed.port,
+      isSecure: protocol === 'https',
+    };
+  } catch {
+    return {
+      raw,
+      protocol: 'other',
+      host: 'custom',
+      port: '',
+      isSecure: false,
+    };
+  }
+}
+
+function compareOriginEntries(a: ParsedOriginEntry, b: ParsedOriginEntry): number {
+  if (a.isSecure !== b.isSecure) {
+    return a.isSecure ? -1 : 1;
+  }
+  const portA = Number.parseInt(a.port, 10);
+  const portB = Number.parseInt(b.port, 10);
+  if (Number.isFinite(portA) && Number.isFinite(portB) && portA !== portB) {
+    return portA - portB;
+  }
+  return a.raw.localeCompare(b.raw);
+}
+
 const MAX_PROJECT_TARGETS = 20;
 const MAX_TARGET_LENGTH = 64;
 
@@ -263,29 +310,119 @@ const MAX_TARGET_LENGTH = 64;
                   <div class="bs-stack bs-gap-sm">
                     <div class="bs-row-between">
                       <span class="bs-label">CORS Allowed Origins (Ingest Allowlist)</span>
-                      <span class="bs-badge">
-                        {{ store.draftWidgetConfig().allowedOrigins.length }} origins
+                      <span class="bs-badge" data-testid="origins-count-badge">
+                        @if (originFilter().trim().length > 0) {
+                          {{ filteredOriginCount() }} /
+                          {{ store.draftWidgetConfig().allowedOrigins.length }}
+                        } @else {
+                          {{ store.draftWidgetConfig().allowedOrigins.length }}
+                          {{
+                            store.draftWidgetConfig().allowedOrigins.length === 1
+                              ? 'origin'
+                              : 'origins'
+                          }}
+                        }
                       </span>
                     </div>
-                    <div class="bs-chip-cloud">
-                      @for (origin of store.draftWidgetConfig().allowedOrigins; track origin) {
-                        <span class="bs-origin-chip bs-mono">
-                          <span>{{ origin }}</span>
-                          @if (store.canWriteProjects()) {
-                            <button
-                              type="button"
-                              class="bs-chip-dismiss"
-                              [attr.aria-label]="'Remove origin ' + origin"
-                              (click)="store.removeDraftAllowedOrigin(origin)"
-                            >
-                              &times;
-                            </button>
-                          }
-                        </span>
+
+                    @if (store.draftWidgetConfig().allowedOrigins.length > 0) {
+                      <div class="bs-origins-toolbar">
+                        <input
+                          type="search"
+                          class="bs-input bs-origins-filter"
+                          aria-label="Filter allowed origins"
+                          placeholder="Filter by host, port, or protocol..."
+                          autocomplete="off"
+                          spellcheck="false"
+                          data-testid="filter-origins-input"
+                          [ngModel]="originFilter()"
+                          (ngModelChange)="originFilter.set($event)"
+                        />
+                        @if (originFilter().trim().length > 0) {
+                          <button
+                            type="button"
+                            class="bs-btn bs-btn-sm"
+                            data-testid="clear-origin-filter-btn"
+                            (click)="originFilter.set('')"
+                          >
+                            Clear
+                          </button>
+                        }
+                      </div>
+                    }
+
+                    <div
+                      class="bs-origins-panel"
+                      role="region"
+                      aria-label="Allowed origins grouped by host"
+                      data-testid="allowed-origins-list"
+                    >
+                      @for (group of groupedAllowedOrigins(); track group.host) {
+                        <section
+                          class="bs-origin-group"
+                          [attr.data-testid]="'origin-group-' + group.host"
+                        >
+                          <div class="bs-origin-group-header">
+                            <span class="bs-origin-group-host bs-mono">{{ group.host }}</span>
+                            <span class="bs-badge">{{ group.items.length }}</span>
+                          </div>
+                          <ul class="bs-origin-rows">
+                            @for (item of group.items; track item.raw) {
+                              <li class="bs-origin-row" data-testid="allowed-origin-row">
+                                <span
+                                  class="bs-badge bs-origin-proto"
+                                  [class.bs-badge-ok]="item.isSecure"
+                                  [class.bs-badge-info]="!item.isSecure"
+                                >
+                                  {{ item.protocol }}
+                                </span>
+                                <code class="bs-origin-url bs-mono" [attr.title]="item.raw">{{
+                                  item.raw
+                                }}</code>
+                                <div class="bs-origin-actions">
+                                  <button
+                                    type="button"
+                                    class="bs-origin-action-btn"
+                                    [attr.aria-label]="'Copy origin ' + item.raw"
+                                    [attr.title]="'Copy ' + item.raw"
+                                    (click)="
+                                      copyToClipboard(
+                                        item.raw,
+                                        'Copied origin ' + item.raw + ' to clipboard.'
+                                      )
+                                    "
+                                  >
+                                    Copy
+                                  </button>
+                                  @if (store.canWriteProjects()) {
+                                    <button
+                                      type="button"
+                                      class="bs-origin-action-btn bs-origin-action-danger"
+                                      [attr.aria-label]="'Remove origin ' + item.raw"
+                                      [attr.title]="'Remove ' + item.raw"
+                                      (click)="store.removeDraftAllowedOrigin(item.raw)"
+                                    >
+                                      Remove
+                                    </button>
+                                  }
+                                </div>
+                              </li>
+                            }
+                          </ul>
+                        </section>
                       } @empty {
-                        <p class="bs-muted bs-m-0 bs-text-xs">
-                          No origins allowlisted yet. Add each host origin where the widget runs.
-                        </p>
+                        <div class="bs-origins-empty" data-testid="allowed-origins-empty">
+                          @if (store.draftWidgetConfig().allowedOrigins.length > 0) {
+                            <p class="bs-muted bs-m-0 bs-text-xs">
+                              No origins match &ldquo;{{ originFilter().trim() }}&rdquo;.
+                            </p>
+                          } @else {
+                            <p class="bs-muted bs-m-0 bs-text-xs">
+                              No origins allowlisted yet. Add each host origin where the widget
+                              runs.
+                            </p>
+                          }
+                        </div>
                       }
                     </div>
 
@@ -694,7 +831,39 @@ export class ProjectsPageComponent {
   readonly activeTab = signal<ProjectsPageTab>(ProjectsPageTab.Credentials);
   readonly copyNotice = signal<string | null>(null);
   readonly draftOrigin = signal<string>('');
+  readonly originFilter = signal<string>('');
   readonly draftTargetInput = signal<string>('');
+
+  readonly groupedAllowedOrigins = computed<readonly OriginGroup[]>(() => {
+    const query = this.originFilter().trim().toLowerCase();
+    const rawOrigins = this.store.draftWidgetConfig().allowedOrigins;
+    const filtered =
+      query.length > 0
+        ? rawOrigins.filter((origin) => origin.toLowerCase().includes(query))
+        : rawOrigins;
+
+    const groups = new Map<string, ParsedOriginEntry[]>();
+    for (const raw of filtered) {
+      const parsed = parseOriginEntry(raw);
+      const list = groups.get(parsed.host);
+      if (list) {
+        list.push(parsed);
+      } else {
+        groups.set(parsed.host, [parsed]);
+      }
+    }
+
+    return Array.from(groups.entries())
+      .sort(([hostA], [hostB]) => hostA.localeCompare(hostB))
+      .map(([host, items]) => ({
+        host,
+        items: [...items].sort(compareOriginEntries),
+      }));
+  });
+
+  readonly filteredOriginCount = computed<number>(() =>
+    this.groupedAllowedOrigins().reduce((sum, group) => sum + group.items.length, 0),
+  );
   readonly targetValidationError = signal<string | null>(null);
   readonly targetsBusy = signal<boolean>(false);
 

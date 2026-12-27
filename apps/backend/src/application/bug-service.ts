@@ -45,6 +45,7 @@ import {
   AppError,
   AppErrorCode,
   SnippetTarget,
+  type ArtifactScannerPort,
   type ArtifactStoragePort,
   type BugRepositoryPort,
   type BugSearchFilter,
@@ -220,10 +221,16 @@ function validateReportTarget(project: Project, rawTarget: string | undefined): 
 export class BugService {
   private readonly repo: BugRepositoryPort;
   private readonly storage: ArtifactStoragePort;
+  private readonly artifactScanner?: ArtifactScannerPort;
 
-  public constructor(repo: BugRepositoryPort, storage: ArtifactStoragePort) {
+  public constructor(
+    repo: BugRepositoryPort,
+    storage: ArtifactStoragePort,
+    artifactScanner?: ArtifactScannerPort,
+  ) {
     this.repo = repo;
     this.storage = storage;
+    this.artifactScanner = artifactScanner;
   }
 
   public async createProject(
@@ -721,6 +728,51 @@ export class BugService {
           AppErrorCode.BadRequest,
           `Artifact "${artifact.artifactId}" failed magic-byte validation for ${artifact.mimeType} and has been deleted`,
         );
+      }
+
+      if (this.artifactScanner) {
+        const fullBytes = needsFullRead
+          ? bytesToValidate
+          : await this.storage.readObject(artifact.gcsPath);
+        if (!fullBytes || fullBytes.byteLength === 0) {
+          throw new AppError(
+            400,
+            AppErrorCode.BadRequest,
+            `Artifact "${artifact.artifactId}" was not found in storage`,
+          );
+        }
+        const scanResult = await this.artifactScanner.scan({
+          projectId: project.id,
+          bugId,
+          artifactId: artifact.artifactId,
+          mimeType: artifact.mimeType,
+          data: fullBytes,
+        });
+        if (!scanResult.safe) {
+          await this.storage.deleteObject(artifact.gcsPath);
+          await this.recordAudit({
+            projectId: project.id,
+            actor: {
+              id: `ingest:${project.id}`,
+              name: 'Artifact Malware Scanner',
+              type: CommentAuthorType.System,
+            },
+            action: 'artifact.malware_scan_rejected',
+            resourceType: 'artifact',
+            resourceId: artifact.artifactId,
+            metadata: {
+              bugId,
+              declaredMimeType: artifact.mimeType,
+              ...(scanResult.engine ? { engine: scanResult.engine } : {}),
+              ...(scanResult.reason ? { reason: scanResult.reason.slice(0, 240) } : {}),
+            },
+          });
+          throw new AppError(
+            400,
+            AppErrorCode.BadRequest,
+            `Artifact "${artifact.artifactId}" failed malware scanning and has been deleted`,
+          );
+        }
       }
 
       updatedArtifacts.push({

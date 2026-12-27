@@ -32,6 +32,7 @@
     "@angular/cli": "22.3.2",
     "@angular/compiler-cli": "22.3.4",
     "@angular/platform-browser-dynamic": "22.3.4",
+    "@storybook/addon-a11y": "^11.1.0",
     "@storybook/addon-vitest": "^11.1.0",
     "@storybook/angular": "^11.1.0",
     "@tailwindcss/postcss": "^4.3.5",

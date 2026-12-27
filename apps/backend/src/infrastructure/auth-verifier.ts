@@ -11,9 +11,35 @@ export interface FirebaseAuthVerifierOptions {
   adminEmails?: string[];
   projectId?: string;
   checkRevoked?: boolean;
+  requireAdminMfa?: boolean;
   allowUnlistedLocalDevAdmin?: boolean;
   verifyTokenFn?: (token: string, checkRevoked: boolean) => Promise<DecodedIdToken>;
   logWarn?: (message: string) => void;
+}
+
+const SECOND_FACTOR_AMR_METHODS: ReadonlySet<string> = new Set<string>([
+  'mfa',
+  'totp',
+  'sms',
+  'hwk',
+  'swk',
+  'otp',
+  'webauthn',
+]);
+
+function hasSecondFactorClaim(decoded: DecodedIdToken): boolean {
+  const firebaseClaim = decoded.firebase as Record<string, unknown> | undefined;
+  const secondFactor = firebaseClaim?.['sign_in_second_factor'];
+  if (typeof secondFactor === 'string' && secondFactor.trim().length > 0) {
+    return true;
+  }
+  const amr = (decoded as Record<string, unknown>)['amr'];
+  if (Array.isArray(amr)) {
+    return amr.some(
+      (entry) => typeof entry === 'string' && SECOND_FACTOR_AMR_METHODS.has(entry.toLowerCase()),
+    );
+  }
+  return false;
 }
 
 const BACKEND_MISCONFIG_ERROR_CODES: ReadonlySet<string> = new Set<string>([
@@ -39,6 +65,7 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
   private readonly adminEmails: Set<string>;
   private readonly projectId?: string;
   private readonly checkRevoked: boolean;
+  private readonly requireAdminMfa: boolean;
   private readonly allowUnlistedLocalDevAdmin: boolean;
   private readonly verifyTokenFn?: (
     token: string,
@@ -50,6 +77,7 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
     this.adminEmails = new Set((options?.adminEmails ?? []).map((e) => e.toLowerCase()));
     this.projectId = options?.projectId;
     this.checkRevoked = options?.checkRevoked ?? true;
+    this.requireAdminMfa = options?.requireAdminMfa ?? false;
     this.allowUnlistedLocalDevAdmin = options?.allowUnlistedLocalDevAdmin ?? false;
     this.verifyTokenFn = options?.verifyTokenFn;
     this.logWarn = options?.logWarn ?? ((msg: string) => console.warn(msg));
@@ -77,6 +105,13 @@ export class FirebaseAuthVerifier implements AuthVerifierPort {
         this.adminEmails.size === 0 &&
         email.length > 0;
       const isBootstrapAdmin = isAdminClaim || isAdminEmail || allowLocalDev;
+      if (this.requireAdminMfa && isBootstrapAdmin && !hasSecondFactorClaim(decoded)) {
+        throw new AppError(
+          403,
+          AppErrorCode.Forbidden,
+          'Multi-factor authentication (MFA) is required for admin sessions',
+        );
+      }
 
       return {
         uid: decoded.uid,
