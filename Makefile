@@ -4,7 +4,7 @@ SHELL := /bin/bash
 export PATH := $(HOME)/.cargo/bin:$(PATH)
 .DEFAULT_GOAL := help
 
-.PHONY: help list-targets completion \
+.PHONY: help list-targets completion check-ports install-hooks \
 	install ssl \
 	dev-backend dev-backend-https dev-frontend storybook watch watch-backend watch-frontend watch-mcp \
 	build build-wasm build-rust build-backend build-frontend build-mcp \
@@ -54,6 +54,12 @@ completion: ## Output bash target completion script (eval "$(make -s completion)
 install: ## Install npm dependencies
 	npm ci
 
+install-hooks: ## Configure native Git hooks (.githooks/pre-commit)
+	git config core.hooksPath .githooks && chmod +x .githooks/pre-commit
+
+check-ports: ## Verify ports.json has no collisions or range violations
+	node scripts/verify-ports.mjs
+
 ssl: ## Generate local mkcert TLS certificates (.certs/localhost.pem)
 	./scripts/setup-ssl.sh
 
@@ -66,13 +72,17 @@ dev-backend-https: ## Start Fastify backend over HTTPS using local mkcert certs
 	@test -f .certs/localhost.pem && test -f .certs/localhost-key.pem || ./scripts/setup-ssl.sh
 	FIREBASE_PROJECT_ID=$${FIREBASE_PROJECT_ID:-bug-smasher-ce9fb} TLS_CERT_PATH=.certs/localhost.pem TLS_KEY_PATH=.certs/localhost-key.pem npx tsx watch apps/backend/src/index.ts
 
-dev-frontend: ## Start Angular frontend dev server over HTTPS (https://127.0.0.1:4300)
+dev-frontend: ## Start Angular frontend dev server over HTTPS (PORT / AI_PORT_MODE / BE_PORT)
 	@test -f .certs/localhost.pem && test -f .certs/localhost-key.pem || ./scripts/setup-ssl.sh
 	npm run build --workspace=@bug-smasher/shared --workspace=@bug-smasher/web-sdk
-	npm exec --workspace=@bug-smasher/admin-web -- ng serve
+	@FE_PORT="$${PORT:-$$([ -n "$${AI_PORT_MODE}$${AGENT}" ] && echo 4600 || echo 4300)}"; \
+	echo "Starting frontend on https://127.0.0.1:$$FE_PORT (BE_PORT=$${BE_PORT:-5000})"; \
+	npm exec --workspace=@bug-smasher/admin-web -- ng serve --port "$$FE_PORT"
 
-storybook: ## Start Storybook dev server (port 6006)
-	npm exec --workspace=@bug-smasher/admin-web -- storybook dev -p 6006
+storybook: ## Start Storybook dev server (default 4400, AI 4700, override via PORT)
+	@SB_PORT="$${PORT:-$$([ -n "$${AI_PORT_MODE}$${AGENT}" ] && echo 4700 || echo 4400)}"; \
+	echo "Starting Storybook on http://127.0.0.1:$$SB_PORT"; \
+	npm exec --workspace=@bug-smasher/admin-web -- storybook dev -p "$$SB_PORT"
 
 watch: ## Watch and continuously rebuild all TypeScript workspaces
 	npx tsc -b --watch --preserveWatchOutput

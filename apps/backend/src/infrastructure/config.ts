@@ -83,8 +83,37 @@ function resolveRequiredSecret(
   return crypto.randomBytes(32).toString('hex');
 }
 
+function readPortsJsonPort(appKey: string, fallback: string): string {
+  try {
+    const raw = fs.readFileSync(path.join(process.cwd(), 'ports.json'), 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'apps' in parsed &&
+      typeof (parsed as Record<string, unknown>)['apps'] === 'object' &&
+      (parsed as Record<string, unknown>)['apps'] !== null
+    ) {
+      const apps = (parsed as { apps: Record<string, unknown> }).apps;
+      const entry = apps[appKey];
+      if (
+        typeof entry === 'object' &&
+        entry !== null &&
+        'port' in entry &&
+        typeof (entry as Record<string, unknown>)['port'] === 'number'
+      ) {
+        return String((entry as Record<string, unknown>)['port']);
+      }
+    }
+  } catch {
+    // Missing or unreadable ports.json falls back to the hardcoded default port.
+  }
+  return fallback;
+}
+
 function parsePort(raw: string | undefined): number {
-  const parsed = Number.parseInt(raw ?? '8080', 10);
+  const defaultPort = readPortsJsonPort('backend', '5000');
+  const parsed = Number.parseInt(raw ?? defaultPort, 10);
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > 65535) {
     throw new Error(`Invalid PORT configuration: ${String(raw)}`);
   }
@@ -170,14 +199,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     isProduction && firestoreProjectId
       ? [`https://${firestoreProjectId}.web.app`, `https://${firestoreProjectId}.firebaseapp.com`]
       : [];
+  const useAiPort = Boolean(env.AI_PORT_MODE?.trim() || env.AGENT?.trim());
+  const fePort = env.FE_PORT?.trim() || (useAiPort ? '4600' : '4300');
   const defaultOrigins = isProduction
     ? defaultProdOrigins
     : [
+        `http://127.0.0.1:${fePort}`,
+        `http://localhost:${fePort}`,
+        `https://127.0.0.1:${fePort}`,
+        `https://localhost:${fePort}`,
         'http://127.0.0.1:4200',
         'http://localhost:4200',
         'http://127.0.0.1:4300',
         'https://127.0.0.1:4300',
         'https://localhost:4300',
+        'http://127.0.0.1:4600',
+        'https://127.0.0.1:4600',
+        'https://localhost:4600',
         'https://127.0.0.1:4200',
         'https://localhost:4200',
       ];

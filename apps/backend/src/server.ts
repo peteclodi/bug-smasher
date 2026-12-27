@@ -364,9 +364,20 @@ function resolveDashboardBaseUrl(app: FastifyInstance, config: ApiConfig): strin
   if (!isRawApiAddress) {
     return runtimeBaseUrl;
   }
-  // Local dev fallback: prefer matching local admin frontend origin (e.g. :4300).
+  // Local dev fallback: prefer matching local admin frontend origin (FE_PORT / AI port / :4300).
   const preferredProtocol = config.tlsCertPath && config.tlsKeyPath ? 'https:' : 'http:';
+  const preferredFePort =
+    process.env.FE_PORT?.trim() ||
+    (process.env.AI_PORT_MODE?.trim() || process.env.AGENT?.trim() ? '4600' : '4300');
   const matchedOrigin =
+    config.adminAllowedOrigins.find((o) => {
+      try {
+        const u = new URL(o);
+        return u.protocol === preferredProtocol && u.port === preferredFePort;
+      } catch {
+        return false;
+      }
+    }) ??
     config.adminAllowedOrigins.find((o) => {
       try {
         const u = new URL(o);
