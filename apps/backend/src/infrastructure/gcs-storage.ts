@@ -128,4 +128,8 @@ export class GcsArtifactStorage implements ArtifactStoragePort {
     const validatedPath = validateGcsPath(gcsPath);
     await this.bucket.file(validatedPath).delete({ ignoreNotFound: true });
   }
+
+  public async checkReadiness(): Promise<void> {
+    await this.bucket.getFiles({ maxResults: 1, autoPaginate: false });
+  }
 }

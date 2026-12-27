@@ -252,6 +252,7 @@ export interface BugRepositoryPort {
   getUserByEmail(email: string): Promise<UserRecord | null>;
   listUsers(status?: UserStatus): Promise<UserRecord[]>;
   deleteUserById(id: string): Promise<void>;
+  checkReadiness?(): Promise<void>;
 }
 
 export interface ArtifactStoragePort {
@@ -261,6 +262,7 @@ export interface ArtifactStoragePort {
   readFirstBytes(gcsPath: string, maxBytes: number): Promise<Uint8Array | null>;
   readObject(gcsPath: string): Promise<Uint8Array | null>;
   deleteObject(gcsPath: string): Promise<void>;
+  checkReadiness?(): Promise<void>;
 }
 
 export interface AuthVerifierPort {

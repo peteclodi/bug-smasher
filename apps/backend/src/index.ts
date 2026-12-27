@@ -10,7 +10,13 @@ import { BugService } from './application/bug-service.js';
 import type { ArtifactStoragePort, BugRepositoryPort, StoredMcpKey } from './domain/ports.js';
 import { sha256Hex } from './security/cookies-and-csrf.js';
 
-export { API_VERSION, createApp, type CreateAppOptions } from './server.js';
+export {
+  API_VERSION,
+  createApp,
+  HealthStatus,
+  ReadinessCheckStatus,
+  type CreateAppOptions,
+} from './server.js';
 export {
   AppError,
   AppErrorCode,
@@ -223,6 +229,114 @@ export async function seedLocalDevMcpKey(
   return true;
 }
 
+export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 9_000;
+const SHUTDOWN_SIGNALS: readonly NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
+
+export interface ClosableApp {
+  close(): Promise<unknown>;
+  log: {
+    info(obj: unknown, msg?: string): void;
+    error(obj: unknown, msg?: string): void;
+  };
+}
+
+export interface SignalTarget {
+  on(event: NodeJS.Signals, listener: () => void): unknown;
+  off(event: NodeJS.Signals, listener: () => void): unknown;
+}
+
+export interface GracefulShutdownOptions {
+  timeoutMs?: number;
+  signalTarget?: SignalTarget;
+  exit?: (code: number) => void;
+}
+
+export interface GracefulShutdownHandle {
+  shutdown(signal: NodeJS.Signals): Promise<void>;
+  dispose(): void;
+}
+
+export function registerGracefulShutdown(
+  app: ClosableApp,
+  options: GracefulShutdownOptions = {},
+): GracefulShutdownHandle {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  const signalTarget = options.signalTarget ?? process;
+  const exit = options.exit ?? ((code: number): void => process.exit(code));
+
+  let shutdownPromise: Promise<void> | null = null;
+  let exitCalled = false;
+  let disposed = false;
+  const listeners = new Map<NodeJS.Signals, () => void>();
+
+  const dispose = (): void => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    for (const [signal, listener] of listeners.entries()) {
+      signalTarget.off(signal, listener);
+    }
+    listeners.clear();
+  };
+
+  const runExit = (code: number): void => {
+    if (!exitCalled) {
+      exitCalled = true;
+      exit(code);
+    }
+  };
+
+  const shutdown = (signal: NodeJS.Signals): Promise<void> => {
+    if (shutdownPromise) {
+      app.log.info({ signal }, 'Shutdown already in progress; ignoring duplicate signal');
+      return shutdownPromise;
+    }
+
+    shutdownPromise = (async (): Promise<void> => {
+      app.log.info(
+        { signal, timeoutMs },
+        'Received termination signal; draining in-flight requests',
+      );
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        const timeoutPromise = new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`Graceful shutdown timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+          timer.unref?.();
+        });
+        await Promise.race([app.close(), timeoutPromise]);
+        app.log.info({ signal }, 'Server closed cleanly');
+        runExit(0);
+      } catch (err: unknown) {
+        app.log.error(
+          { signal, err: err instanceof Error ? err.message : String(err) },
+          'Graceful shutdown failed',
+        );
+        runExit(1);
+      } finally {
+        if (timer) {
+          clearTimeout(timer);
+        }
+        dispose();
+      }
+    })();
+
+    return shutdownPromise;
+  };
+
+  for (const signal of SHUTDOWN_SIGNALS) {
+    const listener = (): void => {
+      void shutdown(signal);
+    };
+    listeners.set(signal, listener);
+    signalTarget.on(signal, listener);
+  }
+
+  return { shutdown, dispose };
+}
+
 function isDirectCliExecution(): boolean {
   const entryArg = process.argv[1];
   if (!entryArg) {
@@ -264,7 +378,14 @@ async function startCli(): Promise<void> {
       ? { devClientLogFilePath: path.join(process.cwd(), '.local-logs', 'dashboard.jsonl') }
       : {}),
   });
-  await app.listen({ host: config.host, port: config.port });
+  const shutdownHandle = registerGracefulShutdown(app);
+  try {
+    await app.listen({ host: config.host, port: config.port });
+  } catch (err: unknown) {
+    shutdownHandle.dispose();
+    await app.close();
+    throw err;
+  }
   const protocol = config.tlsCertPath && config.tlsKeyPath ? 'https' : 'http';
   app.log.info(
     `Bug Smasher API v${API_VERSION} listening on ${protocol}://${config.host}:${config.port}`,

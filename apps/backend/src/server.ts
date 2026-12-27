@@ -90,6 +90,22 @@ import {
 } from './mcp/mcp-server.js';
 
 export const API_VERSION = '0.1.0';
+const DEFAULT_READINESS_TIMEOUT_MS = 3_000;
+
+export enum HealthStatus {
+  Ok = 'ok',
+  Degraded = 'degraded',
+}
+
+export enum ReadinessCheckStatus {
+  Ok = 'ok',
+  Unavailable = 'unavailable',
+}
+
+enum ReadinessCheckName {
+  Repository = 'repository',
+  Storage = 'storage',
+}
 
 const STRICT_CSP_VALUE =
   "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'";
@@ -217,6 +233,7 @@ export interface CreateAppOptions {
   logger?: boolean;
   devClientLogFilePath?: string | null;
   widgetBundlePath?: string;
+  readinessTimeoutMs?: number;
 }
 
 declare module 'fastify' {
@@ -406,8 +423,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const repository = options.repository ?? buildDefaultRepository(config);
   const storage = options.storage ?? buildDefaultStorage(config);
   const authVerifier = options.authVerifier ?? buildDefaultAuthVerifier(config);
+  const readinessTimeoutMs = options.readinessTimeoutMs ?? DEFAULT_READINESS_TIMEOUT_MS;
   const bugService = new BugService(repository, storage);
   const userService = new UserService(repository);
+  let isShuttingDown = false;
 
   const sessionCookieName = getSessionCookieName(config.cookieSecure);
   const csrfCookieName = getCsrfCookieName(config.cookieSecure);
@@ -588,6 +607,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     });
   });
 
+  app.addHook('preClose', async () => {
+    isShuttingDown = true;
+  });
+
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('Permissions-Policy', PERMISSIONS_POLICY_VALUE);
     if (isIngestPath(request.url) || isPublicSdkBundlePath(request.url)) {
@@ -674,11 +697,87 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     };
   }
 
-  // Healthcheck
+  async function runReadinessCheck(
+    name: ReadinessCheckName,
+    check: (() => Promise<void>) | undefined,
+    log: FastifyRequest['log'],
+  ): Promise<ReadinessCheckStatus> {
+    if (!check) {
+      return ReadinessCheckStatus.Ok;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`Readiness check "${name}" timed out after ${readinessTimeoutMs}ms`));
+        }, readinessTimeoutMs);
+        timer.unref?.();
+      });
+      await Promise.race([check(), timeoutPromise]);
+      return ReadinessCheckStatus.Ok;
+    } catch (err: unknown) {
+      log.warn(
+        { check: name, reason: err instanceof Error ? err.message : 'unknown' },
+        'Dependency readiness check failed',
+      );
+      return ReadinessCheckStatus.Unavailable;
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  // Healthcheck (legacy API health + Kubernetes/Cloud Run liveness & readiness probes)
   app.get('/api/health', async () => ({
-    status: 'ok',
+    status: HealthStatus.Ok,
     version: API_VERSION,
   }));
+
+  app.get('/healthz', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return {
+      status: HealthStatus.Ok,
+      version: API_VERSION,
+    };
+  });
+
+  app.get('/readyz', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (isShuttingDown) {
+      return reply.code(503).send({
+        status: HealthStatus.Degraded,
+        checks: {
+          [ReadinessCheckName.Repository]: ReadinessCheckStatus.Unavailable,
+          [ReadinessCheckName.Storage]: ReadinessCheckStatus.Unavailable,
+        },
+      });
+    }
+
+    const [repositoryStatus, storageStatus] = await Promise.all([
+      runReadinessCheck(
+        ReadinessCheckName.Repository,
+        repository.checkReadiness?.bind(repository),
+        request.log,
+      ),
+      runReadinessCheck(
+        ReadinessCheckName.Storage,
+        storage.checkReadiness?.bind(storage),
+        request.log,
+      ),
+    ]);
+
+    const ready =
+      repositoryStatus === ReadinessCheckStatus.Ok && storageStatus === ReadinessCheckStatus.Ok;
+
+    return reply.code(ready ? 200 : 503).send({
+      status: ready ? HealthStatus.Ok : HealthStatus.Degraded,
+      checks: {
+        [ReadinessCheckName.Repository]: repositoryStatus,
+        [ReadinessCheckName.Storage]: storageStatus,
+      },
+    });
+  });
 
   // Public auto-updating standalone browser ESM widget bundle
   app.get('/sdk/bug-smasher-widget.mjs', async (request, reply) => {

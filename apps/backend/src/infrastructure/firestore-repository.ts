@@ -36,6 +36,18 @@ const COLLECTION_AUDIT_LOGS = 'auditLogs';
 const COLLECTION_SESSIONS = 'sessions';
 const COLLECTION_USERS = 'users';
 
+export const DEFAULT_AUDIT_LOG_LIMIT = 100;
+export const MAX_AUDIT_LOG_LIMIT = 500;
+export const DEFAULT_BUG_SEARCH_LIMIT = 50;
+export const MAX_BUG_SEARCH_LIMIT = 200;
+export const MAX_BUG_SEARCH_SCAN_LIMIT = 500;
+export const FIRESTORE_IN_QUERY_MAX = 30;
+
+function clampPositiveInt(value: number, fallback: number, max: number): number {
+  const normalized = Number.isFinite(value) ? Math.floor(value) : fallback;
+  return Math.min(max, Math.max(1, normalized));
+}
+
 function bugHasWasmError(bug: BugReport): boolean {
   if (!bug.wasmDiagnostics) {
     return false;
@@ -145,9 +157,25 @@ export class FirestoreBugRepository implements BugRepositoryPort {
   }
 
   public async searchBugs(filter: BugSearchFilter): Promise<BugReport[]> {
+    const uniqueProjectIds = filter.projectIds ? Array.from(new Set(filter.projectIds)) : undefined;
+    if (uniqueProjectIds && uniqueProjectIds.length === 0) {
+      return [];
+    }
+    if (filter.projectId && uniqueProjectIds && !uniqueProjectIds.includes(filter.projectId)) {
+      return [];
+    }
+
     let query: Query<DocumentData> = this.db.collection(COLLECTION_BUGS);
+    let pushedProjectFilter = false;
     if (filter.projectId) {
       query = query.where('projectId', '==', filter.projectId);
+      pushedProjectFilter = true;
+    } else if (uniqueProjectIds && uniqueProjectIds.length === 1) {
+      query = query.where('projectId', '==', uniqueProjectIds[0]);
+      pushedProjectFilter = true;
+    } else if (uniqueProjectIds && uniqueProjectIds.length <= FIRESTORE_IN_QUERY_MAX) {
+      query = query.where('projectId', 'in', uniqueProjectIds);
+      pushedProjectFilter = true;
     }
     if (filter.platform) {
       query = query.where('platform', '==', filter.platform);
@@ -159,12 +187,33 @@ export class FirestoreBugRepository implements BugRepositoryPort {
       query = query.where('severity', '==', filter.severity);
     }
 
-    const snap = await query.get();
     const queryLower = filter.query?.trim().toLowerCase();
+    const hasPostFilters = Boolean(
+      (uniqueProjectIds && !pushedProjectFilter) ||
+      filter.priority ||
+      filter.reportType ||
+      filter.reportSource ||
+      filter.reportTarget ||
+      filter.hasWasmError !== undefined ||
+      queryLower,
+    );
+
+    const rawOffset = filter.offset ?? 0;
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
+    const limit = clampPositiveInt(
+      filter.limit ?? DEFAULT_BUG_SEARCH_LIMIT,
+      DEFAULT_BUG_SEARCH_LIMIT,
+      MAX_BUG_SEARCH_LIMIT,
+    );
+    const scanLimit = hasPostFilters
+      ? MAX_BUG_SEARCH_SCAN_LIMIT
+      : Math.min(MAX_BUG_SEARCH_SCAN_LIMIT, offset + limit);
+
+    const snap = await query.orderBy('createdAt', 'desc').limit(scanLimit).get();
     const results = snap.docs
       .map((doc) => doc.data() as BugReport)
       .filter((bug) => {
-        if (filter.projectIds && !filter.projectIds.includes(bug.projectId)) {
+        if (uniqueProjectIds && !uniqueProjectIds.includes(bug.projectId)) {
           return false;
         }
         if (filter.priority && resolveBugPriority(bug.priority, bug.severity) !== filter.priority) {
@@ -201,8 +250,6 @@ export class FirestoreBugRepository implements BugRepositoryPort {
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-    const offset = Math.max(0, filter.offset ?? 0);
-    const limit = Math.min(200, Math.max(1, filter.limit ?? 50));
     return results.slice(offset, offset + limit);
   }
 
@@ -342,12 +389,16 @@ export class FirestoreBugRepository implements BugRepositoryPort {
     return entry;
   }
 
-  public async listAuditLogs(projectId?: string, limit = 100): Promise<AuditLogEntry[]> {
+  public async listAuditLogs(
+    projectId?: string,
+    limit = DEFAULT_AUDIT_LOG_LIMIT,
+  ): Promise<AuditLogEntry[]> {
     let query: Query<DocumentData> = this.db.collection(COLLECTION_AUDIT_LOGS);
     if (projectId) {
       query = query.where('projectId', '==', projectId);
     }
-    const snap = await query.limit(Math.max(1, limit)).get();
+    const boundedLimit = clampPositiveInt(limit, DEFAULT_AUDIT_LOG_LIMIT, MAX_AUDIT_LOG_LIMIT);
+    const snap = await query.orderBy('createdAt', 'desc').limit(boundedLimit).get();
     return snap.docs
       .map((doc) => doc.data() as AuditLogEntry)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -423,5 +474,9 @@ export class FirestoreBugRepository implements BugRepositoryPort {
 
   public async deleteUserById(id: string): Promise<void> {
     await this.db.collection(COLLECTION_USERS).doc(id).delete();
+  }
+
+  public async checkReadiness(): Promise<void> {
+    await this.db.collection(COLLECTION_PROJECTS).select().limit(1).get();
   }
 }
