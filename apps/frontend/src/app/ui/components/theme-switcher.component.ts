@@ -3,7 +3,8 @@ import {
   Component,
   ElementRef,
   inject,
-  input,
+  Input,
+  signal,
   viewChild,
 } from '@angular/core';
 import { BrnToggleGroupImports, type ToggleValue } from '@spartan-ng/brain/toggle-group';
@@ -27,7 +28,7 @@ import { hasOpenModalDialog, isPlainEscape } from '../keyboard-shortcuts';
     '(document:pointerdown)': 'onDocumentPointerDown($event)',
   },
   template: `
-    @if (inline()) {
+    @if (isInline()) {
       <div class="space-y-3" data-testid="theme-switcher-inline">
         <div
           brnToggleGroup
@@ -360,7 +361,12 @@ export class ThemeSwitcherComponent {
   readonly theme = inject(ThemeService);
   private readonly hostRef = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly toggleBtn = viewChild<ElementRef<HTMLButtonElement>>('toggleBtn');
-  readonly inline = input<boolean>(false);
+  protected readonly isInline = signal<boolean>(false);
+
+  @Input()
+  set inline(value: boolean) {
+    this.isInline.set(value);
+  }
 
   readonly modes = ThemeColorMode;
   readonly buttonVariants = HlmButtonVariant;

@@ -1,4 +1,4 @@
-import { computed, Directive, input } from '@angular/core';
+import { computed, Directive, Input, signal } from '@angular/core';
 import { cva } from 'class-variance-authority';
 import type { ClassValue } from 'clsx';
 import { hlm } from './hlm';
@@ -43,10 +43,20 @@ const badgeVariants = cva(
   },
 })
 export class HlmBadgeDirective {
-  readonly variant = input<HlmBadgeVariant>(HlmBadgeVariant.Default);
-  readonly userClass = input<ClassValue>('', { alias: 'class' });
+  private readonly _variant = signal<HlmBadgeVariant>(HlmBadgeVariant.Default);
+  private readonly _userClass = signal<ClassValue>('');
+
+  @Input()
+  set variant(value: HlmBadgeVariant) {
+    this._variant.set(value);
+  }
+
+  @Input('class')
+  set userClass(value: ClassValue) {
+    this._userClass.set(value);
+  }
 
   protected readonly _computedClass = computed<string>(() =>
-    hlm(badgeVariants({ variant: this.variant() }), this.userClass()),
+    hlm(badgeVariants({ variant: this._variant() }), this._userClass()),
   );
 }

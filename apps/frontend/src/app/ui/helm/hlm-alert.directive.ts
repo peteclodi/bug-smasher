@@ -1,4 +1,4 @@
-import { computed, Directive, input } from '@angular/core';
+import { computed, Directive, Input, signal } from '@angular/core';
 import { cva } from 'class-variance-authority';
 import type { ClassValue } from 'clsx';
 import { hlm } from './hlm';
@@ -30,10 +30,20 @@ const alertVariants = cva(
   },
 })
 export class HlmAlertDirective {
-  readonly variant = input<HlmAlertVariant>(HlmAlertVariant.Default);
-  readonly userClass = input<ClassValue>('', { alias: 'class' });
+  private readonly _variant = signal<HlmAlertVariant>(HlmAlertVariant.Default);
+  private readonly _userClass = signal<ClassValue>('');
+
+  @Input()
+  set variant(value: HlmAlertVariant) {
+    this._variant.set(value);
+  }
+
+  @Input('class')
+  set userClass(value: ClassValue) {
+    this._userClass.set(value);
+  }
 
   protected readonly _computedClass = computed<string>(() =>
-    hlm(alertVariants({ variant: this.variant() }), this.userClass()),
+    hlm(alertVariants({ variant: this._variant() }), this._userClass()),
   );
 }
