@@ -4,13 +4,14 @@ SHELL := /bin/bash
 export PATH := $(HOME)/.cargo/bin:$(PATH)
 .DEFAULT_GOAL := help
 
-.PHONY: help list-targets completion check-ports install-hooks \
+.PHONY: help list-targets completion check-ports verify-ports install-hooks \
 	install ssl \
 	dev-backend dev-backend-https dev-frontend storybook watch watch-backend watch-frontend watch-mcp \
+	status stop \
 	build build-wasm build-rust build-backend build-frontend build-mcp \
 	test test-ts test-rust test-storybook test-e2e \
 	lint typecheck format format-check check \
-	deploy \
+	deploy deploy-dev \
 	clean
 
 ##@ General
@@ -60,6 +61,8 @@ install-hooks: ## Configure native Git hooks (.githooks/pre-commit)
 check-ports: ## Verify ports.json has no collisions or range violations
 	node scripts/verify-ports.mjs
 
+verify-ports: check-ports ## Alias for check-ports
+
 ssl: ## Generate local mkcert TLS certificates (.certs/localhost.pem)
 	./scripts/setup-ssl.sh
 
@@ -75,14 +78,24 @@ dev-backend-https: ## Start Fastify backend over HTTPS using local mkcert certs
 dev-frontend: ## Start Angular frontend dev server over HTTPS (PORT / AI_PORT_MODE / BE_PORT)
 	@test -f .certs/localhost.pem && test -f .certs/localhost-key.pem || ./scripts/setup-ssl.sh
 	npm run build --workspace=@bug-smasher/shared --workspace=@bug-smasher/web-sdk
-	@FE_PORT="$${PORT:-$$([ -n "$${AI_PORT_MODE}$${AGENT}" ] && echo 4600 || echo 4300)}"; \
-	echo "Starting frontend on https://127.0.0.1:$$FE_PORT (BE_PORT=$${BE_PORT:-5000})"; \
-	npm exec --workspace=@bug-smasher/admin-web -- ng serve --port "$$FE_PORT"
+	@FE_PORT="$${PORT:-$$(node -e "const p=require('./ports.json');const ai=Boolean(process.env.AI_PORT_MODE||process.env.AGENT);console.log(ai?(p.apps.frontend.aiPort??p.apps.frontend.port):p.apps.frontend.port)")}"; \
+	BE_PORT_VAL="$${BE_PORT:-$$(node -e "console.log(require('./ports.json').apps.backend.port)")}"; \
+	echo "Starting frontend on https://127.0.0.1:$$FE_PORT (BE_PORT=$$BE_PORT_VAL)"; \
+	BE_PORT="$$BE_PORT_VAL" npm exec --workspace=@bug-smasher/admin-web -- ng serve --port "$$FE_PORT"
 
-storybook: ## Start Storybook dev server (default 4400, AI 4700, override via PORT)
-	@SB_PORT="$${PORT:-$$([ -n "$${AI_PORT_MODE}$${AGENT}" ] && echo 4700 || echo 4400)}"; \
+storybook: ## Start Storybook dev server (reads ports.json, override via PORT / AI_PORT_MODE)
+	@SB_PORT="$${PORT:-$$(node -e "const p=require('./ports.json');const ai=Boolean(process.env.AI_PORT_MODE||process.env.AGENT);console.log(ai?(p.apps.storybook.aiPort??p.apps.storybook.port):p.apps.storybook.port)")}"; \
 	echo "Starting Storybook on http://127.0.0.1:$$SB_PORT"; \
 	npm exec --workspace=@bug-smasher/admin-web -- storybook dev -p "$$SB_PORT"
+
+status: ## Check local dev server listeners on governed ports.json ports
+	@node -e "const net=require('node:net'),p=require('./ports.json');const checks=[];for(const[name,cfg]of Object.entries(p.apps)){for(const[label,port]of[['default',cfg.port],['ai',cfg.aiPort]]){if(!port)continue;checks.push(new Promise(r=>{const s=net.createConnection({host:cfg.host||'127.0.0.1',port});s.setTimeout(300);s.on('connect',()=>{s.destroy();r([name,label,port,'UP'])});s.on('error',()=>r([name,label,port,'DOWN']));s.on('timeout',()=>{s.destroy();r([name,label,port,'DOWN'])})}))}}Promise.all(checks).then(rows=>{for(const[n,l,port,st]of rows)console.log(n.padEnd(10),l.padEnd(8),String(port).padEnd(6),st)})"
+
+stop: ## Stop local processes listening on governed ports.json ports
+	@for port in $$(node -e "const p=require('./ports.json');for(const cfg of Object.values(p.apps)){console.log(cfg.port);if(cfg.aiPort)console.log(cfg.aiPort)}"); do \
+		pids="$$(lsof -ti "tcp:$$port" 2>/dev/null || true)"; \
+		if [ -n "$$pids" ]; then echo "Stopping port $$port (PID $$pids)"; kill $$pids 2>/dev/null || true; fi; \
+	done
 
 watch: ## Watch and continuously rebuild all TypeScript workspaces
 	npx tsc -b --watch --preserveWatchOutput
@@ -153,6 +166,8 @@ check: lint typecheck test format-check build ## Run lint, typecheck, test, form
 
 deploy: ## Deploy backend and frontend via infra/deploy.sh
 	./infra/deploy.sh
+
+deploy-dev: deploy ## Alias for deploy (dev/staging target bug-smasher-ce9fb)
 
 ##@ Cleanup
 

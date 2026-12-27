@@ -12,8 +12,11 @@ When Bug Smasher compiles (`npm run build --workspace=@bug-smasher/web-sdk` or r
 - **Copied frontend asset**: `apps/frontend/public/sdk/bug-smasher-widget.mjs` (automatically packaged into `apps/frontend/dist/admin-web/browser/sdk/bug-smasher-widget.mjs` for Firebase Hosting)
 - **Hosted public URL**:
   - **Hosted / Prod / Dev**: `https://bug-smasher-ce9fb.web.app/sdk/bug-smasher-widget.mjs`
-  - **Local API Backend**: `http://127.0.0.1:8080/sdk/bug-smasher-widget.mjs` (or configured local API port, e.g. `http://127.0.0.1:5000/sdk/bug-smasher-widget.mjs`)
-  - **Local Admin Web (Angular dev server)**: `https://127.0.0.1:4300/sdk/bug-smasher-widget.mjs` (served from `apps/frontend/public/sdk/` or proxied)
+  - **Local API Backend**: `http://127.0.0.1:5000/sdk/bug-smasher-widget.mjs` (governed by `ports.json`; override via `PORT`, or `8080` inside Cloud Run containers)
+  - **Local Admin Web (Angular dev server)**: `https://127.0.0.1:4300/sdk/bug-smasher-widget.mjs` (normal) or `https://127.0.0.1:4600/sdk/bug-smasher-widget.mjs` (`AI_PORT_MODE=1` / `AGENT=1`), served from `apps/frontend/public/sdk/` or proxied
+
+> [!NOTE]
+> Google Frontend (Cloud Run edge) reserves root `/healthz` at the edge. External uptime/smoke checks must probe `/api/healthz` and `/api/readyz` (while `/healthz` and `/readyz` remain available for internal container `HEALTHCHECK` and direct Fastify probes).
 
 Every client app loads the bundle via native ESM dynamic `import()` at runtime. Because the URL is stable and served with revalidating cache headers + strong `ETag`, browsers validate freshness on every page load (`304 Not Modified` when unchanged, instant download when a new Bug Smasher build ships).
 
@@ -39,7 +42,7 @@ export interface HostBugSmasherOptions {
 }
 
 const HOSTED_ORIGIN = 'https://bug-smasher-ce9fb.web.app';
-const LOCAL_ORIGIN = 'http://127.0.0.1:5000'; // Or https://127.0.0.1:4300 when using local Angular proxy
+const LOCAL_ORIGIN = 'http://127.0.0.1:5000'; // Or https://127.0.0.1:4300 (https://127.0.0.1:4600 in AI mode) when using the local Angular proxy
 
 function resolveBugSmasherOrigin(explicitOrigin?: string): string {
   if (explicitOrigin) {
@@ -144,7 +147,7 @@ Every client app enforcing a strict CSP must allow Bug Smasher's origin and sign
 | `style-src`   | Unchanged (`'self'` remains strict)                                                                                                                           | The Bug Smasher widget renders inside Shadow DOM using adopted / constructed stylesheets without inline `style=""` attributes or `'unsafe-inline'`. |
 
 > [!NOTE]
-> Make sure the host app's origin (both production e.g. `https://gravitation-8f550.web.app` and local dev e.g. `http://127.0.0.1:4200`) is listed in the project's **CORS Allowed Origins** under Bug Smasher Admin → **Projects → Credentials & Origins**.
+> Make sure the host app's origin (both production e.g. `https://gravitation-8f550.web.app` and local dev origins governed by that repo's `ports.json`, e.g. `https://127.0.0.1:4300` / `https://127.0.0.1:4600`) is listed in the project's **CORS Allowed Origins** under Bug Smasher Admin → **Projects → Credentials & Origins**.
 
 ### Guaranteed Bug Smasher `/sdk/bug-smasher-widget.mjs` Headers
 
@@ -183,8 +186,8 @@ When iterating on unreleased `packages/web-sdk` changes locally against a client
    ```
    This compiles TypeScript, runs `packages/web-sdk/scripts/build-bundle.mjs` (producing `packages/web-sdk/dist/bundle/bug-smasher-web-sdk.mjs`), and copies the fresh bundle to `apps/frontend/public/sdk/bug-smasher-widget.mjs`.
 2. **Serve via local Bug Smasher**:
-   - Start local Bug Smasher (`make dev` or backend + frontend dev servers).
-   - Point the client app's loader origin at `http://127.0.0.1:5000` (or `http://127.0.0.1:8080` / `https://127.0.0.1:4300`).
+   - Start local Bug Smasher in separate terminals (`make dev-backend` and `make dev-frontend`).
+   - Point the client app's loader origin at `http://127.0.0.1:5000` (or `https://127.0.0.1:4300` / `https://127.0.0.1:4600` for the Angular dev server).
    - Hard-refresh the client app and confirm the console log prints the new `BUILD_SHA`.
 3. **Avoid Stale Bundler Pre-Bundle Caches** (only if a client temporarily imports `@bug-smasher/web-sdk` directly from a local link):
    - **Vite (`3d-planner`)**: add `optimizeDeps: { exclude: ['@bug-smasher/web-sdk'] }` in `vite.config.ts` and clear `node_modules/.vite` when switching.
@@ -199,7 +202,7 @@ When iterating on unreleased `packages/web-sdk` changes locally against a client
 
 - [ ] **Web/WASM Host**: Replace any vendored or static widget script with the environment-aware ESM dynamic loader (`https://bug-smasher-ce9fb.web.app/sdk/bug-smasher-widget.mjs` in prod, local Bug Smasher origin in dev).
 - [ ] **CSP & COEP/CORP**: Add Bug Smasher origin to `script-src` and `connect-src`, add GCS upload origins to `connect-src`, and confirm `Cross-Origin-Resource-Policy: cross-origin` loads cleanly under `Cross-Origin-Embedder-Policy: require-corp` (SharedArrayBuffer / WASM threads).
-- [ ] **Origins & Targets**: Verify `https://gravitation-8f550.web.app` and `http://127.0.0.1:4200` are in `Gravitation Web` Allowed Origins, and targets include `Web App`, `WASM Engine`, `Windows Native`, `Android Native`.
+- [ ] **Origins & Targets**: Verify `https://gravitation-8f550.web.app` and Gravitation's `ports.json`-governed local dev origin are in `Gravitation Web` Allowed Origins, and targets include `Web App`, `WASM Engine`, `Windows Native`, `Android Native`.
 - [ ] **WASM & Canvas Capture**: Verify WebGL/WebGPU canvas capture, `registerWasmBridge(...)`, and multi-element / box-select / full-page picking.
 - [ ] **Native Rust/egui Builds (Windows & Android)**:
   - Native Rust binaries **cannot** dynamically load browser ESM bundles.
@@ -209,14 +212,14 @@ When iterating on unreleased `packages/web-sdk` changes locally against a client
 
 - [ ] **Bootstrap Loader**: Wire `loadBugSmasherWidget(...)` into Angular app initialization (`provideAppInitializer` / `main.ts`) with fail-safe `try/catch`.
 - [ ] **CSP Allowlist**: Add Bug Smasher origin (`https://bug-smasher-ce9fb.web.app` / dev origin) to `script-src` & `connect-src`, GCS bucket origin to `connect-src`, and `data: blob:` to `img-src`.
-- [ ] **Origins & Targets**: Confirm `https://path-logic.web.app` and `http://127.0.0.1:4200` are in Allowed Origins, and project targets include `Web App`, `Simulation Engine`, `UI / Controls`.
+- [ ] **Origins & Targets**: Confirm `https://path-logic.web.app` and Path Logic's `ports.json`-governed local dev origin are in Allowed Origins, and project targets include `Web App`, `Simulation Engine`, `UI / Controls`.
 - [ ] **Capture Verification**: Verify DOM/CSS element picker, Full Page `<html>` capture, Bug vs. Feature toggle, and P1–P5 priority selection.
 
 ### C. `3d-planner` (Vite Web + 3D Viewport)
 
 - [ ] **Vite Dynamic Loader**: Wire `loadBugSmasherWidget(...)` using `import(/* @vite-ignore */ bundleUrl)` in client entry (`src/main.ts`) so Vite does not attempt to bundle the remote module.
 - [ ] **CSP Allowlist**: Add Bug Smasher origin + GCS upload origin to `script-src` / `connect-src` and `data: blob:` to `img-src`.
-- [ ] **Origins & Targets**: Confirm production origin plus `http://127.0.0.1:5173` and `http://127.0.0.1:4173` are in Allowed Origins, and project targets include `Web App`, `3D Viewport`, `Floorplan Editor`.
+- [ ] **Origins & Targets**: Confirm production origin plus `3d-planner`'s `ports.json`-governed local dev origins are in Allowed Origins, and project targets include `Web App`, `3D Viewport`, `Floorplan Editor`.
 - [ ] **3D Viewport Verification**: Verify WebGL 3D viewport canvas capture (`preserveDrawingBuffer` or frame-hook capture) and object picking.
 
 ---

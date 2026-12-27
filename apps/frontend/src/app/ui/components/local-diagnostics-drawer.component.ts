@@ -40,7 +40,7 @@ import { hasOpenModalDialog, isPlainEscape } from '../keyboard-shortcuts';
         [class.bs-diag-pill-custom-pos]="diagnostics.pillPosition() !== null"
         [style.left.px]="diagnostics.pillPosition()?.x ?? null"
         [style.top.px]="diagnostics.pillPosition()?.y ?? null"
-        title="Drag to move · Click to inspect redacted client-side console &amp; network logs for Bug Smasher (Ctrl+Shift+L)"
+        title="Drag or use arrow keys to move · Click to inspect redacted client-side console &amp; network logs for Bug Smasher (Ctrl+Shift+L)"
         data-testid="local-diagnostics-toggle"
         [attr.aria-expanded]="diagnostics.drawerOpen()"
         aria-controls="bs-local-diagnostics-panel"
@@ -48,6 +48,7 @@ import { hasOpenModalDialog, isPlainEscape } from '../keyboard-shortcuts';
         (pointermove)="onPillPointerMove($event)"
         (pointerup)="onPillPointerUp($event)"
         (pointercancel)="onPillPointerCancel($event)"
+        (keydown)="onPillKeydown($event)"
         (click)="onPillClick($event)"
       >
         <svg
@@ -560,6 +561,39 @@ export class LocalDiagnosticsDrawerComponent {
       return;
     }
     this.diagnostics.toggleDrawer();
+  }
+
+  onPillKeydown(event: KeyboardEvent): void {
+    if (event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    const step = event.shiftKey ? 48 : 16;
+    const btn = this.toggleBtn()?.nativeElement;
+    const rect = btn?.getBoundingClientRect();
+    const pillSize = rect ? { width: rect.width, height: rect.height } : undefined;
+    const origin = rect ? { x: rect.left, y: rect.top } : undefined;
+    switch (event.key) {
+      case 'ArrowLeft':
+        event.preventDefault();
+        this.diagnostics.nudgePillPosition(-step, 0, pillSize, origin);
+        break;
+      case 'ArrowRight':
+        event.preventDefault();
+        this.diagnostics.nudgePillPosition(step, 0, pillSize, origin);
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        this.diagnostics.nudgePillPosition(0, -step, pillSize, origin);
+        break;
+      case 'ArrowDown':
+        event.preventDefault();
+        this.diagnostics.nudgePillPosition(0, step, pillSize, origin);
+        break;
+      case 'Home':
+        event.preventDefault();
+        this.diagnostics.resetPillPosition();
+        break;
+    }
   }
 
   onDocumentKeydown(event: KeyboardEvent): void {

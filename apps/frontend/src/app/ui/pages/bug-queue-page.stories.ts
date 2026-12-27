@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { BugPlatform, BugPriority, BugStatus } from '@bug-smasher/shared/core';
@@ -8,6 +8,7 @@ import { BugQueuePageComponent } from './bug-queue-page.component';
 @Component({
   selector: 'bs-story-bug-detail-stub',
   template: '',
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 class StoryBugDetailStubComponent {}
 

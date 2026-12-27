@@ -12,7 +12,11 @@ export default defineConfig({
   expect: {
     timeout: 15_000,
   },
-  reporter: [['list'], ['html', { open: 'never' }]],
+  reporter: [
+    ['list'],
+    ['html', { open: 'never' }],
+    ['json', { outputFile: 'test-results/playwright.json' }],
+  ],
   use: {
     headless: true,
     viewport: { width: 1280, height: 800 },

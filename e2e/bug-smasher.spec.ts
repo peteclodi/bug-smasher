@@ -1244,6 +1244,7 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     const widgetDialog = page.locator('bug-smasher-widget dialog.bs-dialog');
     const widgetViewports = [
       { name: 'narrow-320x568', width: 320, height: 568 },
+      { name: 'mobile-390x844', width: 390, height: 844 },
       { name: 'pixel8a-portrait', width: 412, height: 915 },
       { name: 'pixel8a-landscape', width: 915, height: 412 },
       { name: 'tablet-768x1024', width: 768, height: 1024 },
@@ -1625,10 +1626,15 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await auditA11y('/settings', 'light');
     await page.getByTestId('theme-mode-light').click();
     await expect(page.locator('html')).not.toHaveClass(/dark/);
+    // Reload under dark OS preference with stored Light preference to verify pre-paint theme-init.js
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.reload();
+    await expect(page.getByTestId('theme-switcher-inline')).toBeVisible();
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
     await page.getByTestId('theme-mode-dark').click();
     await expect(page.locator('html')).toHaveClass(/dark/);
 
-    // Draggable Debug Logs pill (bug_7dfe176690bc403d)
+    // Draggable Debug Logs pill (bug_7dfe176690bc403d) + WCAG 2.2 SC 2.5.7 non-drag alternatives
     const pill = page.getByTestId('local-diagnostics-toggle');
     const beforeBox = await pill.boundingBox();
     expect(beforeBox).not.toBeNull();
@@ -1656,6 +1662,22 @@ test.describe('Bug Smasher Phase 6 — Full-Stack Headless Chrome E2E & Security
     await expect
       .poll(async () => Math.abs(((await pill.boundingBox())?.x ?? -999) - beforeBox!.x))
       .toBeLessThan(10);
+
+    // Single-pointer corner-snap and keyboard arrow nudge (SC 2.5.7)
+    await page.getByTestId('settings-diag-snap-top-right').click();
+    await expect(pill).toHaveClass(/bs-diag-pill-custom-pos/);
+    const snappedBox = await pill.boundingBox();
+    expect(snappedBox!.y).toBeLessThan(40);
+    expect(snappedBox!.x).toBeGreaterThan(beforeBox!.x);
+
+    await page.getByTestId('settings-diag-snap-bottom-left').click();
+    await expect(pill).not.toHaveClass(/bs-diag-pill-custom-pos/);
+
+    await pill.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(pill).toHaveClass(/bs-diag-pill-custom-pos/);
+    await page.keyboard.press('Home');
+    await expect(pill).not.toHaveClass(/bs-diag-pill-custom-pos/);
 
     // Ad hoc Feature Report creation directly in Bug Smasher Admin (including reactive Bug Smasher Widget target)
     await page.getByTestId('nav-bugs').click();

@@ -4,7 +4,11 @@ import { Injector } from '@angular/core';
 import { LogLevel } from '@bug-smasher/shared/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalDiagnosticsTab } from '../domain/view-models';
-import { DIAG_SESSION_LOGS_KEY, LocalDiagnosticsService } from './local-diagnostics.service';
+import {
+  DIAG_SESSION_LOGS_KEY,
+  FloatingPillCorner,
+  LocalDiagnosticsService,
+} from './local-diagnostics.service';
 
 function createService(): LocalDiagnosticsService {
   const injector = Injector.create({
@@ -92,6 +96,21 @@ describe('LocalDiagnosticsService', () => {
     service.resetPillPosition();
     expect(service.pillPosition()).toBeNull();
     expect(localStorage.getItem('bs_diag_pill_pos')).toBeNull();
+  });
+
+  it('supports corner-snap and keyboard/button nudge positioning without dragging (SC 2.5.7)', () => {
+    service.snapPillToCorner(FloatingPillCorner.TopRight, { width: 160, height: 36 });
+    const topRight = service.pillPosition();
+    expect(topRight).not.toBeNull();
+    expect(topRight!.y).toBe(16);
+    expect(topRight!.x).toBeGreaterThan(100);
+
+    service.nudgePillPosition(-20, 24, { width: 160, height: 36 });
+    const nudged = service.pillPosition();
+    expect(nudged).toEqual({ x: topRight!.x - 20, y: topRight!.y + 24 });
+
+    service.snapPillToCorner(FloatingPillCorner.BottomLeft);
+    expect(service.pillPosition()).toBeNull();
   });
 
   it('hydrates persisted sessionStorage logs across service re-instantiation and clears cleanly', () => {

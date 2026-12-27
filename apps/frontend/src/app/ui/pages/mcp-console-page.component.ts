@@ -8,6 +8,13 @@ import {
 } from '@bug-smasher/shared/core';
 import { AdminStore } from '../../application/admin.store';
 import { maskEmailAddress, McpClientKind, McpToolName } from '../../domain/view-models';
+import {
+  HlmBadgeDirective,
+  HlmBadgeVariant,
+  HlmButtonDirective,
+  HlmButtonSize,
+  HlmButtonVariant,
+} from '../helm';
 import { hasOpenModalDialog, isModEnter, isPlainEscape } from '../keyboard-shortcuts';
 
 export enum McpConsoleTab {
@@ -18,7 +25,7 @@ export enum McpConsoleTab {
 
 @Component({
   selector: 'bs-mcp-console-page',
-  imports: [FormsModule],
+  imports: [FormsModule, HlmButtonDirective, HlmBadgeDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'bs-page-stack',
@@ -33,7 +40,12 @@ export enum McpConsoleTab {
           MCP tools.
         </p>
       </div>
-      <span class="bs-badge bs-badge-wasm bs-badge-wrap" data-testid="mcp-endpoint-badge">
+      <span
+        hlmBadge
+        [variant]="badgeVariants.Info"
+        class="max-w-full whitespace-normal break-all"
+        data-testid="mcp-endpoint-badge"
+      >
         POST {{ store.apiOrigin() }}/mcp
       </span>
     </header>
@@ -49,15 +61,19 @@ export enum McpConsoleTab {
         </div>
         <div class="bs-row">
           <button
+            hlmBtn
             type="button"
-            class="bs-btn bs-btn-sm"
+            [variant]="buttonVariants.Outline"
+            [size]="buttonSizes.Sm"
             (click)="copyText(createdSecret.rawToken, 'MCP bearer token copied.')"
           >
             Copy Token
           </button>
           <button
+            hlmBtn
             type="button"
-            class="bs-btn bs-btn-sm"
+            [variant]="buttonVariants.Outline"
+            [size]="buttonSizes.Sm"
             data-testid="dismiss-mcp-banner-btn"
             (click)="store.dismissOneTimeMcpSecret()"
           >
@@ -94,7 +110,12 @@ export enum McpConsoleTab {
           >
             <span>{{ tab.label }}</span>
             @if (tab.id === mcpTabs.ApiKeys) {
-              <span class="bs-badge bs-tab-count" data-testid="mcp-keys-tab-badge">
+              <span
+                hlmBadge
+                [variant]="badgeVariants.Secondary"
+                class="bs-tab-count"
+                data-testid="mcp-keys-tab-badge"
+              >
                 {{ store.mcpKeys().length }}
               </span>
             }
@@ -235,8 +256,8 @@ export enum McpConsoleTab {
                         <kbd class="bs-kbd">Ctrl+Enter</kbd> to mint key
                       </span>
                       <button
+                        hlmBtn
                         type="submit"
-                        class="bs-btn bs-btn-primary"
                         data-testid="create-mcp-key-btn"
                         [disabled]="!canSubmitKey()"
                       >
@@ -256,7 +277,9 @@ export enum McpConsoleTab {
                       {{ activeKeyCount() }} active &bull; {{ store.mcpKeys().length }} total
                     </p>
                   </div>
-                  <span class="bs-badge">{{ store.mcpKeys().length }} keys</span>
+                  <span hlmBadge [variant]="badgeVariants.Secondary"
+                    >{{ store.mcpKeys().length }} keys</span
+                  >
                 </div>
 
                 <div class="bs-stack">
@@ -270,18 +293,19 @@ export enum McpConsoleTab {
                           <strong>{{ key.name }}</strong>
                           <code class="bs-muted">{{ key.keyPrefix }}***</code>
                           @if (key.revokedAt) {
-                            <span class="bs-badge bs-badge-error">Revoked</span>
+                            <span hlmBadge [variant]="badgeVariants.Destructive">Revoked</span>
                           } @else {
-                            <span class="bs-badge bs-badge-ok">Active</span>
+                            <span hlmBadge [variant]="badgeVariants.Success">Active</span>
                           }
                         </div>
                         <div class="bs-row">
                           @for (sc of key.scopes; track sc) {
-                            <span class="bs-badge bs-badge-wasm">{{ sc }}</span>
+                            <span hlmBadge [variant]="badgeVariants.Secondary">{{ sc }}</span>
                           }
                           @for (projLabel of formatKeyProjectLabels(key); track projLabel) {
                             <span
-                              class="bs-badge bs-badge-info"
+                              hlmBadge
+                              [variant]="badgeVariants.Info"
                               data-testid="mcp-key-project-badge"
                             >
                               {{ projLabel }}
@@ -295,8 +319,10 @@ export enum McpConsoleTab {
 
                       @if (!key.revokedAt && store.canManageMcp()) {
                         <button
+                          hlmBtn
                           type="button"
-                          class="bs-btn bs-btn-danger bs-btn-sm"
+                          [variant]="buttonVariants.Destructive"
+                          [size]="buttonSizes.Sm"
                           [attr.data-testid]="'revoke-mcp-key-' + key.id"
                           (click)="store.revokeMcpKey(key.id)"
                         >
@@ -328,8 +354,10 @@ export enum McpConsoleTab {
                   </p>
                 </div>
                 <button
+                  hlmBtn
                   type="button"
-                  class="bs-btn bs-btn-sm"
+                  [variant]="buttonVariants.Outline"
+                  [size]="buttonSizes.Sm"
                   data-testid="copy-mcp-config-btn"
                   (click)="copyText(store.activeMcpClientSnippet(), 'Client config copied.')"
                 >
@@ -390,8 +418,8 @@ export enum McpConsoleTab {
                 <div class="bs-row bs-gap-md">
                   <span class="bs-kbd-hint"><kbd class="bs-kbd">Ctrl+Enter</kbd></span>
                   <button
+                    hlmBtn
                     type="button"
-                    class="bs-btn bs-btn-primary"
                     data-testid="run-mcp-tool-btn"
                     [disabled]="store.mcpPlaygroundBusy()"
                     (click)="store.runMcpPlaygroundTool()"
@@ -443,14 +471,20 @@ export enum McpConsoleTab {
                     <div class="bs-row-between">
                       <div class="bs-row">
                         <span
-                          class="bs-badge"
-                          [class.bs-badge-ok]="exec.result.ok"
-                          [class.bs-badge-error]="!exec.result.ok"
+                          hlmBadge
+                          [variant]="
+                            exec.result.ok ? badgeVariants.Success : badgeVariants.Destructive
+                          "
                           data-testid="mcp-exec-status"
                         >
                           {{ exec.result.ok ? 'STATUS: OK' : 'STATUS: ERROR' }}
                         </span>
-                        <span class="bs-badge bs-mono" data-testid="mcp-exec-duration">
+                        <span
+                          hlmBadge
+                          [variant]="badgeVariants.Secondary"
+                          class="bs-mono"
+                          data-testid="mcp-exec-duration"
+                        >
                           {{ exec.result.durationMs }} ms
                         </span>
                       </div>
@@ -489,6 +523,9 @@ export class McpConsolePageComponent {
   readonly mcpTabs = McpConsoleTab;
   readonly scopes = McpScope;
   readonly scopeModes = McpProjectScopeMode;
+  readonly buttonVariants = HlmButtonVariant;
+  readonly buttonSizes = HlmButtonSize;
+  readonly badgeVariants = HlmBadgeVariant;
 
   readonly activeTab = signal<McpConsoleTab>(McpConsoleTab.ApiKeys);
   readonly newKeyName = signal<string>('');
