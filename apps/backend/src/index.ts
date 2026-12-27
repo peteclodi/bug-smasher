@@ -13,7 +13,7 @@ import { InMemoryBugRepository } from './infrastructure/in-memory-repository.js'
 import { LocalFsArtifactStorage } from './infrastructure/local-fs-storage.js';
 import { BugService } from './application/bug-service.js';
 import type { ArtifactStoragePort, BugRepositoryPort, StoredMcpKey } from './domain/ports.js';
-import { sha256Hex } from './security/cookies-and-csrf.js';
+import { sha256Hex, timingSafeStringEqual } from './security/cookies-and-csrf.js';
 
 export {
   API_VERSION,
@@ -157,6 +157,42 @@ export const LOCAL_DEV_SEED_PROJECTS: readonly LocalDevProjectSeed[] = [
   },
 ];
 
+const LOCAL_SELF_WIDGET_KEY_FILENAME = 'local-self-widget-key.json';
+
+interface PersistedLocalSelfWidgetKey {
+  readonly projectId: string;
+  readonly ingestKey: string;
+}
+
+function readPersistedLocalSelfWidgetKey(filePath: string): PersistedLocalSelfWidgetKey | null {
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PersistedLocalSelfWidgetKey>;
+    if (
+      typeof parsed.projectId === 'string' &&
+      parsed.projectId.length > 0 &&
+      typeof parsed.ingestKey === 'string' &&
+      parsed.ingestKey.startsWith('bs_ing_')
+    ) {
+      return { projectId: parsed.projectId, ingestKey: parsed.ingestKey };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedLocalSelfWidgetKey(
+  filePath: string,
+  record: PersistedLocalSelfWidgetKey,
+): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+}
+
 export async function seedLocalDevProjects(
   repository: BugRepositoryPort,
   storage: ArtifactStoragePort,
@@ -168,6 +204,12 @@ export async function seedLocalDevProjects(
 
   let nextConfig = config;
   const bootstrapService = new BugService(repository, storage);
+  const selfWidgetKeyPath = path.join(config.localStorageDir, LOCAL_SELF_WIDGET_KEY_FILENAME);
+  const systemActor = {
+    id: 'system-local-dev-seed',
+    name: 'Local Dev Project Seeder',
+    type: CommentAuthorType.System,
+  };
   const allowedOrigins = Array.from(
     new Set([...LOCAL_DEV_ALLOWED_ORIGINS, ...config.adminAllowedOrigins]),
   );
@@ -175,6 +217,34 @@ export async function seedLocalDevProjects(
   for (const def of LOCAL_DEV_SEED_PROJECTS) {
     const existing = await repository.getProjectBySlug(def.slug);
     if (existing) {
+      if (
+        def.slug === 'bug-smasher-admin' &&
+        (!nextConfig.selfWidgetProjectId || !nextConfig.selfWidgetIngestKey)
+      ) {
+        const persisted = readPersistedLocalSelfWidgetKey(selfWidgetKeyPath);
+        if (
+          persisted &&
+          persisted.projectId === existing.id &&
+          timingSafeStringEqual(sha256Hex(persisted.ingestKey), existing.ingestKeyHash)
+        ) {
+          nextConfig = {
+            ...nextConfig,
+            selfWidgetProjectId: existing.id,
+            selfWidgetIngestKey: persisted.ingestKey,
+          };
+        } else {
+          const rotated = await bootstrapService.rotateProjectIngestKey(existing.id, systemActor);
+          writePersistedLocalSelfWidgetKey(selfWidgetKeyPath, {
+            projectId: existing.id,
+            ingestKey: rotated.ingestKey,
+          });
+          nextConfig = {
+            ...nextConfig,
+            selfWidgetProjectId: existing.id,
+            selfWidgetIngestKey: rotated.ingestKey,
+          };
+        }
+      }
       continue;
     }
 
@@ -188,14 +258,17 @@ export async function seedLocalDevProjects(
           allowedOrigins,
         },
       },
-      {
-        id: 'system-local-dev-seed',
-        name: 'Local Dev Project Seeder',
-        type: CommentAuthorType.System,
-      },
+      systemActor,
     );
 
-    if (def.slug === 'bug-smasher-admin' && !nextConfig.selfWidgetProjectId) {
+    if (
+      def.slug === 'bug-smasher-admin' &&
+      (!nextConfig.selfWidgetProjectId || !nextConfig.selfWidgetIngestKey)
+    ) {
+      writePersistedLocalSelfWidgetKey(selfWidgetKeyPath, {
+        projectId: created.id,
+        ingestKey: created.ingestKey,
+      });
       nextConfig = {
         ...nextConfig,
         selfWidgetProjectId: created.id,

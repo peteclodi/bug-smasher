@@ -191,6 +191,7 @@ describe('Local dev 4-project seed parity & idempotency', () => {
       ...loadConfig({ NODE_ENV: 'development', REPOSITORY_MODE: RepositoryMode.InMemory }),
       isProduction: false,
       repositoryMode: RepositoryMode.InMemory,
+      localStorageDir: tmpDir,
       selfWidgetProjectId: undefined,
       selfWidgetIngestKey: undefined,
     };
@@ -240,14 +241,30 @@ describe('Local dev 4-project seed parity & idempotency', () => {
       }
     }
 
-    // Reload from snapshot and re-run seeder -> strictly idempotent (same IDs, no duplicates)
+    // Reload from snapshot and re-run seeder -> strictly idempotent (same IDs, no duplicates, self-widget key reused without rotation)
     const repo2 = new InMemoryBugRepository({ snapshotFilePath: snapshotPath });
-    await seedLocalDevProjects(repo2, storage, baseConfig);
+    const config2 = await seedLocalDevProjects(repo2, storage, baseConfig);
     const afterReload = await repo2.listProjects();
     expect(afterReload).toHaveLength(4);
     expect(afterReload.find((p) => p.slug === 'bug-smasher-admin')?.id).toBe(
       bySlug.get('bug-smasher-admin')?.id,
     );
+    expect(config2.selfWidgetProjectId).toBe(config1.selfWidgetProjectId);
+    expect(config2.selfWidgetIngestKey).toBe(config1.selfWidgetIngestKey);
+
+    // Simulate upgrading an existing local-dev-db.json without local-self-widget-key.json
+    fs.unlinkSync(path.join(tmpDir, 'local-self-widget-key.json'));
+    const repo3 = new InMemoryBugRepository({ snapshotFilePath: snapshotPath });
+    const config3 = await seedLocalDevProjects(repo3, storage, baseConfig);
+    expect(config3.selfWidgetProjectId).toBe(config1.selfWidgetProjectId);
+    expect(config3.selfWidgetIngestKey).toMatch(/^bs_ing_/);
+    expect(config3.selfWidgetIngestKey).not.toBe(config1.selfWidgetIngestKey);
+
+    // Subsequent reload reuses the newly persisted rotated key
+    const repo4 = new InMemoryBugRepository({ snapshotFilePath: snapshotPath });
+    const config4 = await seedLocalDevProjects(repo4, storage, baseConfig);
+    expect(config4.selfWidgetProjectId).toBe(config1.selfWidgetProjectId);
+    expect(config4.selfWidgetIngestKey).toBe(config3.selfWidgetIngestKey);
   });
 });
 
