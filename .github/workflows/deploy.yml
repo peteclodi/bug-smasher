@@ -3,6 +3,9 @@ name: Deploy Production
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   workflow_dispatch:
 
 permissions:
@@ -17,27 +20,9 @@ jobs:
     name: Run CI Gate
     uses: ./.github/workflows/ci.yml
 
-  detect-deploy:
-    name: Check Deploy Readiness
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      ready: ${{ steps.check.outputs.ready }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: check
-        shell: bash
-        run: |
-          if [[ -f infra/Dockerfile && -f firebase.json ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
-
   deploy:
     name: Deploy Cloud Run & Firebase Hosting
-    needs: [ci, detect-deploy]
-    if: needs.detect-deploy.outputs.ready == 'true'
+    needs: [ci]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -52,6 +37,9 @@ jobs:
       IMAGE_URI: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/bug-smasher/${{ vars.CLOUD_RUN_SERVICE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify deploy configuration exists
+        run: test -f infra/Dockerfile && test -f firebase.json
 
       - name: Authenticate to GCP via Workload Identity Federation
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
